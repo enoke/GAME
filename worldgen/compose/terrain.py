@@ -38,19 +38,62 @@ def visible(height: np.ndarray, grid: Grid, start, end, eye: float = 1.7, target
     return bool(np.all(sample(height, grid, xs, ys) < a + (b - a) * t))
 
 
-def roughen(height: np.ndarray, grid: Grid, resolution: float) -> np.ndarray:
-    """Add the relief that coarse height data lacks: strong on steep ground, hardly any on flat ground."""
+def comb(height: np.ndarray, grid: Grid, resolution: float) -> np.ndarray:
+    """Smooth coarse height data along ridges and gullies, not across them.
+
+    Enlarging a coarse grid turns slanting ridges into a row of beads. A ridge runs in the direction of least bending.
+    """
+    dy, dx = np.gradient(ndimage.gaussian_filter(height, 0.6 * resolution / grid.spacing))
+    dyy, dyx = np.gradient(dy)
+    dxy, dxx = np.gradient(dx)
+    angle = 0.5 * np.arctan2(dxy + dyx, dxx - dyy)
+    first = dxx * np.cos(angle) ** 2 + dyy * np.sin(angle) ** 2 + (dxy + dyx) * np.sin(angle) * np.cos(angle)
+    second = dxx + dyy - first
+    # Both axes are used, each by how little the land bends along it, so the result has no seams.
+    favour = (second**2 + 1e-9) / (first**2 + second**2 + 2e-9)
+    row, col = np.indices(height.shape, dtype=np.float32)
+    result = np.zeros(height.shape, np.float32)
+    for axis, part in ((angle, favour), (angle + np.pi / 2, 1 - favour)):
+        down, right = np.sin(axis).astype(np.float32), np.cos(axis).astype(np.float32)
+        total, amount = height.astype(np.float32), 1.0
+        for reach in (0.35, 0.7, 1.05, 1.4):
+            far, weight = reach * resolution / grid.spacing, float(np.exp(-0.5 * (reach / 0.8) ** 2))
+            for sign in (-far, far):
+                total = total + weight * ndimage.map_coordinates(height, [row + down * sign, col + right * sign], order=1, mode="nearest")
+                amount += weight
+        result += part * total / amount
+    # Give summits and valley floors their height back.
+    result += ndimage.gaussian_filter(height - result, 0.55 * resolution / grid.spacing)
+    # A summit is known for its height, so what is still missing there comes back as a small peak.
+    lost = np.where(height == ndimage.maximum_filter(height, int(6 * resolution / grid.spacing) | 1), np.maximum(height - result, 0), 0)
+    width = 0.8 * resolution / grid.spacing
+    return (result + ndimage.gaussian_filter(lost, width) * 2 * np.pi * width**2).astype(np.float32)
+
+
+def roughen(height: np.ndarray, grid: Grid, resolution: float, bare: np.ndarray | float = 0.5) -> np.ndarray:
+    """Add the relief that coarse height data lacks: ledges and gullies on bare cliffs, little under plants and on flat ground.
+
+    bare is 1 where nothing grows and 0 under dense plants, whose roots and soil smooth the ground.
+    """
     if resolution <= 5:
         return height
+    height = comb(height, grid, resolution)
     steep = ndimage.gaussian_filter(slope_degrees(height, grid.spacing), 3)
-    strength = 0.04 + np.clip((steep - 18) / 30, 0, 1)
+    strength = 0.04 + np.clip((steep - 18) / 30, 0, 1) * (0.35 + 0.65 * bare)
     extra, wave, seed = np.zeros_like(height), min(2.0 * resolution, 48.0), 41
     while wave >= 3 * grid.spacing:
-        field = noise(grid, wave, seed)
         # Folding the noise gives ridges and gullies instead of round bumps.
-        extra += (0.5 - np.abs(field)) * wave * 0.085
+        extra += (0.5 - np.abs(noise(grid, wave, seed))) * wave * 0.085
         wave, seed = wave / 2, seed + 1
-    return (height + extra * strength).astype(np.float32)
+    # Beds of harder and softer rock, slightly tilted, stand out as ledges on cliffs.
+    x, y = np.meshgrid(grid.x().astype(np.float32), grid.y().astype(np.float32))
+    bed = height * 0.93 + x * 0.30 + y * 0.18 + noise(grid, 90, 51) * 7
+    layers = np.zeros_like(height)
+    for size, seed in ((26.0, 61), (11.0, 62)):
+        profile = ndimage.gaussian_filter1d(np.random.default_rng(seed).uniform(-1, 1, 4096), 0.6)
+        layers += np.interp(bed / size, np.arange(4096), profile, period=4096).astype(np.float32) * size * 0.22
+    cliff = np.clip((steep - 34) / 10, 0, 1) * np.clip(1.5 * bare, 0, 1) * np.clip(0.8 + noise(grid, 70, 63) * 0.6, 0, 1)
+    return (height + extra * strength + layers * cliff).astype(np.float32)
 
 
 def noise(grid: Grid, wavelength: float, seed: int) -> np.ndarray:
@@ -71,9 +114,42 @@ def _along(points: list, step: float = 1.0) -> np.ndarray:
     return np.stack([np.interp(at, length, line[:, 0]), np.interp(at, length, line[:, 1])], 1)
 
 
+def _ease(level: np.ndarray, step: float = 1.0, grade: float = 0.6) -> np.ndarray:
+    """Limit the rise along a path: the mean of the closest gentler lines above and below."""
+    at = np.arange(len(level)) * step * grade
+    above = np.maximum(np.maximum.accumulate(level + at) - at, np.maximum.accumulate((level - at)[::-1])[::-1] + at)
+    below = np.minimum(np.minimum.accumulate(level - at) + at, np.minimum.accumulate((level + at)[::-1])[::-1] - at)
+    return (above + below) / 2
+
+
+def _join(height: np.ndarray, rows: np.ndarray, cols: np.ndarray, spacing: float, grade: float = 0.8) -> np.ndarray:
+    """Limit the rise between neighbouring trodden cells. Hairpins lie so close together that walls stay between them."""
+    index = np.full(height.shape, -1, np.int32)
+    index[rows, cols] = np.arange(len(rows))
+    links = []
+    for down, right in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        r, c = np.clip(rows + down, 0, height.shape[0] - 1), np.clip(cols + right, 0, height.shape[1] - 1)
+        other = index[r, c]
+        ok = (other >= 0) & (other != np.arange(len(rows)))
+        links.append((np.nonzero(ok)[0], other[ok], grade * spacing * float(np.hypot(down, right))))
+    above = height[rows, cols].astype(np.float64)
+    below = above.copy()
+    for _ in range(24):
+        before = float(above.sum() - below.sum())
+        for a, b, rise in links:
+            for i, j in ((a, b), (b, a)):
+                above[i] = np.maximum(above[i], above[j] - rise)
+                below[i] = np.minimum(below[i], below[j] + rise)
+        if above.sum() - below.sum() - before < 0.01:
+            break
+    result = height.copy()
+    result[rows, cols] = (above + below) / 2
+    return result
+
+
 def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndarray | None = None) -> np.ndarray:
-    """Level the ground across paths and roads and even it out along them, so they can be walked."""
-    spots, levels, widths = [], [], []
+    """Level the ground across paths and roads and limit the rise along them, so they can be walked."""
+    lines, dry, widths = [], [], []
     for item in features:
         if item["kind"] != "highway" or item["shape"] == "point" or len(item["points"]) < 2 or item["tags"].get("bridge") or item["tags"].get("tunnel"):
             continue
@@ -84,24 +160,36 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
             inside &= ~wet[row, col]
         if inside.sum() < 4:
             continue
-        level = ndimage.gaussian_filter1d(sample(height, grid, line[:, 0], line[:, 1]), 5, mode="nearest")
-        spots.append(line[inside])
-        levels.append(level[inside])
+        lines.append(line)
+        dry.append(inside)
         widths.append(np.full(int(inside.sum()), 1.6 if item["type"] in WALKED else 3.5))
-    if not spots:
+    if not lines:
         return height
-    spots, levels, widths = np.concatenate(spots), np.concatenate(levels), np.concatenate(widths)
+    spots, widths = np.concatenate([line[inside] for line, inside in zip(lines, dry)]), np.concatenate(widths)
     row, col = grid.index(spots[:, 0], spots[:, 1])
     near = np.zeros(height.shape, bool)
     near[np.rint(row).astype(int), np.rint(col).astype(int)] = True
-    near = ndimage.binary_dilation(near, iterations=int(np.ceil(8 / grid.spacing)))
+    near = ndimage.binary_dilation(near, iterations=int(np.ceil(12 / grid.spacing)))
     rows, cols = np.nonzero(near)
     distance, which = cKDTree(spots).query(np.stack([grid.x()[cols], grid.y()[rows]], 1), workers=4)
-    t = np.clip((distance - widths[which]) / 3.5, 0, 1)
-    share = 1 - t * t * (3 - 2 * t)
+    beside = distance - widths[which]
     result = height.copy()
-    result[rows, cols] += (levels[which] - height[rows, cols]) * share
-    return result
+    stops = np.cumsum([0, *(int(inside.sum()) for inside in dry)])
+    level = sample(height, grid, spots[:, 0], spots[:, 1])
+    # Most streets are nearly flat and need one round only.
+    hilly = [k for k in range(len(lines)) if np.ptp(level[stops[k]:stops[k + 1]]) > 2]
+    for blur, chosen in ((5, range(len(lines))), (2, hilly), (2, hilly)):  # later rounds settle crossings and hairpins, where paths pull at each other
+        for k in chosen:
+            part = slice(stops[k], stops[k + 1])
+            at = np.arange(len(lines[k]))
+            whole = ndimage.gaussian_filter1d(np.interp(at, at[dry[k]], level[part]), blur, mode="nearest")  # straight across water
+            level[part] = (_ease(whole) if np.abs(np.diff(whole)).max() > 0.5 else whole)[dry[k]]
+        change = level[which] - height[rows, cols]
+        t = np.clip(beside / np.clip(np.abs(change), 3.5, 8), 0, 1)  # the bank is as wide as it is high, so it is no wall
+        result[rows, cols] = height[rows, cols] + change * (1 - t * t * (3 - 2 * t))
+        level = sample(result, grid, spots[:, 0], spots[:, 1])
+    trodden = beside < 1.75
+    return _join(result, rows[trodden], cols[trodden], grid.spacing)
 
 
 def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:

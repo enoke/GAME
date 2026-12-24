@@ -56,6 +56,11 @@ def fill(field: np.ndarray, fallback=0.0) -> np.ndarray:
     return field[row, col]
 
 
+def bareness(reflect: np.ndarray | None) -> np.ndarray | float:
+    """1 where nothing grows, 0 under dense plants."""
+    return 0.5 if reflect is None else 1 - ramp(fill(vegetation_index(reflect), 0.55), 0.3, 0.62)
+
+
 def _soft_classes(cover: np.ndarray, grid: Grid) -> dict[int, np.ndarray]:
     """Share of each class per vertex. Borders are bent by noise, which hides the 10 m squares of the source."""
     if grid.spacing < 10:
@@ -159,18 +164,22 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     part = lambda *codes: sum((share[c] for c in codes if c in share), zero)
     out = np.zeros((COUNT, *height.shape), np.float32)
     rough = noise(grid, max(14, grid.spacing * 4), 21) * 0.5 + noise(grid, max(55, grid.spacing * 9), 22) * 0.5
+    # Water rounds stones, so pebbles lie on valley floors and plains. Higher up the stones are broken rock.
+    reach = max(3, int(round(300 / grid.spacing)))
+    floor = 1 - ramp(height - ndimage.gaussian_filter(ndimage.minimum_filter(height, reach), reach / 6), 15, 40)
+    steep = ramp(slope + rough * 6, 14, 26)
 
-    # Bare ground: bright and reddish is sand, steep is scree, the rest is gravel or soil.
+    # Bare ground: bright and reddish is sand, steep or high is scree, the rest is gravel or soil.
     bare = part(lc.BARE)
     sand = ramp(bright, 0.17, 0.26) * ramp(warm, 1.35, 1.8) * (1 - ramp(slope, 33, 38))
-    scree = ramp(slope + rough * 6, 14, 26) * (1 - sand)
+    scree = steep * (1 - sand)
     soil = (1 - sand - scree) * ramp(warm, 1.5, 2.1) * 0.7
     out[INDEX["sand"]] += bare * sand
-    out[INDEX["scree"]] += bare * scree
+    out[INDEX["scree"]] += bare * (scree + (1 - sand - scree - soil) * (1 - floor))
     out[INDEX["soil"]] += bare * soil
-    out[INDEX["gravel"]] += bare * (1 - sand - scree - soil)
+    out[INDEX["gravel"]] += bare * (1 - sand - scree - soil) * floor
 
-    # Plants: dense green is grass, a weaker green is moss and heath, hardly any is soil.
+    # Plants: dense green is grass, a weaker green is moss and heath, hardly any is soil, or stones on slopes.
     lush = ramp(green + rough * 0.08, 0.42, 0.62)
     thin = 1 - ramp(green + rough * 0.06, 0.16, 0.34)
     for codes, grass_bias in (((lc.GRASS, lc.CROP, lc.WETLAND), 0.25), ((lc.SHRUB,), 0.0), ((lc.MOSS,), -0.6)):
@@ -178,8 +187,9 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
         grass = np.clip(lush + grass_bias, 0, 1) * (1 - thin)
         out[INDEX["grass"]] += area * grass
         out[INDEX["moss"]] += area * (1 - thin) * (1 - grass)
-        out[INDEX["soil"]] += area * thin * 0.5
-        out[INDEX["gravel"]] += area * thin * 0.5
+        out[INDEX["soil"]] += area * thin * 0.5 * (1 - steep)
+        out[INDEX["gravel"]] += area * thin * 0.5 * (1 - steep) * floor
+        out[INDEX["scree"]] += area * thin * (1 - (1 - steep) * (0.5 + 0.5 * floor))
     trees = part(lc.TREE, lc.MANGROVE)
     # Weak green under "trees" means scrub with stones between it, as above the tree line.
     scrub = trees * (1 - ramp(green + rough * 0.05, 0.42, 0.58))
@@ -202,10 +212,12 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
             out *= 1 - strength
             out[INDEX[name]] += strength
 
-    # Rock shows where soil cannot hold. Roots hold it on steeper ground.
+    # Rock shows where soil cannot hold. Roots hold it on steeper ground, and loose stones collect in hollows.
     # Coarse height data gives one slope for a whole hillside, so there the green counts for more.
     hold = 11 if resolution <= 5 else 19
-    limit = 37 + 30 * part(lc.BUILT) + hold * ramp(green, 0.3, 0.62) + rough * 5
+    limit = 37 + 30 * part(lc.BUILT) + hold * ramp(green, 0.3, 0.62) + rough * 3
+    if grid.spacing < 10:
+        limit = limit + 6 * np.clip((ndimage.gaussian_filter(height, 14 / grid.spacing) - height) / 2.0, -1, 1)
     cliff = ramp(slope, limit, limit + 13) if grid.spacing < 10 else ramp(slope, 28 + rough * 4, 45)
     cliff = cliff * (1 - 0.7 * part(lc.SNOW) * (1 - ramp(slope, 45, 60)))
     out *= 1 - cliff
@@ -251,8 +263,11 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
         seen = material.key in medians
         base = medians[material.key] if seen else default * _kin_light(material.key, medians)
         # Cliffs and woods look darker from space than they are, because of their own shadows.
-        floor = 0.6 if material.key in ("rock", "forest") else 0.2
-        light = float(np.clip(luminance(base), luminance(default) * floor, luminance(default) * 1.9))
+        floor = 0.6 if material.key in ("rock", "forest") else 0.45 if material.key in ("scree", "gravel") else 0.2
+        level = luminance(base)
+        if seen and material.key == "rock":  # about half of every cliff lies in its own shade
+            level = np.percentile(luminance(colour[areas[index]]), 75)
+        light = float(np.clip(level, luminance(default) * floor, luminance(default) * 1.9))
         groups = [photos[g] for g in PHOTO_GROUPS.get(material.key, ()) if g in photos]
         hue, count = np.log(np.maximum(base / max(base[1], 1e-4), 1e-3)), 0
         if groups:

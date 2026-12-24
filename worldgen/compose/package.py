@@ -102,7 +102,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     for lake in waters:
         still |= lake["far"]
     far = lakes.carve(terrain.settle(data.far, far_grid, data.near, near_grid, still), far_grid, waters)
-    near = lakes.carve(terrain.roughen(data.near, near_grid, data.resolution), near_grid, waters)
+    near = lakes.carve(terrain.roughen(data.near, near_grid, data.resolution, ground.bareness(found.get("satellite"))), near_grid, waters)
     # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it, before the seam is closed.
     sea = float((data.far == 0).mean()) > 0.002
     if sea:
