@@ -42,6 +42,8 @@ def inside(frame: LocalFrame, half: float) -> list:
     """Landmark modules whose position lies in the walkable square."""
     found = []
     for entry in pkgutil.iter_modules(__path__):
+        if entry.name.startswith("_"):  # shared parts, not a landmark
+            continue
         module = importlib.import_module(f"{__name__}.{entry.name}")
         x, y = frame.to_local(*module.POSITION)
         if max(abs(x), abs(y)) < half - 100:

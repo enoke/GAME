@@ -176,7 +176,7 @@ def _reed(dice: np.random.Generator) -> Image.Image:
     big = Image.new("RGBA", (SIDE * 2,) * 2)
     pen, n = ImageDraw.Draw(big), SIDE * 2
     for i in range(80):
-        plume = i % 11 == 0
+        plume = i % 20 == 0
         lean, height = dice.uniform(-1, 1) * (0.35 if plume else 1.0), dice.uniform(0.75, 0.97) if plume else dice.uniform(0.4, 0.82)
         t = np.linspace(0, 1, 14)
         x = n / 2 + n * (0.05 * lean + 0.42 * lean * t**2.2)
@@ -190,7 +190,7 @@ def _reed(dice: np.random.Generator) -> Image.Image:
             for _ in range(90):
                 k = dice.uniform(0.72, 1.0)
                 px, py = np.interp(k, t, x), np.interp(k, t, y)
-                pen.line([(px, py), (px + dice.uniform(-16, 26), py - dice.uniform(6, 34))], fill=(206, 194, 168, 255), width=2)
+                pen.line([(px, py), (px + dice.uniform(-16, 26), py - dice.uniform(6, 34))], fill=(168, 152, 118, 255), width=2)
     return big.resize((SIDE, SIDE), Image.LANCZOS)
 
 

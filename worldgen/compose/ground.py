@@ -297,13 +297,19 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
     return result
 
 
+def under_trees(table: list[dict]) -> list[dict]:
+    """The same materials for ground with trees standing on it. The satellite saw their crowns, not the litter below."""
+    litter = MATERIALS[INDEX["forest"]].albedo
+    return [{**m, "rgb": list(litter), "satellite_rgb": None} if m["key"] == "forest" else m for m in table]
+
+
 def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.ndarray:
     """Linear colour per vertex: the satellite's local variation around the chosen material colours."""
     chosen = np.array([m["rgb"] for m in table], np.float32)
     seen = np.array([m["satellite_rgb"] or m["rgb"] for m in table], np.float32)
     expected = np.tensordot(share, chosen, (0, 0))
     gain = np.tensordot(share, np.clip(chosen / np.maximum(seen, 1e-3), 0.5, 2.0), (0, 0))
-    made = sum(share[INDEX[key]] for key in NARROW)[..., None]
+    made = sum(share[i] for i, m in enumerate(table) if m["key"] in NARROW or m["satellite_rgb"] is None and m["satellite_pixels"] > 300)[..., None]
     local = reflect[..., :3] * gain * (1 - made) + expected * made
     known = np.isfinite(local)
     reach = ndimage.uniform_filter(known[..., 0].astype(np.float32), 15)[..., None]

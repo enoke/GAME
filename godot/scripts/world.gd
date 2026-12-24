@@ -9,6 +9,7 @@ var terrain: Terrain3D
 var models: Models
 var lakes: Lakes
 var trees: Trees
+var cover: GroundCover
 var backdrop: ShaderMaterial
 var _far: Image
 
@@ -30,6 +31,7 @@ func build(source: ScenePackage) -> bool:
 	add_child(models)
 	models.build(package)
 	trees = Trees.new()
+	Trees.reach.z = 6000.0  # the whole square, or the far shore would show bare ground
 	add_child(trees)
 	var woods: Dictionary = package.info.get("woods", {})
 	if not woods.is_empty():
@@ -38,6 +40,10 @@ func build(source: ScenePackage) -> bool:
 			var tile: Dictionary = woods.tiles[i]
 			file.seek(int(tile.at))
 			trees.add_tile(i, Vector3(tile.x, tile.low, tile.z), int(tile.count), file.get_buffer(257 * 4 + int(tile.count) * Trees.BLOCK))
+	if package.info.has("ground"):
+		cover = GroundCover.new()
+		add_child(cover)
+		cover.build(terrain, package.info.ground.materials, absf(package.info.lat) < 38.0)
 	return true
 
 
@@ -46,6 +52,8 @@ func follow(spot: Vector3, at_once := false) -> void:
 	models.solidify(spot, 1000 if at_once else 1)
 	trees.follow(spot, at_once)
 	trees.solidify(spot)
+	if cover != null:
+		cover.follow(spot, ground(spot.x, spot.z))
 
 
 func ground(x: float, z: float) -> float:

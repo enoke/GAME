@@ -63,13 +63,14 @@ func _surface(key: String) -> ShaderMaterial:
 	material.shader = load("res://shaders/surface.gdshader")
 	var kinds := {"facade": 1, "office": 2}
 	var file := "plaster" if kinds.has(key) else key
-	var picture := "res://assets/walls/%s_alb_ht.png" % file
+	var folder := "terrain" if key == "grass" else "walls"
+	var picture := "res://assets/%s/%s_alb_ht.png" % [folder, file]
 	material.set_shader_parameter("windows", kinds.get(key, 0))
 	material.set_shader_parameter("floodlight", 1.0 if key == "floodlit" else 0.0)
 	if ResourceLoader.exists(picture):
 		material.set_shader_parameter("textured", true)
 		material.set_shader_parameter("albedo_height", load(picture))
-		material.set_shader_parameter("normal_rough", load("res://assets/walls/%s_nrm_rgh.png" % file))
+		material.set_shader_parameter("normal_rough", load("res://assets/%s/%s_nrm_rgh.png" % [folder, file]))
 		material.set_shader_parameter("tile", _tiles().get(file, 3.0))
 	elif PLAIN.has(key):
 		material.set_shader_parameter("roughness", PLAIN[key][0])

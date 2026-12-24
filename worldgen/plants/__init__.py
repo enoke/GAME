@@ -25,8 +25,10 @@ def _bark(asset: str, part: str, colour) -> Image.Image:
     entry = request_json("GET", f"https://api.polyhaven.com/files/{asset}")[part]["1k"]["jpg"]
     reply = requests.get(entry["url"], headers={"User-Agent": USER_AGENT}, timeout=60)
     reply.raise_for_status()
+    # Strong spots would repeat all the way up the trunk.
     data = to_linear(np.asarray(Image.open(io.BytesIO(reply.content)).convert("RGB").resize((leaves.SIDE,) * 2, Image.LANCZOS), np.float32) / 255)
-    return Image.fromarray(encode(np.clip(data / data.mean((0, 1)) * np.array(colour), 0, 1)))
+    data = 0.5 + 0.5 * data / data.mean((0, 1))
+    return Image.fromarray(encode(np.clip(data * np.array(colour), 0, 1)))
 
 
 def _rings() -> Image.Image:

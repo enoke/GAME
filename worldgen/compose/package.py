@@ -147,8 +147,9 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     reflect = np.where(ndimage.binary_dilation(found["cover"] == landcover.WATER, iterations=6)[..., None], np.nan, reflect)
     share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
     table = ground.palette(share, reflect, (seen or {}).get("colours", {}))
-    local = ground.colours(share, reflect, table)
     distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
+    table = ground.under_trees(table)
+    local = ground.colours(share, reflect, table)
 
     log("[4/4] writing scene package")
     folder = scenes_dir / slug(place.name)
