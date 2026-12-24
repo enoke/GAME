@@ -138,6 +138,7 @@ class Builder:
     def look(self, land: dict, usual: dict | None) -> tuple[np.ndarray, np.ndarray, list, list, np.ndarray]:
         """Shares of the materials and the cleaned satellite picture, plus the buildings of the map and of the survey, and how much of a town this is."""
         frame, grid, features = land["frame"], land["grid"], land["features"]
+        landmarks.settle(land["famous"], frame, lambda x, y: terrain.sample(land["near"], grid, x, y), features)
         surveyed = houses_taiwan.features(frame, grid.half) if houses_taiwan.covers(frame.lat, frame.lon) else []
         cover = np.where(land["wet"], landcover.WATER, land["cover"]).astype(np.uint8)
         mapped, others = town.merge(features, surveyed, lambda f: any(_safely(m.replaces, f) for m in land["famous"]))

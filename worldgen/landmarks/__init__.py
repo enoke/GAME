@@ -56,3 +56,16 @@ def everything() -> list:
 def inside(frame: LocalFrame, half: float) -> list:
     """Landmark modules whose position lies in the walkable square."""
     return [module for module in everything() if max(abs(v) for v in frame.to_local(*module.POSITION)) < half - 100]
+
+
+def settle(famous: list, frame: LocalFrame, ground, features: list[dict]) -> None:
+    """Let every landmark find its place in this frame. replaces() is not told the frame, so some rely on what site() saw last."""
+    for module in famous:
+        claim = getattr(module, "claim", None)
+        if hasattr(claim, "shape"):
+            claim.shape = None  # a claim from another frame would take away the wrong houses
+        if hasattr(module, "site"):
+            try:
+                module.site(frame, ground, features)
+            except Exception:
+                pass  # a place that lies mostly outside

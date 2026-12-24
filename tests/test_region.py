@@ -267,3 +267,29 @@ def test_a_list_that_packs_to_its_own_length_is_read_back(tmp_path, monkeypatch)
     back = files.read(tmp_path / "a.land")[1]
     for name, content in lists.items():
         assert back[name] == content.tobytes()
+
+
+def test_a_landmark_claims_its_land_in_the_frame_of_every_square():
+    from types import SimpleNamespace
+
+    from worldgen import landmarks
+    from worldgen.landmarks._hsinchu_parts import Claim
+
+    def temple(lat, lon):
+        claim, box = Claim(), lambda x, y, r: [(x - r, y - r), (x + r, y - r), (x + r, y + r), (x - r, y + r)]
+
+        def site(frame, ground, features):
+            x, y = frame.to_local(lat, lon)
+            if abs(x) > 5000:
+                raise LookupError
+            claim.set(box(x, y, 50))
+
+        house = lambda frame: {"kind": "building", "shape": "area", "tags": {}, "points": box(*frame.to_local(lat, lon), 5)}
+        return SimpleNamespace(claim=claim, site=site, house=house, replaces=claim.holds)
+
+    module = temple(24.8, 121.0)
+    for frame in (LocalFrame(24.8, 121.0), LocalFrame(24.81, 121.01)):
+        landmarks.settle([module], frame, lambda x, y: 0 * x, [])
+        assert module.replaces(module.house(frame))
+    landmarks.settle([module], LocalFrame(24.8, 121.3), lambda x, y: 0 * x, [])
+    assert module.claim.shape is None

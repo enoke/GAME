@@ -105,12 +105,7 @@ def _landmark(name: str) -> dict | None:
     features = _builder.features(frame, reach + 500, famous, messages.append)
     mosaic = Mosaic(_builder)
     at = lambda px, py: mosaic(np.asarray(px) + x, np.asarray(py) + y)
-    for other in famous:
-        if hasattr(other, "site"):
-            try:
-                other.site(frame, at, features)  # replaces() may rely on it
-            except Exception:
-                pass
+    landmarks.settle(famous, frame, at, features)
     folder = region.folder / "landmarks"
     folder.mkdir(parents=True, exist_ok=True)
     try:
