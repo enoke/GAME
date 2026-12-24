@@ -89,3 +89,14 @@ def test_backdrop_meets_the_terrain_at_its_border():
     done = terrain.settle(far, far_grid, FLAT, GRID, fixed)
     border = int(64 + GRID.half / 60)
     assert done[64, border] == pytest.approx(10, abs=0.8) and done[64, 128] == pytest.approx(22, abs=0.5) and done[64, 100] == 22
+
+
+def test_temple_has_wooden_walls_and_no_office_windows():
+    ring = [[0, 0], [30, 0], [30, 20], [0, 20], [0, 0]]
+    item = {"kind": "building", "type": "temple", "shape": "area", "points": ring, "tags": {"building": "temple", "height": "15"}}
+    found = buildings.outlines([item], 1000)
+    mesh = buildings.build(found, np.zeros((GRID.size, GRID.size), np.float32), GRID)
+    surfaces = {key[0] for key in mesh.groups}
+    assert "wood" in surfaces and not surfaces & {"facade", "office"}
+    low, high = mesh.bounds()
+    assert high[2] == pytest.approx(15, abs=0.1) and low[0] < -0.5  # the roof reaches beyond the wall

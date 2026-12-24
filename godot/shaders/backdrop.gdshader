@@ -38,7 +38,10 @@ void vertex() {
 }
 
 float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+	// Whole numbers, because a sine this steep differs between neighbouring cells and shows as squares.
+	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
+	uint h = (q.x ^ q.y) * 1597334673u;
+	return float(h ^ (h >> 16u)) / 4294967295.0;
 }
 
 float noise(vec2 p) {

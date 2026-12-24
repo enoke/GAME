@@ -5,6 +5,7 @@ extends Node3D
 const SOLID_RANGE := 140.0
 const PLAIN := {
 	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
+	"floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
 }
 
 var _materials := {}
@@ -52,9 +53,11 @@ func _surface(key: String) -> ShaderMaterial:
 		return _materials[key]
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/surface.gdshader")
-	var file := "plaster" if key == "facade" else key
+	var kinds := {"facade": 1, "office": 2}
+	var file := "plaster" if kinds.has(key) else key
 	var picture := "res://assets/walls/%s_alb_ht.png" % file
-	material.set_shader_parameter("windows", key == "facade")
+	material.set_shader_parameter("windows", kinds.get(key, 0))
+	material.set_shader_parameter("floodlight", 1.0 if key == "floodlit" else 0.0)
 	if ResourceLoader.exists(picture):
 		material.set_shader_parameter("textured", true)
 		material.set_shader_parameter("albedo_height", load(picture))

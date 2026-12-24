@@ -25,6 +25,7 @@ PLASTER = ["#d8cbb2", "#cfb98f", "#c98f62", "#b8a894", "#dcd6c8", "#a89f92", "#c
 MODERN = ["#b9bab6", "#8f9496", "#c9c5ba", "#a39a8c", "#6f767a", "#d9d8d2", "#7d6a5c", "#9aa3a8"]
 ROOF_FLAT, ROOF_TILE, ROOF_METAL = "#6d6b66", "#9a5237", "#5a5f61"
 WALLS = {"brick": "brick", "stone": "stone_blocks", "sandstone": "stone_blocks", "limestone": "stone_blocks", "marble": "marble", "wood": "wood", "timber_framing": "plaster", "metal": "painted_metal"}
+SACRED = {"temple", "shrine", "pagoda"}  # timber halls: tiled roofs with wide eaves, no rows of windows
 SKIP = {"no", "ruins", "demolished", "construction", "underground"}
 
 
@@ -159,16 +160,19 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
         floor = float(np.median(ground))
         foot = float(ground.min()) - 1.0 if o.low <= 0.5 else floor + o.low
         top = floor + o.high
-        old = o.kind in ("house", "detached", "farm", "church", "chapel", "cabin", "barn", "temple", "shrine") or not dense
+        sacred = o.kind in SACRED
+        old = sacred or o.kind in ("house", "detached", "farm", "church", "chapel", "cabin", "barn") or not dense
         tall = o.high - o.low > 22
         shades = MODERN if tall or (dense and o.seed % 3) else PLASTER
         colour = linear(o.tags.get("building:colour") or o.tags.get("building:facade:colour"), shades[o.seed % len(shades)])
         material = o.tags.get("building:material") or o.tags.get("building:facade:material", "")
         shape = o.tags.get("roof:shape")
+        if sacred and shape is None:
+            shape = o.tags["roof:shape"] = "hipped"
         if shape is None and o.item["kind"] == "building" and old and not tall and o.shape.area < 450 and o.shape.minimum_rotated_rectangle.area < o.shape.area * 1.25 and o.kind not in ("garage", "garages", "roof", "greenhouse", "kiosk"):
             shape = o.tags["roof:shape"] = "gabled"
         pitched = shape not in (None, "flat", "skillion") and len(ring) >= 3
-        roof_colour = linear(o.tags.get("roof:colour"), ROOF_TILE if pitched and not dense else ROOF_METAL if pitched else ROOF_FLAT)
+        roof_colour = linear(o.tags.get("roof:colour"), ROOF_FLAT if sacred else ROOF_TILE if pitched and not dense else ROOF_METAL if pitched else ROOF_FLAT)
         roof_surface = {"metal": "roof_metal", "copper": "roof_metal", "tile": "roof_tiles", "roof_tiles": "roof_tiles", "concrete": "concrete", "gold": "gold"}.get(o.tags.get("roof:material", ""), "roof_tiles" if pitched else "concrete")
         eaves = top
         if pitched:
@@ -176,17 +180,24 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
             rise = o.roof or min(width * 0.35, (top - foot) * 0.45, 6.0)
             eaves = top - rise if o.tags.get("height") or o.tags.get("building:part") else top
             top = eaves + rise
-        windows = material not in ("wood", "metal") and o.kind not in ("garage", "garages", "shed", "roof", "greenhouse", "barn", "hut") and eaves - foot > 3 and o.shape.area > 25
-        surface = "facade" if windows and material in ("", "plaster", "concrete", "glass", "cement_block", "brick") else WALLS.get(material, "glass" if o.kind == "greenhouse" else "plaster")
+        windows = not sacred and material not in ("wood", "metal") and o.kind not in ("garage", "garages", "shed", "roof", "greenhouse", "barn", "hut") and eaves - foot > 3 and o.shape.area > 25
+        surface = "facade" if windows and material in ("", "plaster", "concrete", "glass", "cement_block", "brick") else WALLS.get(material, "glass" if o.kind == "greenhouse" else "wood" if sacred else "plaster")
+        if surface == "facade" and shades is MODERN and (tall or o.seed % 2):
+            surface = "office"
         # Whole storeys and whole window bays, so no window is cut by an edge.
         walls = {}
-        if surface == "facade":
+        if surface in ("facade", "office"):
             base = min(floor, eaves - 1) if o.low <= 0.5 else foot
             storeys = max(1, round((eaves - base) / STOREY))
             walls = {"bay": 2.8, "v_range": ((foot - base) * storeys * STOREY / (eaves - base), storeys * STOREY)}
         if eaves - foot > 0.2:
             mesh.prism(o.shape.simplify(0.15).exterior.coords, foot, eaves, surface, colour, top=roof_surface, top_colour=roof_colour,
                        holes=[h.coords for h in o.shape.interiors], bottom=o.low > 0.5, **walls)
+        if sacred and pitched:
+            wide = o.shape.buffer(min(2.4, 0.08 * float(np.sqrt(o.shape.area))), join_style="mitre")
+            ring = np.array(wide.exterior.coords)[:-1, :2]
+            ring = ring if wide.exterior.is_ccw else ring[::-1]
+            mesh.prism(np.vstack([ring, ring[:1]]), eaves - 0.35, eaves, "wood", colour, top=roof_surface, top_colour=roof_colour, bottom=True)
         if pitched:
             _roof(mesh, o, ring, eaves + 0.01, top, roof_surface, roof_colour)
     return mesh

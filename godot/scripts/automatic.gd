@@ -77,7 +77,11 @@ func _shots() -> void:
 
 
 ## Out and back in the three gentlest directions that lie apart from each other.
-func _routes(start: Vector2) -> Array[Vector2]:
+func _routes(start: Vector2) -> Array:
+	var space := get_viewport().find_world_3d().direct_space_state
+	main.world.models.solidify(Vector3(start.x, main.world.ground(start.x, start.y), start.y))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
 	var options := []
 	for i in 36:
 		var way := Vector2.from_angle(i * TAU / 36)
@@ -86,6 +90,12 @@ func _routes(start: Vector2) -> Array[Vector2]:
 			var a := start + way * d
 			var b := a + way * 2.0
 			steepest = maxf(steepest, absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0)
+			for side: float in [-0.5, 0.5]:
+				var shift := way.orthogonal() * side
+				var from := Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + 1.2, a.y + shift.y)
+				var to := Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + 1.2, b.y + shift.y)
+				if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 0xFFFFFFFF, [main.player.get_rid()])):
+					steepest = 9.0  # a wall is in the way
 		options.append([steepest, way])
 	options.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	var goals: Array[Vector2] = []
@@ -110,7 +120,7 @@ func _walk() -> void:
 	var worst := 0.0
 	var worst_note := ""
 	var start := Vector2(spawn.x, -spawn.y)
-	for goal: Vector2 in _routes(start):
+	for goal: Vector2 in await _routes(start):
 		player.walk_to = goal
 		var here := Vector2.ZERO
 		for i in 360 * 60:
@@ -261,3 +271,52 @@ func _switch() -> void:
 		_check("terrain changed", not is_nan(after) and absf(after - before) > 0.01)
 		before = after
 		await _save("switch_" + scene)
+
+
+## Does one and the same colour look equally bright on the detailed and on the distant ground? Looks straight down on the border.
+func _border() -> void:
+	const COLOUR := 0.06
+	var world: World = main.world
+	var player: Player = main.player
+	player.set_physics_process(false)
+	var flat := Image.create(2048, 2048, false, Image.FORMAT_RGBA8)
+	flat.fill(Color(1, 1, 1, 0.5))
+	world.terrain.data.import_images([null, null, flat], Vector3(-world.half_extent(), 0, -world.half_extent()), 0.0, 1.0)
+	var factor := Color(COLOUR / 0.3, COLOUR / 0.3, COLOUR / 0.3).linear_to_srgb()
+	for i in world.terrain.assets.get_texture_count():
+		world.terrain.assets.get_texture_asset(i).albedo_color = factor
+	var same := Color(COLOUR, COLOUR, COLOUR).linear_to_srgb()
+	for name: String in ["low_colour", "high_colour", "rock_colour", "snow_colour"]:
+		world.backdrop.set_shader_parameter(name, same)
+	world.backdrop.set_shader_parameter("has_colours", false)
+	var ratios: Array[float] = []
+	for z: float in [-1500.0, -900.0, -300.0, 300.0, 900.0, 1500.0]:
+		var edge := world.half_extent()
+		player.position = Vector3(edge, world.ground(edge - 20.0, z) + 250.0, z)
+		player.rotation = Vector3.ZERO
+		player.camera.rotation = Vector3(-PI / 2, 0, 0)
+		await _frames(20)
+		await RenderingServer.frame_post_draw
+		var picture := get_viewport().get_texture().get_image()
+		var size := picture.get_size()
+		var near := _brightness(picture, Rect2i(int(size.x * 0.32), int(size.y * 0.3), int(size.x * 0.15), int(size.y * 0.6)))
+		var far := _brightness(picture, Rect2i(int(size.x * 0.53), int(size.y * 0.3), int(size.x * 0.15), int(size.y * 0.6)))
+		ratios.append(near / far)
+		print("  z %6d  near %.4f  far %.4f  ratio %.2f" % [z, near, far, near / far])
+	picture_out("border")
+	ratios.sort()
+	_check("both sides alike, median ratio %.2f" % ratios[3], absf(ratios[3] - 1.0) < 0.2)
+
+
+func picture_out(name: String) -> void:
+	get_viewport().get_texture().get_image().save_png(str(options.get("out", "user://")).path_join(name + ".png"))
+
+
+func _brightness(picture: Image, area: Rect2i) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(area.position.y, area.end.y, 7):
+		for x in range(area.position.x, area.end.x, 7):
+			total += picture.get_pixel(x, y).srgb_to_linear().get_luminance()
+			count += 1
+	return total / count

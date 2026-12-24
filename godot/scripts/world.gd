@@ -8,6 +8,7 @@ var package: ScenePackage
 var terrain: Terrain3D
 var models: Models
 var lakes: Lakes
+var backdrop: ShaderMaterial
 var _far: Image
 
 
@@ -84,7 +85,8 @@ func _build_terrain(near: Image) -> void:
 		var material: Dictionary = ground.materials[i]
 		var asset := _texture(material.key, material.key, 1.0 / float(material.tile))
 		var factor: Array = material.factor
-		asset.albedo_color = Color(factor[0], factor[1], factor[2])
+		# The plugin takes this for a screen colour and makes it linear. The factor is linear already.
+		asset.albedo_color = Color(factor[0], factor[1], factor[2]).linear_to_srgb()
 		terrain.assets.set_texture_asset(i, asset)
 	var tint := package.picture(ground.tint)
 	terrain.data.import_images([near, package.raw_image(ground.control, int(package.info.near.size)), tint], Vector3(corner, 0, corner), 0.0, 1.0)
@@ -125,6 +127,7 @@ func _build_backdrop(far: Image) -> void:
 	mesh.subdivide_width = cells - 1
 	mesh.subdivide_depth = cells - 1
 	mesh.material = material
+	backdrop = material
 	var low := float(package.info.far.min) - 20.0
 	mesh.custom_aabb = AABB(Vector3(-width / 2, low, -width / 2), Vector3(width, float(package.info.far.max) - low + 20.0, width))
 	for row in BACKDROP_CHUNKS:

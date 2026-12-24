@@ -163,3 +163,13 @@ def test_islands_stay_out_of_an_area():
     middle = [int(v) for v in GRID.index(0, 0)]
     beside = [int(v) for v in GRID.index(100, 0)]
     assert share[middle[0], middle[1]] < 0.05 and share[beside[0], beside[1]] > 0.8
+
+
+def test_unseen_path_follows_the_dark_gravel_around_it():
+    share = np.zeros((ground.COUNT, GRID.size, GRID.size), np.float32)
+    share[ground.INDEX["gravel"]] = 1
+    reflect = np.full((GRID.size, GRID.size, 4), 0.05, np.float32)
+    table = {m["key"]: m for m in ground.palette(share, reflect, {})}
+    usual = {m.key: m.albedo for m in ground.MATERIALS}
+    assert table["path"]["rgb"][1] < 0.6 * usual["path"][1]
+    assert table["grass"]["rgb"][1] == pytest.approx(usual["grass"][1], abs=0.01)  # plants are not kin of gravel

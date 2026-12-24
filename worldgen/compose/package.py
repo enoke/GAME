@@ -102,12 +102,13 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     for lake in waters:
         still |= lake["far"]
     far = lakes.carve(terrain.settle(data.far, far_grid, data.near, near_grid, still), far_grid, waters)
-    near = terrain.blend_edges(lakes.carve(terrain.roughen(data.near, near_grid, data.resolution), near_grid, waters), near_grid, far, far_grid, BLEND_WIDTH)
-    # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it.
+    near = lakes.carve(terrain.roughen(data.near, near_grid, data.resolution), near_grid, waters)
+    # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it, before the seam is closed.
     sea = float((data.far == 0).mean()) > 0.002
     if sea:
-        near[near == 0] = SEA_FLOOR
-        far[far == 0] = SEA_FLOOR
+        near[data.near == 0] = SEA_FLOOR
+        far[data.far == 0] = SEA_FLOOR
+    near = terrain.blend_edges(near, near_grid, far, far_grid, BLEND_WIDTH)
 
     log("[3/4] composing the ground")
     origin = fill_in(found, near, near_grid, far, far_grid, place.lat)
@@ -139,7 +140,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     near.astype("<f4").tofile(folder / "near.r32")
     shown = lakes.export(folder, waters, near, near_grid, far, far_grid)
-    canopy = float(np.median((near - terrain.sample(far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())))[400:-400:30, 400:-400:30]))
+    canopy = float(np.median((near - terrain.sample(data.far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())))[400:-400:30, 400:-400:30]))
     far = terrain.tuck_under(far, far_grid, near, near_grid)
     far.astype("<f4").tofile(folder / "far.r32")
     ground.control_map(share).astype("<u4").tofile(folder / "control.u32")

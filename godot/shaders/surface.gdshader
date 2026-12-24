@@ -4,11 +4,12 @@ shader_type spatial;
 uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool textured = false;
-uniform bool windows = false;
+uniform int windows = 0;  // 1 single windows, 2 bands of glass or glass walls
 uniform float tile = 3.0;
 uniform float roughness = 0.7;
 uniform float metallic = 0.0;
 uniform float glow = 0.0;
+uniform float floodlight = 0.0;
 uniform float night = 0.0;
 const float NEUTRAL = 0.30;
 const vec2 BAY = vec2(2.8, 3.3);
@@ -17,7 +18,10 @@ varying vec3 world;
 varying flat vec3 tint;  // not blended, so numbers drawn from it stay the same over a whole wall
 
 float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+	// Whole numbers, because a sine this steep differs between neighbouring cells and shows as squares.
+	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
+	uint h = (q.x ^ q.y) * 1597334673u;
+	return float(h ^ (h >> 16u)) / 4294967295.0;
 }
 
 float noise(vec2 p) {
@@ -55,12 +59,15 @@ void fragment() {
 	colour *= 0.86 + 0.28 * noise(world.xz / 6.0 + world.y / 5.0);
 	float metal = metallic;
 	float specular = 0.4;
-	vec3 light = COLOR.rgb * glow;
-	if (windows && UV.y > 0.0) {
+	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9);
+	if (windows > 0 && UV.y > 0.0) {
 		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1)));
 		vec2 cell = floor(UV / BAY);
 		vec2 at = fract(UV / BAY);
 		vec2 half_size = vec2(mix(0.20, 0.42, style), mix(0.24, 0.36, fract(style * 7.0)));
+		if (windows == 2) {
+			half_size = style < 0.55 ? vec2(0.52, mix(0.22, 0.32, style)) : vec2(0.465, 0.45);
+		}
 		vec2 off = abs(at - vec2(0.5, 0.54)) - half_size;
 		// Far away the windows melt into the average instead of flickering.
 		vec2 width = fwidth(UV / BAY);

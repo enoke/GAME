@@ -20,6 +20,7 @@ HUE_LIMIT = (0.8, 1.25)
 NARROW = ("asphalt", "paving", "path")  # too narrow for the satellite, which sees the grass beside them
 PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
+KIN = (("grass", "moss", "forest"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
@@ -183,8 +184,8 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     # Weak green under "trees" means scrub with stones between it, as above the tree line.
     scrub = trees * (1 - ramp(green + rough * 0.05, 0.42, 0.58))
     trees = trees - scrub
-    out[INDEX["forest"]] += trees * 0.8
-    out[INDEX["moss"]] += trees * 0.2 + scrub * 0.55
+    out[INDEX["forest"]] += trees * 0.93
+    out[INDEX["moss"]] += trees * 0.07 + scrub * 0.55
     out[INDEX["scree"]] += scrub * 0.45
     built = part(lc.BUILT)
     town = ramp(float(built.mean()), 0.06, 0.2)  # yards in a town are paved, on a farm they are gravel
@@ -229,17 +230,26 @@ def control_map(share: np.ndarray) -> np.ndarray:
     return (first.astype(np.uint32) << 27) | (second.astype(np.uint32) << 22) | (blend << 14)
 
 
+def _kin_light(key: str, medians: dict) -> float:
+    """How much darker or lighter than usual the related materials are here. Stands in for a material the satellite cannot see."""
+    kin = [m for group in KIN if key in group for m in MATERIALS if m.key in group and m.key in medians]
+    if not kin:
+        return 1.0
+    return float(np.clip(np.exp(np.mean([np.log(max(luminance(medians[m.key]), 1e-3) / luminance(np.array(m.albedo))) for m in kin])), 0.4, 1.5))
+
+
 def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
     """Colour of every material: brightness from the satellite, hue from the satellite and the photographs."""
     colour = reflect[..., :3]
     known = np.isfinite(colour).all(2)
     result = []
+    areas = [known & (share[index] > 0.6) for index in range(COUNT)]
+    medians = {m.key: np.median(colour[area], axis=0) for m, area in zip(MATERIALS, areas) if area.sum() >= 300 and m.key not in NARROW}
     for index, material in enumerate(MATERIALS):
         default = np.array(material.albedo, np.float32)
-        area = known & (share[index] > 0.6)
-        pixels = int(area.sum())
-        seen = pixels >= 300 and material.key not in NARROW
-        base = np.median(colour[area], axis=0) if seen else default
+        pixels = int(areas[index].sum())
+        seen = material.key in medians
+        base = medians[material.key] if seen else default * _kin_light(material.key, medians)
         # Cliffs and woods look darker from space than they are, because of their own shadows.
         floor = 0.6 if material.key in ("rock", "forest") else 0.2
         light = float(np.clip(luminance(base), luminance(default) * floor, luminance(default) * 1.9))
@@ -298,6 +308,9 @@ def backdrop(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndar
     """sRGB image of the distant land in the same colours as the near ground. Lakes keep their own colour."""
     reflect = clear_haze(reflect, cover)
     share = weights(height, grid, cover, reflect, [])
-    colour = colours(share, reflect, table)
+    # Cells beside a lake or the sea are half water in the image, which would paint the shore blue.
+    water = cover == lc.WATER
+    beside = ndimage.binary_dilation(water, structure=np.ones((3, 3))) & ~water
+    colour = colours(share, np.where(beside[..., None], np.nan, reflect), table)
     lake = np.where(np.isfinite(reflect[..., :3]), reflect[..., :3], np.array([0.012, 0.03, 0.04], np.float32))
-    return encode(np.where((cover == lc.WATER)[..., None], lake, colour))
+    return encode(np.where(water[..., None], lake, colour))

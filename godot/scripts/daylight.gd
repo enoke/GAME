@@ -32,6 +32,10 @@ func _ready() -> void:
 	look.sky = sky
 	look.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	look.tonemap_mode = Environment.TONE_MAPPER_AGX
+	# AgX washes out strong light, this gives some of the colour back.
+	look.adjustment_enabled = true
+	look.adjustment_saturation = 1.22
+	look.adjustment_contrast = 1.06
 	# Ground colours are real reflectance (grass is about 0.08), so the light has to be strong.
 	look.ambient_light_sky_contribution = 1.0
 	look.ssao_enabled = true
@@ -87,16 +91,16 @@ func update() -> void:
 	else:
 		# The full moon stands opposite the sun. It lights the ground but must not draw a sun in the sky.
 		to_sun = Vector3(-to_sun.x, maxf(-to_sun.y, 0.35), -to_sun.z).normalized()
-		sun.light_color = Color(0.62, 0.74, 1.0)
+		sun.light_color = Color(0.74, 0.82, 1.0)
 		sun.light_energy = 0.32 * smoothstep(-3.0, -8.0, altitude)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	sun.basis = Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
 	sky_material.energy_multiplier = 3.2
 	sky_material.night_sky = _night_sky if altitude < -3.0 else null
 	# Eyes open up when it gets dark, though not enough to turn night into day.
-	var adapted := lerpf(3.0, 1.0, smoothstep(-4.0, 22.0, altitude)) * lerpf(1.0, 0.82, smoothstep(35.0, 65.0, altitude))
-	look.tonemap_exposure = 1.7 * brightness * adapted
-	look.ambient_light_color = Color(0.30, 0.42, 0.75)
+	var adapted := lerpf(3.4, 1.0, smoothstep(-4.0, 22.0, altitude)) * lerpf(1.0, 0.82, smoothstep(35.0, 65.0, altitude))
+	look.tonemap_exposure = 1.05 * brightness * adapted
+	look.ambient_light_color = Color(0.40, 0.47, 0.64)
 	look.ambient_light_sky_contribution = lerpf(1.0, 0.0, dark)
 	look.ambient_light_energy = lerpf(1.0, 0.22, dark)
 	look.background_energy_multiplier = 1.0
