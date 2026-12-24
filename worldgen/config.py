@@ -3,6 +3,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_DIR = ROOT / "data" / "cache"
 SCENES_DIR = ROOT / "data" / "scenes"
+MAPS_DIR = ROOT / "data" / "maps"
 CACHE_LIMIT_BYTES = 3 * 1024**3
 
 # Sent to public services, so it must not identify the user.

@@ -67,6 +67,14 @@ def _wikidata(text: str) -> Place | None:
     return None
 
 
+def named(name: str, position: str) -> Place:
+    """A scene with a chosen name and centre, for a spot between several places."""
+    spot = parse_position(position)
+    if not spot:
+        raise ValueError(f"not a valid position: {position}")
+    return Place(name.strip(), *spot, label=name.strip(), kind="position", aliases=region(*spot))
+
+
 def find(text: str) -> Place:
     position = parse_position(text)
     if position:

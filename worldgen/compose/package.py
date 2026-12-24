@@ -92,6 +92,11 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     data = found["elevation"]
     log(f"      {data.source}, datum shift {data.datum_shift:.1f} m, filled {data.filled:.1%}")
 
+    famous = landmarks.inside(frame, near_grid.half)
+    for landmark in famous:
+        if hasattr(landmark, "amend"):
+            landmark.amend(found.get("map", []))
+
     log("[2/4] composing terrain")
     if data.resolution >= 30 and "cover" in found:
         data.near = bare_earth.bare_ground(data.near, near_grid, found["cover"], found.get("map", ()))
@@ -118,7 +123,6 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         found["far_cover"][lake["far"]] = landcover.WATER
         wet |= lake["near"]
     near = terrain.lay_paths(near, near_grid, found["map"], wet)
-    famous = landmarks.inside(frame, near_grid.half)
     for landmark in famous:
         if hasattr(landmark, "site"):
             before = near
@@ -178,7 +182,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "sea": sea,
         "spawn": spawn,
         "ground": {"control": "control.u32", "tint": "tint.png", "far_colour": "far_colour.png", "materials": materials},
-        "models": models, "lakes": shown, "features": "features.json", "plants": (plants or {}).get("plants", []),
+        "models": models, "lakes": shown, "trees": chosen_trees(famous, frame, found["map"], log), "features": "features.json", "plants": (plants or {}).get("plants", []),
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }
@@ -201,8 +205,44 @@ def build_landmarks(famous: list, frame: LocalFrame, near: np.ndarray, grid: Gri
     return built
 
 
-def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, built: dict, wet_level: np.ndarray, log) -> list[dict]:
-    """Save ordinary buildings, bridges and landmarks as models."""
+def refresh(name: str, only: str = "", scenes_dir: Path = SCENES_DIR, log=print) -> None:
+    """Build the models of a finished package again, without downloading or shaping the ground. For work on a landmark."""
+    folder = scenes_dir / name
+    scene = json.loads((folder / "scene.json").read_text("utf-8"))
+    features = json.loads((folder / "features.json").read_text("utf-8"))
+    frame, grid = LocalFrame(scene["lat"], scene["lon"]), Grid(scene["near"]["size"], scene["near"]["spacing"])
+    near = np.fromfile(folder / "near.r32", "<f4").reshape(grid.size, grid.size)
+    famous = landmarks.inside(frame, grid.half)
+    for landmark in famous:
+        if hasattr(landmark, "amend"):
+            landmark.amend(features)
+        if hasattr(landmark, "site"):
+            landmark.site(frame, lambda x, y: terrain.sample(near, grid, x, y), features)  # replaces() may rely on it
+    chosen = [m for m in famous if not only or m.__name__.rsplit(".", 1)[-1] == only]
+    houses = buildings.outlines(features, grid.half, lambda f: any(m.replaces(f) for m in famous))
+    fresh = write_models(folder, frame, near, grid, features, houses, build_landmarks(chosen, frame, near, grid, features, log), None, log)
+    # Another run may have changed the list in the meantime, so read it again.
+    scene = json.loads((folder / "scene.json").read_text("utf-8"))
+    names = {m["name"] for m in fresh}
+    scene["models"] = [m for m in scene["models"] if m["name"] not in names] + fresh
+    scene["trees"] = chosen_trees(famous, frame, features, log)
+    (folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), "utf-8")
+
+
+def chosen_trees(famous: list, frame: LocalFrame, features: list[dict], log) -> list[dict]:
+    """Trees that landmarks ask for by name."""
+    result = []
+    for landmark in famous:
+        if hasattr(landmark, "trees"):
+            try:
+                result += [{"species": t["species"], "x": round(float(t["x"]), 2), "y": round(float(t["y"]), 2), "height": round(float(t["height"]), 1)} for t in landmark.trees(frame, features)]
+            except Exception as error:
+                log(f"      trees of {landmark.NAME} failed: {type(error).__name__}: {error}")
+    return result
+
+
+def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, built: dict, wet_level: np.ndarray | None, log) -> list[dict]:
+    """Save ordinary buildings, bridges and landmarks as models. Without wet_level the bridges are left as they are."""
     ground_at = lambda x, y: terrain.sample(near, grid, x, y)
     target = folder / "models"
     target.mkdir(exist_ok=True)
@@ -217,7 +257,7 @@ def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, 
         row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))
         return wet_level[row, col]
 
-    decks, count = bridges.build(features, near, grid, water, lambda f: any(m.replaces(f) for m in built))
+    decks, count = bridges.build(features if wet_level is not None else [], near, grid, water, lambda f: any(m.replaces(f) for m in built))
     if decks.triangles:
         decks.write(target / "bridges.glb")
         models.append({"name": "橋", "file": "models/bridges.glb", "count": count, "triangles": decks.triangles})

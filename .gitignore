@@ -4,6 +4,7 @@ __pycache__/
 data/cache/
 data/scenes/
 data/models/
+data/maps/
 godot/assets/terrain/*.png
 godot/assets/terrain/*.import
 godot/assets/walls/

@@ -5,8 +5,11 @@ from __future__ import annotations
 import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import numpy as np
+
 from .. import cache
 from ..geo import LocalFrame
+from . import osm_extract
 from .http import request_json
 
 SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
@@ -62,16 +65,18 @@ def _member_rings(element: dict, roles: tuple) -> list[list[dict]]:
 
 
 def _local(frame: LocalFrame, nodes: list[dict]) -> list[list[float]]:
-    points = []
-    for node in nodes:
-        if node:  # a point outside the requested box may be missing
-            x, y = frame.to_local(node["lat"], node["lon"])
-            points.append([round(float(x), 2), round(float(y), 2)])
-    return points
+    nodes = [node for node in nodes if node]  # a point outside the requested box may be missing
+    if not nodes:
+        return []
+    x, y = frame.to_local([node["lat"] for node in nodes], [node["lon"] for node in nodes])
+    return np.round(np.column_stack([x, y]), 2).tolist()
 
 
 def fetch(frame: LocalFrame, half: float) -> list[dict]:
-    text = query(frame.bounds(half))
+    bounds = frame.bounds(half)
+    if osm_extract.covers(bounds):
+        return read(frame, osm_extract.elements(bounds))
+    text = query(bounds)
 
     def download():
         """Ask every server at once and take the first good answer."""
@@ -90,8 +95,13 @@ def fetch(frame: LocalFrame, half: float) -> list[dict]:
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
 
+    return read(frame, cache.document("osm", text, download))
+
+
+def read(frame: LocalFrame, elements: list[dict]) -> list[dict]:
+    """Map elements as features in local metres."""
     features = []
-    for element in cache.document("osm", text, download):
+    for element in elements:
         tags = {k: v for k, v in element.get("tags", {}).items() if k in TAGS}
         kind = next((k for k in KEYS if k in tags), None)
         if not kind:
