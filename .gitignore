@@ -18,3 +18,4 @@ godot/.godot/
 shots/
 godot/check.gd
 godot/check.gd.uid
+data/*.log

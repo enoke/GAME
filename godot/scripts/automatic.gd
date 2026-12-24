@@ -99,10 +99,11 @@ func _routes(start: Vector2) -> Array:
 			var steep := absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0
 			for side: float in [-0.5, 0.5]:
 				var shift := way.orthogonal() * side
-				var from := Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + 1.2, a.y + shift.y)
-				var to := Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + 1.2, b.y + shift.y)
-				if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 0xFFFFFFFF, [main.player.get_rid()])):
-					steep = 9.0  # a wall is in the way
+				for tall: float in [0.55, 1.2]:  # low walls stop a walker as well
+					var from := Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + tall, a.y + shift.y)
+					var to := Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + tall, b.y + shift.y)
+					if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 0xFFFFFFFF, [main.player.get_rid()])):
+						steep = 9.0  # a wall is in the way
 			# The player climbs 52 degrees. A path across a steeper side is no path either.
 			var aside := way.orthogonal() * 1.0
 			var across := absf(main.world.ground(b.x + aside.x, b.y + aside.y) - main.world.ground(b.x - aside.x, b.y - aside.y)) / 2.0
@@ -159,11 +160,60 @@ func _walk() -> void:
 			if here.distance_to(goal) < 1.5:
 				break
 		_check("walked to (%d, %d), stopped %.1f m away" % [goal.x, goal.y, here.distance_to(goal)], here.distance_to(goal) < 4.0)
+		if here.distance_to(goal) >= 4.0:
+			print("  stands at (%.1f, %.1f, %.1f), ground %.1f" % [here.x, player.position.y, here.y, main.world.ground(here.x, here.y)])
+			for i in player.get_slide_collision_count():
+				var hit := player.get_slide_collision(i)
+				print("    against ", hit.get_collider(), " at ", hit.get_position(), " facing ", hit.get_normal(), " part of ", hit.get_collider().get_parent().name if hit.get_collider() is Node else "")
+			break
 	player.walk_to = null
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 120
 	print("  deepest ", worst_note)
 	_check("never fell through (deepest %.2f m, rescues %d)" % [worst, player.rescues], worst > -0.15 and player.rescues <= (1 if main.world is RegionWorld else 0))
+
+
+## Walks along the places in --trail and says where it got stuck. A little to the side is tried before giving up.
+func _trail() -> void:
+	var player: Player = main.player
+	var goals := []
+	for spot: String in str(options.get("trail", "")).split(";", false):
+		goals.append(Vector2(float(spot.split(",")[0]), float(spot.split(",")[1])))
+	main.world.follow(Vector3(goals[0].x, 0, goals[0].y), true)
+	player.place(goals[0].x, goals[0].y, 0.0)
+	Engine.time_scale = 3.0
+	Engine.physics_ticks_per_second = 360
+	Engine.max_physics_steps_per_frame = 32
+	var stuck := 0
+	var walked := 0.0
+	for goal: Vector2 in goals:
+		var here := Vector2(player.position.x, player.position.z)
+		walked += here.distance_to(goal)
+		var budget := int(360 * (here.distance_to(goal) / 6.0 + 1.5))
+		for aside: float in [0.0, 2.5, -2.5]:
+			var way := (goal - here).normalized().orthogonal() * aside
+			if aside != 0.0:
+				player.walk_to = Vector2(player.position.x, player.position.z) + way
+				for i in 150:
+					await get_tree().physics_frame
+			player.walk_to = goal
+			for i in budget:
+				await get_tree().physics_frame
+				if Vector2(player.position.x, player.position.z).distance_to(goal) < 1.5:
+					break
+			if Vector2(player.position.x, player.position.z).distance_to(goal) < 3.0:
+				break
+		here = Vector2(player.position.x, player.position.z)
+		if here.distance_to(goal) >= 3.0:
+			stuck += 1
+			print("  stuck at (%.1f, %.1f, %.1f), %.1f m before (%.1f, %.1f)" % [here.x, player.position.y, here.y, here.distance_to(goal), goal.x, goal.y])
+			for i in player.get_slide_collision_count():
+				print("    against ", player.get_slide_collision(i).get_collider(), " facing ", player.get_slide_collision(i).get_normal())
+			player.place(goal.x, goal.y, 0.0)
+	player.walk_to = null
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = 120
+	_check("walked the trail of %.0f m, stuck %d times" % [walked, stuck], stuck == 0)
 
 
 func _press(code: Key, down: bool) -> void:
@@ -256,28 +306,53 @@ func _light() -> void:
 
 
 func _bench() -> void:
+	var spawn: Dictionary = main.world.package.info.spawn
+	var centre := Vector2(spawn.x, -spawn.y)
+	await _time_way("around the start", 12.0, func(t: float) -> Array:
+		return [centre + Vector2.from_angle(t * TAU) * 60.0, t * TAU * 2.0])
+
+
+## As fast as one can run, over new land all the time.
+func _ride() -> void:
+	var spawn: Dictionary = main.world.package.info.spawn
+	var centre := Vector2(spawn.x, -spawn.y)
+	var length := 1400.0 if main.world is RegionWorld else 700.0
+	await _time_way("a run of %d m" % length, length / 40.0, func(t: float) -> Array:
+		return [centre + Vector2(1.0, -0.6).normalized() * t * length, -PI / 3.0])
+
+
+func _time_way(what: String, seconds: float, way: Callable) -> void:
 	var player: Player = main.player
 	player.set_physics_process(false)
-	var spawn: Dictionary = main.world.package.info.spawn
 	var times: Array[float] = []
-	var centre := Vector2(spawn.x, -spawn.y)
+	var slow := []
+	var screen := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(screen, true)
 	await _frames(60)
 	var last := Time.get_ticks_usec()
 	var began := last
-	while last - began < 12_000_000:
-		var t := (last - began) / 12_000_000.0
-		var at := centre + Vector2.from_angle(t * TAU) * 60.0
+	while last - began < seconds * 1e6:
+		var t := (last - began) / (seconds * 1e6)
+		var goal: Array = way.call(t)
+		var at: Vector2 = goal[0]
 		player.position = Vector3(at.x, main.world.ground(at.x, at.y), at.y)
-		player.rotation = Vector3(0, t * TAU * 2.0, 0)
+		player.rotation = Vector3(0, goal[1], 0)
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()
-		times.append((now - last) / 1000.0)
+		var took := (now - last) / 1000.0
+		times.append(took)
+		if took > 25.0:
+			slow.append([took, "%.1f s: %.0f ms (physics %.0f, scripts %.0f, drawing %.0f, card %.0f)" % [t * seconds, took, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+				RenderingServer.viewport_get_measured_render_time_cpu(screen) + RenderingServer.get_frame_setup_time_cpu(), RenderingServer.viewport_get_measured_render_time_gpu(screen)]])
 		last = now
 	times.sort()
 	var total := 0.0
 	for value in times:
 		total += value
-	print("  average %.1f fps, slowest 1%% %.1f fps, frames %d" % [1000.0 * times.size() / total, 1000.0 / times[int(times.size() * 0.99)], times.size()])
+	print("  %s: average %.1f fps, slowest 1%% %.1f fps, frames %d" % [what, 1000.0 * times.size() / total, 1000.0 / times[int(times.size() * 0.99)], times.size()])
+	slow.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	for entry: Array in slow.slice(0, 6):
+		print("    ", entry[1])
 	print("  video memory %.0f MB, triangles %.1f M, draw calls %d" % [
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1e6,
