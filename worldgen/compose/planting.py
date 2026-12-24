@@ -1,7 +1,8 @@
 """Decide where trees stand and of what kind they are.
 
-The land cover and the satellite say where it is wooded, the map knows single trees, rows and
-orchards, and the usual temperature at that height says what can grow there.
+A map of the height of the leaves, made from pictures of one metre, says where trees stand and how tall they are. Where it
+is missing, the land cover and the satellite say where it is wooded. The map of the streets knows single trees, rows and
+orchards. What kind they are follows from the part of the world, the usual temperature at that height, and their size.
 """
 
 from __future__ import annotations
@@ -11,35 +12,84 @@ import re
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
+from scipy.spatial import cKDTree
+from scipy.special import ndtr
 
+from ..colour import luminance
 from ..geo import Grid
 from ..materials import INDEX
 from ..plants.growth import KINDS, NAMES
 from ..sources import landcover as lc
 from .ground import ROAD_WIDTH, fill, ramp, vegetation_index
-from .terrain import _along, noise, sample
+from .terrain import _along, _dice, noise, sample
 
 TILE, FAR_CELL, NEAR_CELL = 1024.0, 256.0, 64.0
 TALLEST = 60.0
-# Three pixels of four bytes, read by plant_far.gdshader.
-RECORD = np.dtype([("x", "<u2"), ("z", "<u2"), ("y", "<u2"), ("look", "u1"), ("size", "u1"), ("yaw", "u1"), ("hue", "u1"), ("light", "u1"), ("spare", "u1")])
-STEP = 6.0  # metres between trees in a closed wood
+# Three pixels of four bytes, read by plant_far.gdshader. crowd: 0 for a tree that stands alone, 255 deep in a wood.
+RECORD = np.dtype([("x", "<u2"), ("z", "<u2"), ("y", "<u2"), ("look", "u1"), ("size", "u1"), ("yaw", "u1"), ("hue", "u1"), ("light", "u1"), ("crowd", "u1")])
+STEP = 6.0  # metres between trees in a closed wood, where only the land cover is known
+LOWEST = 2.6  # metres; what is lower on the map of heights may be grass or a car
+CROWNS = ((14.0, 99.0, 5.6), (9.0, 14.0, 4.8), (5.0, 9.0, 3.8), (LOWEST, 5.0, 2.4))  # trees of this height keep that distance
 # Yearly mean temperature at sea level by latitude.
 SEA_LEVEL = ((0, 15, 25, 35, 45, 55, 63, 70, 90), (27, 27, 22.5, 15.5, 11, 7, 4, -7, -18))
+# Parts of the world with their own trees: south, north, west, east.
+REGIONS = {"taiwan": (21.5, 26.5, 119.0, 122.4), "japan": (24.0, 46.0, 122.4, 146.0), "iceland": (63.0, 67.0, -25.0, -13.0), "mediterranean": (30.0, 44.6, -10.0, 37.0), "russia": (50.0, 70.0, 27.0, 90.0)}
 # Share of every kind of tree in a wood, by yearly mean temperature.
 WOODS = {
-    22: {"broadleaf": 0.62, "banyan": 0.13, "bamboo": 0.12, "shrub": 0.13},
-    17: {"broadleaf": 0.62, "cedar": 0.12, "bamboo": 0.12, "banyan": 0.02, "shrub": 0.12},
-    13: {"broadleaf": 0.45, "cedar": 0.42, "sweetgum": 0.05, "shrub": 0.08},
-    9: {"broadleaf": 0.35, "cedar": 0.36, "pine": 0.16, "sweetgum": 0.13},
-    5: {"cedar": 0.60, "pine": 0.32, "broadleaf": 0.08},
-    2: {"cedar": 0.75, "pine": 0.10, "shrub": 0.15},
-    0: {"shrub": 1.0},
+    "taiwan": {
+        22: {"acacia": 0.34, "broadleaf": 0.18, "laurel": 0.15, "camphor": 0.09, "bamboo": 0.12, "banyan": 0.04, "betel": 0.02, "bush": 0.06},
+        19: {"laurel": 0.34, "broadleaf": 0.20, "bamboo": 0.14, "cedar": 0.12, "camphor": 0.05, "acacia": 0.05, "tree_fern": 0.05, "bush": 0.05},
+        15: {"laurel": 0.40, "cedar": 0.32, "broadleaf": 0.12, "tree_fern": 0.05, "bamboo": 0.05, "sweetgum": 0.06},
+        11: {"hemlock": 0.30, "laurel": 0.26, "cedar": 0.24, "pine": 0.16, "sweetgum": 0.04},
+        7: {"hemlock": 0.52, "fir": 0.24, "pine": 0.24},
+        4: {"fir": 0.92, "snag": 0.05, "shrub": 0.03}, 2.6: {"fir": 0.45, "shrub": 0.55}, 1.5: {"shrub": 1.0},
+    },
+    "japan": {
+        16: {"laurel": 0.34, "broadleaf": 0.24, "cedar": 0.26, "bamboo": 0.08, "camphor": 0.04, "bush": 0.04},
+        12: {"cedar": 0.34, "broadleaf": 0.28, "pine": 0.14, "sweetgum": 0.12, "laurel": 0.08, "bush": 0.04},
+        9: {"broadleaf": 0.26, "larch": 0.24, "pine": 0.18, "cedar": 0.16, "sweetgum": 0.12, "bush": 0.04},
+        6: {"larch": 0.32, "fir": 0.24, "hemlock": 0.18, "broadleaf": 0.14, "birch": 0.12},
+        3: {"fir": 0.50, "larch": 0.32, "birch": 0.18}, 1: {"larch": 0.5, "birch": 0.3, "shrub": 0.2}, 0: {"shrub": 1.0},
+    },
+    "iceland": {3: {"birch": 0.72, "fir": 0.12, "larch": 0.07, "pine": 0.04, "bush": 0.05}, 1: {"birch": 0.9, "shrub": 0.1}, 0: {"shrub": 1.0}},
+    "mediterranean": {
+        15: {"laurel": 0.36, "stone_pine": 0.26, "broadleaf": 0.20, "column_cypress": 0.08, "bush": 0.10},
+        10: {"broadleaf": 0.62, "laurel": 0.10, "pine": 0.10, "linden": 0.08, "fir": 0.05, "bush": 0.05}, 5: {"fir": 0.55, "broadleaf": 0.30, "pine": 0.15}, 1: {"pine": 0.5, "shrub": 0.5}, 0: {"shrub": 1.0},
+    },
+    "russia": {6: {"poplar": 0.32, "fir": 0.22, "linden": 0.16, "broadleaf": 0.14, "pine": 0.12, "bush": 0.04}, 1: {"fir": 0.45, "poplar": 0.30, "pine": 0.25}, 0: {"fir": 0.5, "birch": 0.5}},
+    "elsewhere": {
+        22: {"broadleaf": 0.42, "laurel": 0.30, "banyan": 0.08, "bamboo": 0.08, "bush": 0.12},
+        17: {"broadleaf": 0.40, "laurel": 0.34, "pine": 0.10, "bamboo": 0.06, "bush": 0.10},
+        12: {"broadleaf": 0.56, "linden": 0.12, "pine": 0.14, "fir": 0.12, "bush": 0.06},
+        8: {"broadleaf": 0.38, "fir": 0.30, "poplar": 0.12, "linden": 0.08, "pine": 0.12}, 4: {"fir": 0.62, "larch": 0.14, "pine": 0.14, "birch": 0.10}, 2: {"fir": 0.5, "birch": 0.25, "shrub": 0.25}, 0: {"shrub": 1.0},
+    },
 }
-TOWN = {20: {"banyan": 0.28, "broadleaf": 0.44, "royal_palm": 0.05, "flame": 0.05, "cherry": 0.06, "shrub": 0.12}, 12: {"broadleaf": 0.55, "sweetgum": 0.2, "cherry": 0.1, "cedar": 0.05, "shrub": 0.1},
-        0: {"broadleaf": 0.6, "sweetgum": 0.25, "cedar": 0.15}}
-SPECIES = ((r"ficus|榕", "banyan"), (r"pinus|松", "pine"), (r"taxodium|落羽", "bald_cypress"), (r"cryptomeria|chamaecyparis|cunninghamia|abies|picea|juniperus|taiwania|柳杉|檜|柏|冷杉|雲杉", "cedar"), (r"liquidambar|acer|楓|槭", "sweetgum"),
-           (r"roystonea|arec|palm|phoenix|livistona|cocos|椰|棕|蒲葵", "royal_palm"), (r"prunus|櫻|梅|桃|李", "cherry"), (r"delonix|鳳凰", "flame"), (r"bambus|phyllostachys|竹", "bamboo"))
+TOWN = {
+    "taiwan": {20: {"camphor": 0.25, "banyan": 0.17, "broadleaf": 0.23, "laurel": 0.07, "acacia": 0.05, "flame": 0.04, "sweetgum": 0.03, "cherry": 0.05, "royal_palm": 0.03, "bald_cypress": 0.02, "bush": 0.06}, 14: {"broadleaf": 0.35, "sweetgum": 0.2, "cherry": 0.2, "cedar": 0.15, "bush": 0.1}},
+    "japan": {14: {"broadleaf": 0.34, "camphor": 0.14, "cherry": 0.20, "sweetgum": 0.14, "pine": 0.10, "bush": 0.08}, 8: {"cherry": 0.24, "sweetgum": 0.24, "broadleaf": 0.24, "pine": 0.18, "bush": 0.10}},
+    "iceland": {4: {"birch": 0.6, "poplar": 0.25, "fir": 0.15}},
+    "mediterranean": {14: {"broadleaf": 0.34, "stone_pine": 0.26, "laurel": 0.16, "linden": 0.08, "column_cypress": 0.08, "bush": 0.08}, 8: {"broadleaf": 0.6, "linden": 0.3, "bush": 0.1}},
+    "russia": {6: {"linden": 0.44, "poplar": 0.20, "broadleaf": 0.22, "birch": 0.06, "fir": 0.04, "bush": 0.04}},
+    "elsewhere": {20: {"broadleaf": 0.46, "banyan": 0.16, "royal_palm": 0.10, "flame": 0.08, "laurel": 0.12, "bush": 0.08}, 12: {"broadleaf": 0.5, "linden": 0.2, "sweetgum": 0.14, "cherry": 0.08, "bush": 0.08}, 4: {"broadleaf": 0.4, "linden": 0.3, "birch": 0.15, "fir": 0.15}},
+}
+# What stands under trees and along the edge of a wood, down to the ground.
+UNDER = {"taiwan": {"bush": 0.62, "shrub": 0.26, "tree_fern": 0.06, "bamboo": 0.06}, "japan": {"bush": 0.6, "shrub": 0.4}, "iceland": {"birch": 0.4, "shrub": 0.6}}
+SPECIES = ((r"ficus|榕", "banyan"), (r"pinus pinea", "stone_pine"), (r"pinus|松(?!柏)", "pine"), (r"taxodium|落羽", "bald_cypress"), (r"cinnamomum|樟", "camphor"), (r"acacia|相思", "acacia"), (r"cupressus sempervirens", "column_cypress"), (r"larix|落葉松", "larch"),
+           (r"abies|picea|冷杉|雲杉|ель", "fir"), (r"tsuga|鐵杉", "hemlock"), (r"juniperus|龍柏|圓柏", "juniper"), (r"cryptomeria|chamaecyparis|cunninghamia|taiwania|柳杉|檜|柏|杉", "cedar"), (r"liquidambar|acer|楓|槭", "sweetgum"), (r"betula|樺|берез", "birch"), (r"tilia|椴|липа", "linden"), (r"populus|楊|тополь", "poplar"),
+           (r"areca|檳榔", "betel"), (r"roystonea|palm|phoenix|livistona|cocos|椰|棕|蒲葵", "royal_palm"), (r"prunus|櫻|梅|桃|李", "cherry"), (r"delonix|鳳凰", "flame"), (r"bambus|phyllostachys|竹", "bamboo"), (r"citrus|柚|柑|橘|茶花|camellia|杜鵑|桂花", "bush"), (r"quercus ilex|laurus|楠|青剛櫟", "laurel"))
+
+
+# How the leaves of a kind differ from the mean of its picture: hue (above 0 yellower, below bluer) and brightness, and how much single trees differ.
+TONES = {"camphor": (-0.10, -0.16, 1.0), "banyan": (-0.20, -0.20, 0.8), "laurel": (-0.16, -0.14, 1.2), "acacia": (0.04, -0.12, 0.8), "bamboo": (0.16, 0.08, 1.0), "broadleaf": (0.0, 0.0, 1.7), "bush": (0.0, -0.06, 1.5),
+         "flame": (0.10, 0.08, 1.0), "cherry": (0.04, 0.0, 1.2), "cedar": (-0.08, -0.05, 1.0), "pine": (-0.05, 0.0, 1.0)}
+
+
+def flora(lat: float, lon: float | None) -> str:
+    """Which part of the world the trees belong to."""
+    for name, (south, north, west, east) in REGIONS.items():
+        if lon is not None and south <= lat <= north and west <= lon <= east:
+            return name
+    return "elsewhere"
 
 
 def temperature(lat: float, height):
@@ -63,9 +113,16 @@ def _around(field: np.ndarray, reach: int) -> np.ndarray:
     return ndimage.map_coordinates(smooth, np.meshgrid(*at, indexing="ij"), order=1, mode="nearest").astype(np.float32)
 
 
-def _choose(shares: np.ndarray, dice: np.random.Generator) -> np.ndarray:
+def _choose(shares: np.ndarray, luck: np.ndarray) -> np.ndarray:
     limit = np.cumsum(shares, 1)
-    return (dice.uniform(0, 1, len(shares))[:, None] * limit[:, -1:] > limit).sum(1).clip(0, len(NAMES) - 1)
+    return (luck[:, None] * limit[:, -1:] > limit).sum(1).clip(0, len(NAMES) - 1)
+
+
+def _company(x: np.ndarray, y: np.ndarray, size: float, seed: int) -> np.ndarray:
+    """A number between 0 and 1 that neighbours share: trees of one kind were planted, or sowed themselves, side by side."""
+    u = (x + 0.30 * size * np.sin(y / size * 2.3 + seed) + 0.15 * size * np.sin(y / size * 5.1)) / size
+    v = (y + 0.30 * size * np.sin(x / size * 2.1 + seed) + 0.15 * size * np.sin(x / size * 4.7)) / size
+    return ndtr(2 * _dice(np.floor(v), np.floor(u), seed))
 
 
 def clear_of(features: list[dict], grid: Grid, height: np.ndarray, blocked: np.ndarray) -> np.ndarray:
@@ -95,93 +152,224 @@ def _named(tags: dict) -> str | None:
     return {"needleleaved": "cedar", "palm": "royal_palm"}.get(tags.get("leaf_type", ""))
 
 
-def _mapped(features: list[dict], grid: Grid, dice) -> list[tuple]:
-    """Trees that the map knows one by one: (x, y, kind or -1, height or 0)."""
+def _mapped(features: list[dict], dice) -> list[tuple]:
+    """Trees that the map knows one by one: x, y, kind or -1, height or 0, a number that the trees of one row share, and the direction of a hedge."""
     result = []
     for item in features:
+        if item["kind"] == "barrier" and item["type"] == "hedge" and len(item["points"]) > 1:
+            spots = _along(item["points"], 1.0)
+            ahead = np.gradient(spots, axis=0)
+            result += [(x, y, NAMES.index("hedge"), 1.2, 0.0, turn) for (x, y), turn in zip(spots, np.arctan2(ahead[:, 1], ahead[:, 0]))]
         if item["kind"] != "natural" or item["type"] not in ("tree", "tree_row"):
             continue
         kind = _named(item["tags"])
-        number = NAMES.index(kind) if kind else -1
+        number, luck = NAMES.index(kind) if kind else -1, dice.uniform()
         try:
             tall = float(str(item["tags"].get("height", "0")).split()[0])
         except ValueError:
             tall = 0.0
         if item["type"] == "tree":
-            result.append((*item["points"][0], number, tall))
+            result.append((*item["points"][0], number, tall, luck, np.nan))
         elif len(item["points"]) > 1:
-            result += [(x, y, number, tall) for x, y in _along(item["points"], 7.0) + dice.normal(0, 0.4, (len(_along(item["points"], 7.0)), 2))]
+            spots = _along(item["points"], 7.0)
+            result += [(x, y, number, tall, luck, np.nan) for x, y in spots + dice.normal(0, 0.4, (len(spots), 2))]
     return result
 
 
-def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray, reflect: np.ndarray, features: list[dict], blocked: np.ndarray, lat: float, chosen: list[dict] = (), seed: int = 0) -> dict[str, np.ndarray]:
-    """All trees of the terrain as arrays x, y (north), z, kind, height."""
-    dice = np.random.default_rng([seed, 77])
-    closed = clear_of(features, grid, height, blocked)
-    green = fill(vegetation_index(reflect), 0.5)
-    at = lambda field, x, y: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))]
+def _walls(features: list[dict], grid: Grid, houses: np.ndarray | None) -> np.ndarray:
+    """Metres to the next house. houses: where they stand, with what the map does not know and with a margin of 3 m."""
+    sheet = Image.new("L", (grid.size, grid.size))
+    pen = ImageDraw.Draw(sheet)
+    for item in features:
+        if item["kind"] == "building" and item["shape"] == "area" and len(item["points"]) > 2:
+            pen.polygon([(float(c), float(r)) for r, c in zip(*grid.index(*np.asarray(item["points"], float).T))], fill=255)
+    built = np.asarray(sheet) > 0
+    if houses is not None:
+        built |= ndimage.binary_erosion(houses, iterations=max(1, round(3.0 / grid.spacing)))
+    return ndimage.distance_transform_edt(~built) * grid.spacing if built.any() else np.full(built.shape, 1e3)
+
+
+def tops(leaves: np.ndarray, closed: np.ndarray, spacing: float, dice) -> tuple[np.ndarray, np.ndarray]:
+    """Rows and columns of single trees in a map of the height of the leaves: first where it is highest, then wherever leaves are left over."""
+    rough = ndimage.gaussian_filter(leaves, 0.6) + dice.uniform(0, 1.5, leaves.shape).astype(np.float32)
+    free, found = (leaves >= LOWEST) & ~closed, np.zeros(leaves.shape, bool)
+    for low, high, room in CROWNS:
+        reach = int(np.ceil(room / spacing))
+        disk = np.hypot(*np.mgrid[-reach:reach + 1, -reach:reach + 1]) * spacing <= room
+        here = free & (leaves >= low) & (leaves < high)
+        for _ in range(3):
+            value = np.where(here, rough, 0)
+            found |= here & (value == ndimage.maximum_filter(value, footprint=disk))
+            if not found.any():
+                break
+            taken = ndimage.distance_transform_edt(~found) * spacing <= room
+            here &= ~taken
+        free &= ~here if not found.any() else ~taken
+    return np.nonzero(found)
+
+
+def _guessed(height, grid: Grid, share, cover, green, built, closed, dice) -> tuple[np.ndarray, np.ndarray]:
+    """Where trees stand if only the land cover and the satellite are known."""
     side = int(2 * grid.half / STEP)
     gx, gy = np.meshgrid(np.arange(side), np.arange(side))
     x = -grid.half + (gx.ravel() + 0.5 + dice.uniform(-0.42, 0.42, side * side)) * STEP
     y = grid.half - (gy.ravel() + 0.5 + dice.uniform(-0.42, 0.42, side * side)) * STEP
-
-    built = ndimage.gaussian_filter((cover == lc.BUILT).astype(np.float32), 20 / grid.spacing)
-    wood, grass, heath = share[INDEX["forest"]], share[INDEX["grass"]], share[INDEX["moss"]]
+    wood, grass, heath, lawn = (share[INDEX[name]] for name in ("forest", "grass", "moss", "lawn"))
     crop = ndimage.uniform_filter((cover == lc.CROP).astype(np.float32), 5)
-    # In towns the satellite mixes trees with roofs, so a strong green there means trees.
     chance = 0.94 * ramp(wood, 0.25, 0.7)
     # Single trees in the open belong to land that has woods. Where the land cover knows none far and wide, wind, cold or sheep keep it bare.
     wooded = ramp(_around((cover == lc.TREE).astype(np.float32), int(500 / grid.spacing)), 0.005, 0.10)
+    # In towns the satellite mixes trees with roofs, so a strong green there means trees.
     chance = np.maximum(chance, grass * ramp(green, 0.55, 0.8) * np.where(built > 0.15, 0.30, 0.05 * wooded) * (1 - 0.9 * crop))
+    chance = np.maximum(chance, lawn * ramp(green, 0.55, 0.8) * 0.12)
     chance = np.maximum(chance, heath * 0.10 * (1 - crop) * wooded)
     chance = chance * (1 - ramp(np.hypot(*np.gradient(height.astype(np.float32), grid.spacing)), 1.7, 2.7))  # nothing holds on to a wall of rock
     chance[closed] = 0
-    keep = dice.uniform(0, 1, len(x)) < at(chance, x, y)
-    x, y = x[keep], y[keep]
+    row, column = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))
+    keep = dice.uniform(0, 1, len(x)) < chance[row, column]
+    return x[keep], y[keep]
+
+
+def _undergrowth(grid: Grid, wood: np.ndarray, built: np.ndarray, walls: np.ndarray, closed: np.ndarray, dice) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Bushes: a wood is closed down to the ground at its edge and beside its paths. In towns they stand in runs at the foot of houses. The third array marks these."""
+    step = 3.2
+    side = int(2 * grid.half / step)
+    gx, gy = np.meshgrid(np.arange(side), np.arange(side))
+    x = -grid.half + (gx.ravel() + 0.5 + dice.uniform(-0.45, 0.45, side * side)) * step
+    y = grid.half - (gy.ravel() + 0.5 + dice.uniform(-0.45, 0.45, side * side)) * step
+    row, column = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))
+    at = lambda field: field[row, column]
+    here, around = (at(ndimage.gaussian_filter(wood.astype(np.float32), metres / grid.spacing)) for metres in (4, 25))
+    free = at(ndimage.distance_transform_edt(~closed)) * grid.spacing
+    town, house = at(built), at(walls)
+    edge = 0.42 * ramp(here, 0.10, 0.30) * (1 - ramp(here, 0.62, 0.85)) * ramp(around, 0.28, 0.5)
+    path = 0.26 * ramp(around, 0.4, 0.6) * (free < 5.0)
+    deep = 0.03 * ramp(around, 0.6, 0.9)
+    chance = np.maximum(np.maximum(edge, path), deep) * (1 - 0.8 * ramp(town, 0.15, 0.4))
+    hedge = (house > 1.4) & (house < 3.6) & (_company(x + grid.origin[0], y + grid.origin[1], 14.0, 905) < 0.22) & (town > 0.1)
+    keep = (dice.uniform(0, 1, len(x)) < np.where(hedge, 0.8, chance)) & (free > 1.0) & (house > 1.4)
+    return x[keep], y[keep], hedge[keep]
+
+
+def _closed_in(x: np.ndarray, y: np.ndarray, width: np.ndarray, half: float) -> np.ndarray:
+    """How much the crowns of its neighbours shade a tree, 0 to 1."""
+    cell, blur = 4.0, 1.75
+    n = int(np.ceil(2 * half / cell))
+    column, row = (np.clip((v / cell).astype(int), 0, n - 1) for v in (x + half, half - y))
+    area = np.pi / 4 * width**2
+    cover = np.zeros((n, n), np.float32)
+    np.add.at(cover, (row, column), (area / cell**2).astype(np.float32))
+    cover = ndimage.gaussian_filter(cover, blur)
+    own = area / (2 * np.pi * (blur * cell) ** 2)
+    return np.clip((cover[row, column] - own - 0.20) / 0.75, 0, 1)
+
+
+def _tones(x, y, at, reflect, kind, dice) -> tuple[np.ndarray, np.ndarray]:
+    """Hue (yellower above 0.5) and brightness of every crown: partly what the satellite sees there, partly its kind's and its own nature."""
+    colour = np.nan_to_num(np.stack([at(reflect[..., k], x, y) for k in range(3)], 1).astype(np.float32), nan=0.05).clip(0.003, 1)
+    warm, bright = np.log(colour[:, 0] / colour[:, 1]), np.log(luminance(colour))
+    seen = lambda v: np.clip((v - np.median(v)) / max(float(np.percentile(v, 84) - np.percentile(v, 16)), 0.05), -1.2, 1.2) if len(v) else v
+    side = _company(x, y, 38.0, 911) - 0.5, _company(x, y, 38.0, 912) - 0.5
+    yellow, pale, own = np.array([TONES.get(name, (0.0, 0.0, 1.0)) for name in NAMES])[kind].T
+    hue = 0.5 + yellow + 0.13 * seen(warm) + (0.20 * side[0] + dice.normal(0, 0.11, len(x))) * own
+    light = 0.5 + pale + 0.10 * seen(bright) + (0.22 * side[1] + dice.normal(0, 0.11, len(x))) * own
+    return np.clip(hue, 0, 1), np.clip(light, 0, 1)
+
+
+def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray, reflect: np.ndarray, features: list[dict], blocked: np.ndarray, lat: float, chosen: list[dict] = (), seed: int = 0,
+            lon: float | None = None, leaves: np.ndarray | None = None, houses: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """All trees of the terrain as arrays x, y (north), z, kind, height, turn, hue, light, crowd. leaves: height of the leaves above the ground, from sources/canopy.py. blocked is where nothing can stand, houses the part of it that is built."""
+    dice = np.random.default_rng([seed, 77])
+    place = flora(lat, lon)
+    closed, walls = clear_of(features, grid, height, blocked) | (share[INDEX["asphalt"]] > 0.3), _walls(features, grid, houses)
+    green = fill(vegetation_index(reflect), 0.5)
+    at = lambda field, x, y: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))]
+    built = ndimage.gaussian_filter((cover == lc.BUILT).astype(np.float32), 20 / grid.spacing)
+    known = leaves is not None and np.isfinite(leaves).mean() > 0.8
+    if known:
+        leaves = np.where((cover == lc.WATER) | ~np.isfinite(leaves), 0, leaves).astype(np.float32)
+        row, column = tops(leaves, closed, grid.spacing, dice)
+        tall = leaves[row, column] * dice.lognormal(0.10, 0.07, len(row))  # the map smooths over the tips
+        x, y = (v + dice.uniform(-0.45, 0.45, len(row)) * grid.spacing for v in (column * grid.spacing - grid.half, grid.half - row * grid.spacing))
+        wood = leaves > 3.5
+    else:
+        x, y = _guessed(height, grid, share, cover, green, built, closed, dice)
+        tall, wood = np.zeros(len(x)), share[INDEX["forest"]] > 0.4
     inside = np.maximum(np.abs(x), np.abs(y)) < grid.half - 6
-    x, y = x[inside], y[inside]
+    x, y, tall = x[inside], y[inside], tall[inside]
     warmth = temperature(lat, at(height, x, y))
-    town = at(built, x, y) > 0.2
-    forest = at(wood, x, y) > 0.4
-    shares = np.where(town[:, None], _mix(TOWN, warmth), _mix(WOODS, warmth))
+    town, forest = at(built, x, y) > 0.2, at(ndimage.gaussian_filter(wood.astype(np.float32), 12 / grid.spacing), x, y) > 0.4
+    east, north = x + grid.origin[0], y + grid.origin[1]
+    shares = np.where(town[:, None], _mix(TOWN[place], warmth), _mix(WOODS[place], warmth))
+    usual = np.array([KINDS[n].height for n in NAMES])
+    alike = np.where(np.array(NAMES) == "snag", KINDS["fir"].height, usual)  # dead firs are no smaller than living ones
     # Bamboo and conifer plantations grow in groves of their own.
     if len(x):
-        grove = at(noise(grid, 130, 301), x, y)
-        for name, low in (("bamboo", 0.35), ("cedar", 0.15)):
+        for name, low, wide, number in (("bamboo", 0.35, 130, 301), ("cedar", 0.15, 260, 302), ("betel", 0.55, 90, 303)):
             k = NAMES.index(name)
-            there = grove if name == "bamboo" else at(noise(grid, 260, 302), x, y)
-            inside = there > low
-            boost = np.where(inside & ~town, 5.0, 0.12)
+            boost = np.where((at(noise(grid, wide, number), x, y) > low) & ~town, 5.0, 0.12)
             shares[:, k] *= np.where((shares[:, k] > 0) & (shares[:, k] < 0.5), boost, 1.0)
-    # Alone in the open stand bushes as often as trees.
-    shares[~forest & ~town, NAMES.index("shrub")] += 0.9
-    kind = _choose(shares, dice)
-    kind = np.where((warmth < 1.5) & (warmth > -3), NAMES.index("shrub"), kind)
-    alive = warmth > -3
-    x, y, kind, warmth, forest = (v[alive] for v in (x, y, kind, warmth, forest))
-    usual = np.array([KINDS[n].height for n in NAMES])
-    # Trees get shorter towards the tree line, and old woods in mild rain are tall.
-    tall = usual[kind] * np.clip(0.55 + warmth / 16, 0.6, 1.15) * dice.lognormal(0, 0.17, len(kind)) * np.where(forest, 1.1, 0.9)
+    if known:  # a tree of this height is most likely one of a kind that grows as high, whose leaves then have their true size
+        shares = shares * np.exp(-0.5 * (np.log(np.maximum(tall, 1)[:, None] / alike) / 0.30) ** 2) + shares * 1e-6
+    else:  # alone in the open stand bushes as often as trees
+        shares[~forest & ~town, NAMES.index("bush")] += 0.9
+    luck = np.where(dice.uniform(0, 1, len(x)) < np.where(town, 0.75, 0.45), _company(east, north, 46.0, 901), dice.uniform(0, 1, len(x)))
+    kind = _choose(shares, luck)
+    alive = warmth > (-1.5 if known else -3)  # what the map of leaves shows higher up is rock and huts
+    x, y, tall, kind, warmth, forest = (v[alive] for v in (x, y, tall, kind, warmth, forest))
+    if not known:
+        kind = np.where(warmth < 1.5, NAMES.index("shrub"), kind)
+        # Trees get shorter towards the tree line, and old woods in mild rain are tall.
+        tall = usual[kind] * np.clip(0.55 + warmth / 16, 0.6, 1.15) * dice.lognormal(0, 0.17, len(kind)) * np.where(forest, 1.1, 0.9)
+    turn = dice.uniform(0, 2 * np.pi, len(x))
 
-    single = _mapped(features, grid, dice) + [(t["x"], t["y"], NAMES.index(t["species"]), t["height"]) for t in chosen]
+    single = _mapped(features, dice) + [(t["x"], t["y"], NAMES.index(t["species"]), t["height"], 0.0, t.get("turn", np.nan)) for t in chosen]
     if single:
         extra = np.array(single, float)
         extra = extra[np.maximum(np.abs(extra[:, 0]), np.abs(extra[:, 1])) < grid.half - 6]
-        which = extra[:, 2].astype(int)
+        which, high = extra[:, 2].astype(int), extra[:, 3].copy()
+        if known:
+            grown = at(ndimage.maximum_filter(leaves, 3), extra[:, 0], extra[:, 1])
+            high = np.where((high < 0.5) & (grown > LOWEST), grown * 1.1, high)
         unknown = which < 0
         if unknown.any():
-            guess = _mix(TOWN, temperature(lat, at(height, extra[:, 0], extra[:, 1])))
-            guess[:, NAMES.index("shrub")] = 0
-            which = np.where(unknown, _choose(guess, dice), which)
-        high = np.where(extra[:, 3] > 0.5, extra[:, 3], usual[which] * dice.uniform(0.75, 1.05, len(extra)))
+            guess = _mix(TOWN[place], temperature(lat, at(height, extra[:, 0], extra[:, 1])))
+            guess[:, [NAMES.index("shrub"), NAMES.index("bush")]] = 0
+            if known:
+                guess = guess * np.exp(-0.5 * (np.log(np.where(high > 0.5, high, 9.0)[:, None] / usual) / 0.45) ** 2) + guess * 1e-6
+            which = np.where(unknown, _choose(guess, extra[:, 4]), which)
+        high = np.where(high > 0.5, high, usual[which] * dice.uniform(0.70, 1.0, len(extra)))
         if len(x) and len(extra):  # a known tree takes the place of guessed ones
-            from scipy.spatial import cKDTree
-
             near, _ = cKDTree(extra[:, :2]).query(np.stack([x, y], 1), distance_upper_bound=4.5)
             free = ~np.isfinite(near)
-            x, y, kind, tall = x[free], y[free], kind[free], tall[free]
-        x, y, kind, tall = np.concatenate([x, extra[:, 0]]), np.concatenate([y, extra[:, 1]]), np.concatenate([kind, which]), np.concatenate([tall, high])
-    return {"x": x, "y": y, "z": sample(height, grid, x, y), "kind": kind, "height": np.clip(tall, 0.4, TALLEST)}
+            x, y, kind, tall, turn = (v[free] for v in (x, y, kind, tall, turn))
+        ways = np.where(np.isfinite(extra[:, 5]), extra[:, 5], dice.uniform(0, 2 * np.pi, len(extra)))
+        x, y, kind, tall, turn = (np.concatenate(pair) for pair in ((x, extra[:, 0]), (y, extra[:, 1]), (kind, which), (tall, high), (turn, ways)))
+    # A crown has no room inside a house: next to one the tree is smaller, and right at the wall it is a bush.
+    room, width = at(walls, x, y), np.array([KINDS[n].width for n in NAMES])
+    limit = 2 * (room + 0.7) / width[kind]
+    small = (limit < np.minimum(0.4 * tall, 3.5)) & (kind != NAMES.index("hedge"))
+    kind, tall = np.where(small, NAMES.index("shrub"), kind), np.where(small, dice.uniform(0.9, 1.6, len(x)), np.minimum(tall, limit))
+    stays = ~small | (room > 0.8)
+    x, y, kind, tall, turn = (v[stays] for v in (x, y, kind, tall, turn))
+
+    if abs(lat) < 66:
+        bx, by, hedge = _undergrowth(grid, wood, built, walls, closed, dice)
+        warm = temperature(lat, at(height, bx, by))
+        inside = (np.maximum(np.abs(bx), np.abs(by)) < grid.half - 6) & (warm > 1)
+        bx, by, hedge = bx[inside], by[inside], hedge[inside]
+        under = UNDER.get(place, {"bush": 0.65, "shrub": 0.35})
+        plants = _choose(np.tile([[under.get(name, 0.0) for name in NAMES]], (len(bx), 1)), np.where(hedge, 0.0, dice.uniform(0, 1, len(bx))))
+        plants = np.where(hedge, NAMES.index("shrub"), plants)
+        size = usual[plants] * dice.lognormal(-0.08, 0.26, len(bx))
+        size = np.where(plants == NAMES.index("bamboo"), size * 0.6, np.where(hedge, 1.1, size))
+        if single and len(bx):  # gardens stay open under their trees
+            free = cKDTree(extra[:, :2]).query(np.stack([bx, by], 1))[0] > 3.0
+            bx, by, plants, size = bx[free], by[free], plants[free], size[free]
+        x, y, kind, tall, turn = (np.concatenate(pair) for pair in ((x, bx), (y, by), (kind, plants), (tall, size), (turn, dice.uniform(0, 2 * np.pi, len(bx)))))
+    hue, light = _tones(x, y, at, reflect, kind, dice)
+    tall = np.clip(tall, 0.4, TALLEST)
+    return {"x": x, "y": y, "z": sample(height, grid, x, y), "kind": kind, "height": tall, "turn": turn, "hue": hue, "light": light, "crowd": _closed_in(x, y, np.array([KINDS[n].width for n in NAMES])[kind] * tall, grid.half)}
 
 
 def tiles(trees: dict[str, np.ndarray], half: float, seed: int = 0) -> list[dict]:
@@ -206,8 +394,9 @@ def tiles(trees: dict[str, np.ndarray], half: float, seed: int = 0) -> list[dict
             data["x"], data["z"], data["y"] = np.clip(x * 64, 0, 65535)[order], np.clip(z * 64, 0, 65535)[order], np.clip((y - low) * 16, 0, 65535)[order]
             data["look"] = trees["kind"][here][order] * 2 + dice.integers(0, 2, len(here))
             data["size"] = np.rint(np.sqrt(trees["height"][here][order] / TALLEST) * 255)
-            for name in ("yaw", "hue", "light"):
-                data[name] = dice.integers(0, 256, len(here))
+            data["yaw"] = np.rint(trees["turn"][here][order] / (2 * np.pi) * 256).astype(int) % 256
+            for name in ("hue", "light", "crowd"):
+                data[name] = np.rint(trees[name][here][order] * 255)
             starts = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=256))]).astype("<u4")
             result.append({"column": c, "row": r, "x": -half + c * TILE, "z": -half + r * TILE, "low": low, "count": len(here), "starts": starts, "records": data})
     return result

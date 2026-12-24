@@ -14,6 +14,7 @@ from .terrain import _along, sample
 
 LEDGE = 0.60  # share of the drop at which the wall stands
 WALL = 0.04   # half its thickness, as a share of the drop
+FASTEST = 24.0  # metres per second at which air holds falling water back
 EXACT = "worldgen:ledge"  # tag with which a landmark tells how high the ledge lies, which is then right where the map has the fall
 
 
@@ -57,17 +58,23 @@ def find(features: list[dict], courses: list[dict], height, step: float, least: 
             if told and top - foot >= told * 0.97 or not told and reach > 14 and gained < 0.6:
                 break
             reach += 4
-        if told and (ledge := _number(item["tags"].get(EXACT))) is not None:
-            top, foot = ledge, ledge - told
+        exact = _number(item["tags"].get(EXACT))
+        if told and exact is not None:
+            top, foot = exact, exact - told
         drop = top - foot
         if told and told > drop > told * 0.5:  # the pool is hollowed out deeper than the data shows
             foot, drop = top - told, told
+        if told and exact is None:  # spray hides the wall from the survey, which shows a slope of rubble there. The river lies as low as where it flows on.
+            ahead_of = ground[middle:middle + int(1.8 * told) + 26]
+            calm = np.nonzero(ahead_of[:-25] - ahead_of[25:] < 1.0)[0]
+            low = float(ahead_of[calm[0]]) if len(calm) and ahead_of[calm[0]] < foot else foot
+            if top - low <= 1.25 * told:
+                foot, drop = low, top - low
         if drop < least:
             continue
         window = slice(max(middle - reach, 0), min(middle + reach, len(fine) - 1) + 1)
         share = (ground[window] - foot) / drop
         below = np.nonzero(share < LEDGE)[0]
-        exact = _number(item["tags"].get(EXACT))
         at = middle if exact is not None else window.start + (int(below[0]) if len(below) else reach)
         ahead = fine[min(at + 8, len(fine) - 1)] - fine[max(at - 8, 0)]
         ahead = ahead / max(np.hypot(*ahead), 1e-6)
@@ -235,7 +242,7 @@ def beyond(fall: dict, x: np.ndarray, y: np.ndarray) -> np.ndarray:
 
 
 def sheets(falls: list[dict], height, wide=None) -> tuple[dict[str, np.ndarray], list[dict]] | None:
-    """Curtains of falling water as triangles in game axes. place: metres across, seconds since the ledge. look: how close to the side (0 to 1), share of the way down."""
+    """Curtains of falling water as triangles in game axes. place: metres across (a thousand is added for every layer), seconds since the ledge. look: metres to the side, share of the way down."""
     vertices, place, look, faces, notes, count = [], [], [], [], [], 0
     for fall in falls:
         ahead, side, lip, half = _ledge(fall, wide)
@@ -257,7 +264,7 @@ def sheets(falls: list[dict], height, wide=None) -> tuple[dict[str, np.ndarray],
         front = np.maximum.accumulate(np.minimum(front, edge[:, None] + 0.32 * (level - z)[None] + 1.5), 1)
         front = ndimage.gaussian_filter(front, (0.8, 1.2), mode="nearest")
         for layer, (speed, gap) in enumerate(((1.6, 0.45), (2.3, 0.9), (3.0, 1.5))):
-            time = np.sqrt(2 * (level - z) / 9.81)
+            time = FASTEST / 9.81 * np.arccosh(np.exp(9.81 * (level - z) / FASTEST**2))
             throw = speed * (1 + 0.25 * ndimage.gaussian_filter1d(dice.normal(0, 1, n + 1), 1.2))
             out = np.maximum(edge[:, None] + throw[:, None] * time[None], front + gap * np.minimum(1, rows * 9)[None])
             grow = 1 + 0.10 * rows * np.sign(1.0)  # the curtain widens a little on its way
@@ -268,8 +275,8 @@ def sheets(falls: list[dict], height, wide=None) -> tuple[dict[str, np.ndarray],
             m = v.shape[1]
             t = np.concatenate([[-0.8], time])
             vertices.append(v.reshape(-1, 3))
-            place.append(np.column_stack([np.repeat(across + layer * 37.3, m), np.tile(t, n + 1)]))
-            look.append(np.column_stack([np.repeat(1 - np.abs(across) / half, m), np.tile(np.concatenate([[0], rows]), n + 1)]))
+            place.append(np.column_stack([np.repeat(across + layer * 1000.0, m), np.tile(t, n + 1)]))
+            look.append(np.column_stack([np.repeat(half - np.abs(across), m), np.tile(np.concatenate([[0], rows]), n + 1)]))
             i = (np.arange(n)[:, None] * m + np.arange(m - 1)[None]).ravel() + count
             faces.append(np.concatenate([np.column_stack([i, i + 1, i + m + 1]), np.column_stack([i, i + m + 1, i + m])]))
             count += v.shape[0] * m

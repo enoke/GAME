@@ -1,4 +1,5 @@
-"""Single trees that belong to the look of the campus: banyans at the gate, plum trees around the grave, cherry trees on the ridge."""
+"""Single trees that belong to the look of the campus: banyans at the gate, plum trees around the grave, dense junipers along the way there,
+cherry trees and hedges by the road east of the lake."""
 
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ CHERRY = Polygon(K.circle(-475.0, -311.0, 32.0, 24))
 GATE_ROAD = [(223, 626), (220, 623), (186, 578), (162, 547), (97, 460)]
 HALL_ROW = [(-13.0, 325.0), (-37.0, 350.0), (-68.0, 364.0)]  # 南洋杉 in front of the auditorium
 PINES = Polygon([(-34, 582), (-60, 541), (-46, 531), (-30, 545), (-22, 575)])
+JUNIPERS = [(-328.0, 380.0), (-328.0, 305.0), (-416.0, 236.0)]
+HEDGE_ROAD = [(290.0, 334.0), (229.0, 249.0)]  # cherry trees behind the hedge on its western side
 PALMS = [(-22.0, 157.0), (-31.0, 163.0), (-40.0, 169.0), (-50.0, 175.0), (-60.0, 181.0), (-71.0, 189.0)]
 
 
@@ -51,6 +54,22 @@ def trees(frame, features: list[dict]) -> list[dict]:
         plant("cedar", x, y, 10, 14)
     for x, y in PALMS:
         plant("royal_palm", x, y, 6, 8)
+    line = K.along(JUNIPERS, 1.0)
+    side = K.sideways(line)
+    for s in (-1, 1):
+        for i in range(1, len(line) - 1, 4):
+            plant("juniper", *(line[i] + side[i] * s * turn.uniform(3.6, 4.0)), 4.6, 6.6)
+    line = K.along(HEDGE_ROAD, 1.0)
+    side = K.sideways(line)
+    ahead = np.arctan2(*(np.subtract(m.scene(line[-1]), m.scene(line[0])))[::-1])
+    for s in (-1, 1):
+        for p in line + side * s * 4.4:
+            if not len(blocked.query(Point(p), predicate="intersects")):
+                east, north = m.scene(p)
+                result.append({"species": "hedge", "x": float(east), "y": float(north), "height": 1.15, "turn": float(ahead)})
+    west = -1 if side[0][0] > 0 else 1
+    for i in range(3, len(line) - 2, 6):
+        plant("cherry", *(line[i] + side[i] * west * turn.uniform(7.0, 8.0)), 4.2, 5.4)
     for area, species, spacing, low, high in ((PLUM, "cherry", 6.0, 3.0, 4.5), (PLUM_GRAVE, "cherry", 7.5, 3.0, 4.5), (CHERRY, "cherry", 6.5, 4.0, 6.0), (PINES, "pine", 7.0, 8.0, 12.0)):
         x0, y0, x1, y1 = area.bounds
         for x in np.arange(x0, x1, spacing):

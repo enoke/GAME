@@ -434,7 +434,7 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         for one in local.falls:
             drop = one["top"] - one["foot"]
             away = np.hypot(x - one["x"] - one["ahead"][0] * 0.2 * drop, y - one["y"] - one["ahead"][1] * 0.2 * drop)
-            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.1 - away / (0.5 * drop + 7), 0, 1), np.clip(0.75 - np.hypot(x - one["x"], y - one["y"]) / (1.2 * drop + 15), 0, 0.6)))  # the pool below, the rapids above
+            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.25 - away / (0.26 * drop + 5), 0, 1), np.clip(0.75 - np.hypot(x - one["x"], y - one["y"]) / (1.2 * drop + 15), 0, 0.6)))  # the pool below, the rapids above
             close |= away < one["radius"]
         fine = close[triangles].any(1) | (np.ptp(top[triangles], axis=1) > 2)
         put(np.column_stack([x, y, top]), white, way, triangles[~fine])
@@ -448,15 +448,3 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
     v = v[used]
     return {"vertex": np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]).astype("<f4"), "foam": np.column_stack([np.concatenate(foam)[used], np.zeros(len(used))]).astype("<f4"),
             "flow": np.concatenate(flow)[used].astype("<f4"), "index": index.reshape(-1).astype("<i4")}
-
-
-def moisten(local: Local, wet: np.ndarray, grid: Grid) -> np.ndarray:
-    """Wet stones are darker: along the water and where a waterfall throws its spray."""
-    away = ndimage.distance_transform_edt(~wet) * grid.spacing if wet.any() else np.full(wet.shape, 1e3)
-    damp = 0.38 * np.exp(-((away / 4.0) ** 2))
-    x, y = grid.x(), grid.y()
-    for fall in local.falls:
-        drop = fall["top"] - fall["foot"]
-        middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
-        damp = np.maximum(damp, 0.42 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
-    return (1 - damp).astype(np.float32)

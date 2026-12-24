@@ -1,6 +1,7 @@
 class_name Trees
 extends Node3D
 ## Shows the trees of the loaded squares of land: grown models close by, simpler ones further off, pictures beyond.
+## The two finest models are picked tree by tree around the player, the third stands in cells of land and also throws the shadows of the other two.
 
 const TILE := 1024.0
 const FAR_CELL := 256.0
@@ -8,13 +9,19 @@ const NEAR_CELL := 64.0
 const TALLEST := 60.0
 const BLOCK := 12  # bytes per tree, see planting.py
 const SOLID_RANGE := 22.0
+const PACE := 3.0  # metres to go until the trees around are sorted again
+const FADE := 3.0  # metres over which the finest model gives way to the second
+const SPARE := 5.0  # metres that they reach further than needed, for the way until then
+const PLOT := 32.0  # the second model stands in squares of this size, so that those behind the player need not be drawn
+const SHADE := 70.0  # up to here the simplest model throws the shadows, beyond it the picture of a tree does
 
-## Where the grown model ends, where the simple one ends, and where trees end altogether.
-static var reach := Vector3(48.0, 150.0, 3000.0)
+## Up to here every leaf has its true size.
+static var close := 18.0
+## Where the second model ends, where the simplest one ends, and where trees end altogether.
+static var reach := Vector3(50.0, 150.0, 3000.0)
 
 static var _squares := {}
-static var _near: ShaderMaterial
-static var _middle: ShaderMaterial
+static var _materials: Array[ShaderMaterial] = []  # for the three models
 
 var count := 0
 var _library: PlantLibrary
@@ -27,6 +34,11 @@ var _last := Vector3.INF
 var _body: RID
 var _solid_at := Vector3.INF
 var _shapes: Array[RID] = []
+var _around := {}  # plot * 128 + look * 2 + model -> MultiMeshInstance3D
+var _sorted: Variant = null  # what the job found: the same keys -> places and the room they take
+var _sorting := -1
+var _shady := {}  # cells in reach -> whether they throw shadows
+var _centre := Vector3.INF
 
 
 func _ready() -> void:
@@ -39,6 +51,8 @@ func _exit_tree() -> void:
 	for job in _jobs:
 		WorkerThreadPool.wait_for_task_completion(job)
 	_jobs.clear()
+	if _sorting >= 0:
+		WorkerThreadPool.wait_for_task_completion(_sorting)
 	if _body.is_valid():
 		PhysicsServer3D.free_rid(_body)
 	for shape in _shapes:
@@ -65,6 +79,7 @@ func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray, hig
 	material.set_shader_parameter("corner", corner)
 	material.set_shader_parameter("from", reach.y)
 	material.set_shader_parameter("until", reach.z)
+	material.set_shader_parameter("casts", SHADE)
 	var holder := Node3D.new()
 	add_child(holder)
 	var highest := int(high * 16.0)
@@ -79,10 +94,10 @@ func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray, hig
 		var part := MeshInstance3D.new()
 		part.mesh = _soup(number)
 		part.material_override = material
-		part.set_instance_shader_parameter("first", first)
-		part.set_instance_shader_parameter("amount", number)
+		# The shader puts every tree where it belongs. The place of the node only tells it which ones: room for numbers of single meshes is scarce.
+		part.position = Vector3(first, 0, number)
 		var at := corner + Vector3(cell % 4, 0, cell / 4) * FAR_CELL
-		part.custom_aabb = AABB(at - Vector3(12, 2, 12), Vector3(FAR_CELL + 24, highest / 16.0 + 48.0, FAR_CELL + 24))
+		part.custom_aabb = AABB(at - part.position - Vector3(12, 2, 12), Vector3(FAR_CELL + 24, highest / 16.0 + 48.0, FAR_CELL + 24))
 		part.visibility_range_end = reach.z + FAR_CELL
 		holder.add_child(part)
 	_tiles[key] = {"corner": corner, "starts": starts, "records": records, "holder": holder, "material": material, "count": amount}
@@ -115,14 +130,13 @@ func set_reach(near: float, middle: float, far: float) -> void:
 		tile.material.set_shader_parameter("until", far)
 		for part: MeshInstance3D in tile.holder.get_children():
 			part.visibility_range_end = far + FAR_CELL
-	if _near != null:
-		_near.set_shader_parameter("span", Vector2(-100.0, near))
-		_middle.set_shader_parameter("span", Vector2(near, middle))
+	_spans()
 	for cell: int in _cells.keys():
 		if _cells[cell] != null:
 			_cells[cell].queue_free()
 	_cells.clear()
 	_last = Vector3.INF
+	_centre = Vector3.INF
 
 
 ## Many squares in one mesh. The shader moves each to its tree and hides the rest.
@@ -156,19 +170,27 @@ static func _soup(number: int) -> ArrayMesh:
 	return mesh
 
 
-func _materials() -> void:
-	if _near != null:
+func _make_materials() -> void:
+	if not _materials.is_empty():
 		return
-	for middle in 2:
+	for level in PlantLibrary.LEVELS:
 		var material := ShaderMaterial.new()
 		material.shader = load("res://shaders/plant.gdshader")
-		material.set_shader_parameter("leaves", _library.leaves)
-		material.set_shader_parameter("bark", _library.bark)
-		material.set_shader_parameter("span", Vector2(-100.0, reach.x) if middle == 0 else Vector2(reach.x, reach.y))
-		if middle == 0:
-			_near = material
-		else:
-			_middle = material
+		for picture: String in ["leaves", "forms", "bark", "crust"]:
+			material.set_shader_parameter(picture, _library.get(picture))
+		material.set_shader_parameter("fine", level < 2)
+		material.set_shader_parameter("casts", SHADE)
+		_materials.append(material)
+	_spans()
+
+
+static func _spans() -> void:
+	if not _materials.is_empty():
+		_materials[0].set_shader_parameter("span", Vector2(-100.0, close))
+		_materials[0].set_shader_parameter("soft", Vector2(FADE, FADE))
+		_materials[1].set_shader_parameter("soft", Vector2(FADE, 7.0))
+		_materials[1].set_shader_parameter("span", Vector2(close, reach.x))
+		_materials[2].set_shader_parameter("span", Vector2(reach.x, reach.y))
 
 
 ## Call often. Builds what comes into reach, a few cells at a time.
@@ -176,8 +198,9 @@ func follow(spot: Vector3, at_once := false) -> void:
 	RenderingServer.global_shader_parameter_set("viewer", spot)
 	if _library == null:
 		return
-	_materials()
+	_make_materials()
 	_collect(1000 if at_once else 3)
+	_surround(spot, at_once)
 	if spot.distance_squared_to(_last) < 36.0 and not at_once:
 		return
 	_last = spot
@@ -194,11 +217,14 @@ func follow(spot: Vector3, at_once := false) -> void:
 					var box := Rect2(corner + Vector2(column, row) * NEAR_CELL, Vector2.ONE * NEAR_CELL)
 					var nearest := flat.clamp(box.position, box.end)
 					if nearest.distance_to(flat) < reach.y:
-						wanted[key * 256 + (row / 4) * 64 + (column / 4) * 16 + (row % 4) * 4 + column % 4] = true
+						wanted[key * 256 + (row / 4) * 64 + (column / 4) * 16 + (row % 4) * 4 + column % 4] = nearest.distance_to(flat) < SHADE
 	for cell: int in _cells.keys():
 		if not wanted.has(cell) and _cells[cell] != null:
 			_cells[cell].queue_free()
 			_cells.erase(cell)
+	_shady = wanted
+	for cell: int in _cells:
+		_shade(cell)
 	for cell: int in wanted:
 		if _cells.has(cell):
 			continue
@@ -217,33 +243,145 @@ func follow(spot: Vector3, at_once := false) -> void:
 		_collect(1000)
 
 
+## Whether a cell is near enough to throw the shadows of its grown trees.
+func _shade(cell: int) -> void:
+	if _cells[cell] != null:
+		for part: MultiMeshInstance3D in _cells[cell].get_children():
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _shady.get(cell, false) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Keeps the two finest models on the trees next to the player.
+func _surround(spot: Vector3, at_once: bool) -> void:
+	if _sorting >= 0 and (at_once or WorkerThreadPool.is_task_completed(_sorting)):
+		WorkerThreadPool.wait_for_task_completion(_sorting)
+		_sorting = -1
+		_place()
+	if _sorting >= 0 or spot.distance_squared_to(_centre) < PACE * PACE and not at_once:
+		return
+	_centre = spot
+	var cells := []
+	var wide := reach.x + SPARE
+	var flat := Vector2(spot.x, spot.z)
+	for tile: Dictionary in _tiles.values():
+		var corner := Vector2(tile.corner.x, tile.corner.z)
+		if not Rect2(corner, Vector2.ONE * TILE).grow(wide).has_point(flat):
+			continue
+		var low := ((flat - corner - Vector2.ONE * wide) / NEAR_CELL).floor().clamp(Vector2.ZERO, Vector2.ONE * 15)
+		var high := ((flat - corner + Vector2.ONE * wide) / NEAR_CELL).floor().clamp(Vector2.ZERO, Vector2.ONE * 15)
+		for row in range(int(low.y), int(high.y) + 1):
+			for column in range(int(low.x), int(high.x) + 1):
+				var cell := (row / 4) * 64 + (column / 4) * 16 + (row % 4) * 4 + column % 4
+				if tile.starts[cell] < tile.starts[cell + 1]:
+					cells.append([tile.corner, tile.records, tile.starts[cell], tile.starts[cell + 1]])
+	if at_once:
+		_sort(cells, spot)
+		_place()
+	else:
+		_sorting = WorkerThreadPool.add_task(_sort.bind(cells, spot))
+
+
+## Runs beside the game: which trees are near enough for which model.
+func _sort(cells: Array, spot: Vector3) -> void:
+	var groups := {}
+	var inner := close - FADE - SPARE
+	var first := ((Vector2(spot.x, spot.z) - Vector2.ONE * (reach.x + SPARE)) / PLOT).floor()
+	for cell: Array in cells:
+		var corner: Vector3 = cell[0]
+		var records: PackedByteArray = cell[1]
+		for i in range(cell[2], cell[3]):
+			var at := i * BLOCK
+			var foot := corner + Vector3(records.decode_u16(at) / 64.0, records.decode_u16(at + 4) / 16.0, records.decode_u16(at + 2) / 64.0)
+			var away := spot.distance_to(foot)
+			if away > reach.x + SPARE:
+				continue
+			var place := _stand(_read(records, i, corner))
+			var look := int(records[at + 6]) * 2
+			for level in 2:
+				if away < close + SPARE if level == 0 else away > inner:
+					var key := look + level
+					if level == 1:
+						key += (int(foot.x / PLOT - first.x) + int(foot.z / PLOT - first.y) * 8 + 1) * 128
+					if not groups.has(key):
+						groups[key] = []
+					groups[key].append([away, foot, place])
+	# The nearest is drawn first, so that the card need not draw much of what stands behind it.
+	for key: int in groups:
+		groups[key].sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		var places := PackedFloat32Array()
+		var room := AABB(groups[key][0][1], Vector3.ZERO)
+		for tree: Array in groups[key]:
+			places.append_array(tree[2])
+			room = room.expand(tree[1])
+		room = room.grow(12.0)  # half of the widest crown
+		room.size.y += TALLEST
+		groups[key] = [places, room]
+	_sorted = groups
+
+
+func _place() -> void:
+	var groups: Dictionary = _sorted
+	for key: int in _around:
+		if not groups.has(key):
+			_around[key].visible = false
+	for key: int in groups:
+		var places: PackedFloat32Array = groups[key][0]
+		var number := places.size() / 16
+		if not _around.has(key):
+			var made := MultiMeshInstance3D.new()
+			made.multimesh = MultiMesh.new()
+			made.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+			made.multimesh.use_custom_data = true
+			made.multimesh.mesh = _library.mesh(key % 128 / 2, key % 2)
+			made.material_override = _materials[key % 2]
+			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(made)
+			_around[key] = made
+		var part: MultiMeshInstance3D = _around[key]
+		var room := part.multimesh.instance_count
+		if room < number or room > number * 4 + 8:
+			room = nearest_po2(number)
+			part.multimesh.instance_count = room
+		places.resize(room * 16)
+		part.multimesh.visible_instance_count = number
+		part.multimesh.buffer = places
+		part.custom_aabb = groups[key][1]
+		part.visible = true
+
+
+## One tree as the graphics card wants it: its place, and in the four spare numbers its tint and, in one, how closed in it stands and how tall it is.
+static func _stand(tree: Array) -> PackedFloat32Array:
+	var c: float = cos(tree[3]) * tree[2] * tree[6]
+	var s: float = sin(tree[3]) * tree[2] * tree[6]
+	var foot: Vector3 = tree[0]
+	var tint: Vector3 = tree[4]
+	return PackedFloat32Array([c, 0.0, s, foot.x, 0.0, tree[2], 0.0, foot.y, -s, 0.0, c, foot.z, tint.x, tint.y, tint.z, tree[5]])
+
+
 ## Runs beside the game: turns the short records into places for the graphics card.
 func _arrange(cell: int, corner: Vector3, records: PackedByteArray, first: int, last: int) -> void:
 	var groups := {}
 	for i in range(first, last):
 		var tree := _read(records, i, corner)
-		var look: int = tree[1]
-		var scale: float = tree[2] / float(_library.kinds[look / 2].height)
-		var c := cos(tree[3]) * scale
-		var s := sin(tree[3]) * scale
-		var foot: Vector3 = tree[0]
-		var tint: Vector3 = tree[4]
-		if not groups.has(look):
-			groups[look] = PackedFloat32Array()
-		groups[look].append_array(PackedFloat32Array([c, 0.0, s, foot.x, 0.0, scale, 0.0, foot.y, -s, 0.0, c, foot.z, tint.x, tint.y, tint.z, 0.0]))
+		if not groups.has(tree[1]):
+			groups[tree[1]] = PackedFloat32Array()
+		groups[tree[1]].append_array(_stand(tree))
 	_mutex.lock()
 	_finished.append([cell, groups])
 	_mutex.unlock()
 
 
-## Foot, look, height, turn and tint of one tree. The same arithmetic as in plant_far.gdshader.
-static func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
+## Foot, look, scale, turn, tint, crowd with height, and width of one tree. The same arithmetic as in plant_far.gdshader.
+func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
 	var at := index * BLOCK
 	var foot := corner + Vector3(records.decode_u16(at) / 64.0, records.decode_u16(at + 4) / 16.0, records.decode_u16(at + 2) / 64.0)
+	var look := int(records[at + 6])
 	var share := records[at + 7] / 255.0
-	var shift := records[at + 9] / 255.0 - 0.5
-	var tint := Vector3(1.0 + shift * 0.42, 1.0 + shift * 0.2, 1.0 - shift * 0.1) * (0.82 + 0.36 * records[at + 10] / 255.0)
-	return [foot, int(records[at + 6]), share * share * TALLEST, records[at + 8] / 256.0 * TAU, tint]
+	var tall := share * share * TALLEST
+	var hue := records[at + 9] / 255.0 - 0.5
+	var tint := Vector3(1.0 + hue * 0.75, 1.0 + hue * 0.15, 1.0 - hue * 0.6) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
+	var crowd := roundf(records[at + 11] / 255.0 * 31.0) + minf(tall / 64.0, 0.98)
+	var wide := 0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0
+	return [foot, look, tall / float(_library.kinds[look / 2].height), records[at + 8] / 256.0 * TAU, tint, crowd, wide]
 
 
 func _collect(limit: int) -> void:
@@ -264,21 +402,19 @@ func _collect(limit: int) -> void:
 		var holder := Node3D.new()
 		for look: int in next[1]:
 			var places: PackedFloat32Array = next[1][look]
-			for middle in 2:
-				var many := MultiMesh.new()
-				many.transform_format = MultiMesh.TRANSFORM_3D
-				many.use_custom_data = true
-				many.mesh = _library.mesh(look, middle == 1)
-				many.instance_count = places.size() / 16
-				many.buffer = places
-				var part := MultiMeshInstance3D.new()
-				part.multimesh = many
-				part.material_override = _near if middle == 0 else _middle
-				if middle == 0:
-					part.visibility_range_end = reach.x + 60.0
-				holder.add_child(part)
+			var many := MultiMesh.new()
+			many.transform_format = MultiMesh.TRANSFORM_3D
+			many.use_custom_data = true
+			many.mesh = _library.mesh(look, 2)
+			many.instance_count = places.size() / 16
+			many.buffer = places
+			var part := MultiMeshInstance3D.new()
+			part.multimesh = many
+			part.material_override = _materials[2]
+			holder.add_child(part)
 		add_child(holder)
 		_cells[cell] = holder
+		_shade(cell)
 
 
 ## Trunks close to the player stop them.
@@ -308,6 +444,6 @@ func solidify(spot: Vector3) -> void:
 					var kind: Dictionary = _library.kinds[tree[1] / 2]
 					if not kind.solid or Vector2(tree[0].x - spot.x, tree[0].z - spot.z).length() > SOLID_RANGE:
 						continue
-					var radius: float = float(kind.radius) * tree[2] / float(kind.height)
+					var radius: float = float(kind.radius) * tree[2]
 					var step := clampi(roundi(log(maxf(radius, 0.05) / 0.08) / log(1.8)), 0, 4)
 					PhysicsServer3D.body_add_shape(_body, _shapes[step], Transform3D(Basis(), tree[0] + Vector3.UP * 2.5))

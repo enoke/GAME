@@ -1,6 +1,8 @@
 // Reads the ground of Terrain3D: its height, slope, materials and colour at any place.
 // The names of the uniforms are those that ground_cover.gd fills in.
 
+#include "ground_look.gdshaderinc"
+
 global uniform vec3 viewer;
 global uniform vec3 wind;
 uniform float _vertex_spacing = 2.0;
@@ -10,7 +12,8 @@ uniform highp sampler2DArray _height_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _control_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _color_maps : source_color, filter_nearest, repeat_disable;
 uniform vec4 grows[16];  // per material: height in metres, share of the places taken, leaf litter or ferns, stones
-uniform vec4 paint[16];  // per material: colour of the bare ground
+uniform vec4 paint[16];  // per material: colour of the ground
+uniform vec4 growth[16];  // per material: colour of the grass on it
 
 float hash(vec2 p) {
 	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
@@ -46,10 +49,14 @@ vec4 land_surface(vec2 spot) {
 	return vec4(up, min(min(a, b), min(c, d)) < -9e4 ? -1e5 : level);
 }
 
-// The material at a place. Where two meet, chance decides by their shares.
+// The material at a place where something can grow, else -1. Where two meet, chance decides by their shares.
 int land_material(vec2 spot, float chance) {
+	vec2 border = land_border(spot);
+	if (max(border.x, border.y) > -0.04) {
+		return -1;
+	}
 	ivec3 at = land_cell(round(spot / _vertex_spacing));
-	if (at.z < 0) {
+	if (at.z < 0 || texelFetch(_color_maps, at, 0).a < 0.01) {  // that is the bottom of a lake or river
 		return -1;
 	}
 	uint code = floatBitsToUint(texelFetch(_control_maps, at, 0).r);
@@ -57,9 +64,38 @@ int land_material(vec2 spot, float chance) {
 	return int(chance < blend ? code >> 22u & 0x1Fu : code >> 27u & 0x1Fu);
 }
 
-vec3 land_colour(vec2 spot, int material) {
+// The strongest material alone, for plants too tall to stand wherever a little of their ground is mixed into a lawn.
+int land_wild(vec2 spot) {
+	return land_material(spot, 1.0);
+}
+
+// Beside paths, roads and walls feet and gardeners keep the tall plants down. 0 at the edge, 1 from two metres on.
+float land_trodden(vec2 spot) {
+	vec2 border = land_border(spot);
+	return smoothstep(-0.7, -2.2, max(border.x, border.y) + 1.2 * (noise(spot / 1.4) - 0.5));
+}
+
+// How much higher the grass stands where no mower reaches it: along kerbs and walls. In metres.
+float land_unmown(vec2 spot) {
+	vec2 border = land_border(spot);
+	return 0.17 * smoothstep(-0.42, -0.08, max(border.x, border.y)) * smoothstep(0.30, 0.75, noise(spot / 0.9) * 0.6 + noise(spot / 6.0) * 0.4);
+}
+
+// How the colour of a place differs from that of its material. Alpha: half for dry, 1 for soaked ground halved again, see dampness() in ground.py.
+vec4 land_tint(vec2 spot) {
 	ivec3 at = land_cell(round(spot / _vertex_spacing));
-	return paint[material].rgb * (at.z < 0 ? vec3(1.0) : texelFetch(_color_maps, at, 0).rgb);
+	return at.z < 0 ? vec4(1.0, 1.0, 1.0, 0.502) : texelFetch(_color_maps, at, 0);
+}
+
+vec3 land_colour(vec2 spot, int material) {
+	return paint[material].rgb * land_tint(spot).rgb;
+}
+
+// The colour of what grows at a place, on meadows the same as that of the ground below.
+vec3 land_growth(vec2 spot, int material, vec3 up) {
+	vec4 patches = textureLod(land_fields, spot / 41.0, 0.0);
+	vec4 wide = textureLod(land_fields, vec2(spot.x * 0.8 - spot.y * 0.6, spot.y * 0.8 + spot.x * 0.6) / 530.0, 0.0);
+	return growth[material].rgb * land_tint(spot).rgb * land_mood(patches, wide, up, 0.0);
 }
 
 // Evenly spread places in a patch. The first few are spread as evenly as all of them.

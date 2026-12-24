@@ -8,6 +8,8 @@ const FLY_FAST := 700.0
 const JUMP := 5.5
 const EYE := 1.68
 const DOUBLE_TAP_MS := 350
+const VIEW := 68.0  ## height of the view in degrees, as with a lens of 18 mm
+const LONGEST := 135.0
 const PACE_LIMITS := Vector2(0.25, 8.0)
 ## The collision surface only exists close to the player, so walking has a top speed.
 const TOP_GROUND_SPEED := 60.0
@@ -38,7 +40,8 @@ func _ready() -> void:
 	camera.position.y = EYE
 	camera.near = 0.08
 	camera.far = 60000.0
-	camera.fov = 68.0
+	camera.cull_mask &= ~Daylight.FROM_ABOVE
+	camera.fov = VIEW
 	add_child(camera)
 	floor_max_angle = deg_to_rad(52)
 	floor_snap_length = 0.6
@@ -54,11 +57,15 @@ func place(x: float, z: float, heading: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-event.relative.x * 0.0022)
-		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * 0.0022, -1.5, 1.5)
+		var turn := 0.0022 * minf(tan(deg_to_rad(camera.fov * 0.5)) / tan(deg_to_rad(VIEW * 0.5)), 1.0)  # a long lens needs a steady hand
+		rotate_y(-event.relative.x * turn)
+		camera.rotation.x = clampf(camera.rotation.x - event.relative.y * turn, -1.5, 1.5)
 	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		var step := 1.25 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8
-		pace = clampf(pace * step, PACE_LIMITS.x, PACE_LIMITS.y)
+		var nearer: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			camera.fov = clampf(rad_to_deg(atan(12.0 / focal_length() / (1.12 if nearer else 1.0 / 1.12))) * 2.0, rad_to_deg(atan(12.0 / LONGEST)) * 2.0, VIEW)
+		else:
+			pace = clampf(pace * (1.25 if nearer else 0.8), PACE_LIMITS.x, PACE_LIMITS.y)
 	elif event.is_action_pressed("forward") and not event.is_echo():
 		var now := Time.get_ticks_msec()
 		_locked_run = now - _last_tap < DOUBLE_TAP_MS
@@ -67,6 +74,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_locked_run = false
 	elif event.is_action_pressed("fly"):
 		_toggle_flight()
+
+
+## In millimetres, for a sensor 24 mm high.
+func focal_length() -> float:
+	return 12.0 / tan(deg_to_rad(camera.fov * 0.5))
 
 
 func _toggle_flight() -> void:

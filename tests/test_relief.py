@@ -34,11 +34,32 @@ def test_combing_leaves_a_plain_slope_alone():
     assert np.abs(terrain.comb(plane, GRID, 20.0) - plane)[inner].max() < 0.01
 
 
-def test_relief_is_stronger_on_bare_rock_and_absent_with_fine_data():
+def test_relief_is_stronger_on_bare_rock_and_weaker_with_fine_data():
     cliff = (X * 1.2 + 800).astype(np.float32)
     rough = [np.std((terrain.roughen(cliff, GRID, 20.0, bare) - cliff)[60:-60, 60:-60]) for bare in (0.0, 1.0)]
-    assert rough[1] > 2 * rough[0] > 0
-    assert terrain.roughen(cliff, GRID, 2.0) is cliff
+    assert rough[1] > 1.6 * rough[0] > 0
+    fine = terrain.roughen(cliff, GRID, 2.0, 0.0) - cliff
+    assert 0.1 < np.std(fine[60:-60, 60:-60]) < rough[0] * 1.01
+    assert np.abs(ndimage.gaussian_filter(fine, 40)).max() < 2.5  # the hill stays where it was measured
+
+
+def test_flat_ground_stays_flat():
+    plain = np.full((GRID.size, GRID.size), 12.0, np.float32)
+    assert np.ptp(terrain.roughen(plain, GRID, 2.0)) < 0.01
+
+
+def test_troughs_run_downhill():
+    slope = (X * 0.8 + 800).astype(np.float32)
+    worn = (terrain.roughen(slope, GRID, 2.0, 1.0) - slope)[60:-60, 60:-60]
+    assert np.std(np.diff(worn, axis=0)) > 1.4 * np.std(np.diff(worn, axis=1))
+
+
+def test_neighbouring_squares_meet():
+    whole, moved = Grid(512, 2.0), Grid(512, 2.0, (256.0, 0.0))
+    shape = lambda grid: (np.sin((grid.x()[None] + grid.origin[0]) / 90) * 40 + (grid.y()[:, None] + grid.origin[1]) * 0.6 + 500).astype(np.float32)
+    left, right = (terrain.roughen(shape(g), g, 20.0, 0.5) for g in (whole, moved))
+    rows = slice(192, -192)
+    assert np.abs(left[rows, 256:320] - right[rows, 128:192]).max() < 0.05  # the same places, 128 cells apart
 
 
 @pytest.mark.parametrize("gap", [3.0, 12.0])

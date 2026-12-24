@@ -18,17 +18,7 @@ func build(package: ScenePackage, heights: Texture2D, colours: Texture2D) -> voi
 		_level = file.raw("level").to_float32_array()
 		_count = int(sqrt(float(_level.size())))
 	if file.has("water.vertex"):
-		_river = ShaderMaterial.new()
-		_river.shader = load("res://shaders/river.gdshader")
-		_river.set_shader_parameter("ripples", Lakes._ripple_texture())
-		_river.set_shader_parameter("heights", heights)
-		if package.info.water.has("colour"):
-			var tone: Array = package.info.water.colour
-			_river.set_shader_parameter("water_colour", Vector3(tone[0], tone[1], tone[2]))
-		_river.set_shader_parameter("colours", colours)
-		_river.set_shader_parameter("has_colours", colours != null)
-		_river.set_shader_parameter("grid_size", float(package.info.far.size))
-		_river.set_shader_parameter("grid_spacing", float(package.info.far.spacing))
+		_river = Lakes.material("river", heights, colours, float(package.info.far.size), float(package.info.far.spacing), package.info.water.get("colour", [0.015, 0.04, 0.04]))
 		_show(file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"}), _river)
 	if not package.info.water.falls.is_empty():
 		add_child(Waterfalls.new(Waterfalls.curtain(file), package.info.water.falls))
@@ -59,7 +49,5 @@ func follow(spot: Vector3) -> void:
 
 
 func _process(_delta: float) -> void:
-	var lights := get_tree().get_nodes_in_group("sun")
-	if _river != null and not lights.is_empty():
-		var sun: DirectionalLight3D = lights[0]
-		_river.set_shader_parameter("land_light", sun.light_energy * clampf(sun.global_basis.z.y, 0.0, 1.0) * 0.5 + 0.08)
+	if _river != null:
+		Lakes.follow_sky(self, [_river])

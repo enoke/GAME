@@ -1,61 +1,112 @@
 class_name GroundCover
 extends Node3D
-## Grass, ferns and stones around the player. The graphics card places them from the maps of the terrain,
+## Grass, ferns, herbs and stones around the player. The graphics card places them from the maps of the terrain,
 ## so they need no storage and exist everywhere.
 
+const BLADE_SIDE := 4.0
 const GRASS_SIDE := 16.0
 const PLANT_SIDE := 32.0
-const TUFTS := 8192
-const PLANTS := 1100
+const TUFTS := 1400
+const CARDS := 4000
+const PLANTS := 1600
 const STONES := 220
+const FROND_PLANTS := 320
 const CRAG_SIDE := 48.0
 const CRAGS := 420
-const BLADES := 4
-## Per ground material: height of the grass, share of the places taken, ferns (above 0) or silvergrass (below 0), stones.
+const BLADES := 5
+## Per ground material: height of the grass, share of the places taken, nothing, stones.
 const GROWS := {
-	"grass": [0.17, 0.95, -0.05, 0.01], "moss": [0.13, 0.80, -0.14, 0.10], "forest": [0.20, 0.22, 0.85, 0.02], "soil": [0.16, 0.18, -0.10, 0.10],
-	"scree": [0.10, 0.04, 0.0, 0.85], "gravel": [0.12, 0.05, 0.0, 0.25], "rock": [0.0, 0.0, 0.0, 0.10], "path": [0.07, 0.10, 0.0, 0.08],
+	"grass": [0.26, 0.95, 0.0, 0.01], "moss": [0.20, 0.70, 0.0, 0.10], "forest": [0.22, 0.16, 0.0, 0.02], "soil": [0.18, 0.18, 0.0, 0.10],
+	"scree": [0.14, 0.04, 0.0, 0.85], "gravel": [0.14, 0.04, 0.0, 0.25], "rock": [0.0, 0.0, 0.0, 0.10], "path": [0.08, 0.10, 0.0, 0.08],
+	"lawn": [0.055, 1.0, 0.0, 0.0], "paddy": [0.85, 1.0, 0.0, 0.0],
 }
+## Which pictures of turf.py the grass has: one, another, the share of the other and how much taller that is.
+const SORTS := {"grass": [0, 2, 0.22, 1.5], "moss": [4, 0, 0.35, 0.9], "forest": [4, 4, 0.0, 1.0], "soil": [4, 4, 0.0, 1.0], "lawn": [0, 0, 0.0, 1.0], "paddy": [6, 6, 0.0, 1.0]}
+const WILD_SORT := [4, 0, 0.5, 0.8]
+## What else grows in woods and meadows, from the poles to the tropics: number of the picture (two per layer of turf.py, -1 for ferns),
+## share of the places, metres high, metres across a colony.
+const HERBS := [
+	[58.0, {"grass": [[20, 0.06, 0.24, 9.0], [22, 0.24, 0.60, 60.0]], "moss": [[24, 0.40, 0.24, 14.0], [25, 0.30, 0.22, 6.0]], "forest": [[-1, 0.30, 0.60, 9.0], [24, 0.30, 0.25, 9.0]], "lawn": [[21, 0.05, 0.10, 8.0]], "gravel": [[25, 0.03, 0.14, 9.0]]}],
+	[38.0, {"grass": [[20, 0.08, 0.34, 11.0], [21, 0.12, 0.24, 8.0]], "moss": [[24, 0.35, 0.28, 14.0], [20, 0.05, 0.26, 9.0]], "forest": [[-1, 0.60, 0.75, 9.0]], "lawn": [[21, 0.06, 0.11, 8.0]], "soil": [[19, 0.10, 0.35, 7.0]]}],
+	[0.0, {"grass": [[18, 0.16, 0.70, 8.0], [17, 0.07, 1.70, 16.0]], "moss": [[17, 0.16, 1.60, 14.0], [19, 0.12, 0.55, 8.0]], "forest": [[-1, 0.70, 0.90, 9.0]], "lawn": [[21, 0.05, 0.10, 8.0]], "soil": [[18, 0.12, 0.55, 7.0], [16, 0.05, 1.30, 12.0]], "gravel": [[16, 0.03, 1.10, 14.0]]}],
+]
 
 static var _meshes := {}
 
-var reach := 90.0
+var reach := 110.0
 var _terrain: Terrain3D
 var _layers: Array[Dictionary] = []
 var _last := Vector2.INF
 var _rock := -1
 
 
-func build(terrain: Terrain3D, materials: Array, warm: bool) -> void:
+func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: float, rock_look: Dictionary) -> void:
 	_terrain = terrain
 	var library := PlantLibrary.shared()
-	_add("res://shaders/grass.gdshader", GRASS_SIDE, _grass(), reach)
+	var pictures: TextureLayered = load("res://assets/terrain/turf.png")
+	_add("res://shaders/grass.gdshader", BLADE_SIDE, _blades(), 9.0)
+	_layers[-1].steps = [6.7]  # smoothstep(9, 2, 6.7) is less than a third
+	var turf := _add("res://shaders/turf.gdshader", GRASS_SIDE, _cards(), reach)
+	_layers[-1].steps = [14.0, 30.0]
+	turf.set_shader_parameter("pictures", pictures)
+	turf.set_shader_parameter("cards", float(CARDS))
+	# Dwarf bamboo covers the mountains of East Asia above the woods.
+	var bamboo := 2350.0 if longitude > 95.0 and longitude < 125.0 and latitude > 20.0 and latitude < 32.0 else 1e9
+	turf.set_shader_parameter("bamboo_from", bamboo)
 	if library != null:
 		var plants := _add("res://shaders/undergrowth.gdshader", PLANT_SIDE, _crosses(), 80.0)
 		plants.set_shader_parameter("leaves", library.leaves)
-		plants.set_shader_parameter("wild", 1.0 if warm else 0.0)
-	var stones := _add("res://shaders/stones.gdshader", GRASS_SIDE, _pebbles(), 60.0)
-	stones.set_shader_parameter("grain", load("res://assets/terrain/rock_alb_ht.png"))
-	for i in materials.size():
-		if materials[i].key == "rock":
-			_rock = i
+		plants.set_shader_parameter("pictures", pictures)
+		plants.set_shader_parameter("plants", float(PLANTS))
+		plants.set_shader_parameter("bamboo_from", bamboo)
+	# Elephant ears and ginger grow in woods without frost.
+	var fronds := _add("res://shaders/fronds.gdshader", GRASS_SIDE, _rosettes(), 26.0)
+	_layers[-1].steps = [7.0]
+	fronds.set_shader_parameter("pictures", pictures)
+	fronds.set_shader_parameter("plants", float(FROND_PLANTS))
+	fronds.set_shader_parameter("warm_below", 1500.0 if absf(latitude) < 27.0 else 300.0 if absf(latitude) < 33.0 else -1e9)
+	var keys := materials.map(func(entry: Dictionary) -> String: return entry.key)
+	_rock = keys.find("rock")
+	_add("res://shaders/stones.gdshader", GRASS_SIDE, _pebbles(), 60.0)
+	_layers[-1].steps = [12.0, 32.0]
+	_layers[-1].rocky = true
 	if _rock >= 0:
-		var crags := _add("res://shaders/crags.gdshader", CRAG_SIDE, _blocks(), 320.0)
-		crags.set_shader_parameter("rock", _rock)
-		crags.set_shader_parameter("grain", load("res://assets/terrain/rock_alb_ht.png"))
-		crags.set_shader_parameter("relief", load("res://assets/terrain/rock_nrm_rgh.png"))
+		_add("res://shaders/crags.gdshader", CRAG_SIDE, _blocks(), 320.0)
+		_layers[-1].steps = [40.0]
 		_layers[-1].steep = {}
+		_layers[-1].rocky = true
 	var grows := []
 	var paint := []
+	var growth := []
+	var sorts := []
+	var herbs := []
+	var green: Array = materials.filter(func(entry: Dictionary) -> bool: return entry.key == "grass").map(func(entry: Dictionary) -> Array: return entry.factor)
+	var flora: Dictionary = HERBS.filter(func(zone: Array) -> bool: return absf(latitude) >= zone[0])[0][1]
 	for i in 16:
 		var entry: Dictionary = materials[i] if i < materials.size() else {"key": "", "factor": [0, 0, 0]}
 		var kind: Array = GROWS.get(entry.key, [0.0, 0.0, 0.0, 0.0])
 		grows.append(Vector4(kind[0], kind[1], kind[2], kind[3]))
 		# The neutral textures have this average brightness.
 		paint.append(Vector4(entry.factor[0], entry.factor[1], entry.factor[2], 0) * 0.30)
+		# Tufts between stones and on the floor of a wood are green too.
+		var leaf: Array = entry.factor if entry.key in ["grass", "moss", "lawn", "paddy"] or green.is_empty() else green[0]
+		growth.append(Vector4(leaf[0], leaf[1], leaf[2], 0) * 0.30)
+		var sort: Array = SORTS.get(entry.key, WILD_SORT)
+		sorts.append(Vector4(sort[0], sort[1], sort[2], sort[3]))
+		var around: Array = flora.get(entry.key, [])
+		for k in 2:
+			herbs.append(Vector4(around[k][0], around[k][1], around[k][2], around[k][3]) if k < around.size() else Vector4.ZERO)
 	for layer in _layers:
+		if layer.has("rocky"):
+			layer.material.set_shader_parameter("rock", maxi(_rock, 0))
+			layer.material.set_shader_parameter("moss", maxi(keys.find("moss"), 0))
+			for part: String in rock_look:
+				layer.material.set_shader_parameter(part, rock_look[part])
 		layer.material.set_shader_parameter("grows", grows)
 		layer.material.set_shader_parameter("paint", paint)
+		layer.material.set_shader_parameter("growth", growth)
+		layer.material.set_shader_parameter("sorts", sorts)
+		layer.material.set_shader_parameter("herbs", herbs)
 		layer.material.set_shader_parameter("side", layer.side)
 	refresh()
 
@@ -76,6 +127,9 @@ func refresh() -> void:
 		if layer.has("steep"):
 			layer.steep.clear()
 		var rid: RID = layer.material.get_rid()
+		if layer.has("rocky"):
+			RenderingServer.material_set_param(rid, "skins", _terrain.assets.get_albedo_array_rid())
+			RenderingServer.material_set_param(rid, "reliefs", _terrain.assets.get_normal_array_rid())
 		RenderingServer.material_set_param(rid, "_vertex_spacing", _terrain.vertex_spacing)
 		RenderingServer.material_set_param(rid, "_region_size", float(_terrain.region_size))
 		RenderingServer.material_set_param(rid, "_region_map", _terrain.data.get_region_map())
@@ -129,7 +183,7 @@ func follow(spot: Vector3, ground: float) -> void:
 				node.custom_aabb = AABB(Vector3(-4, span.x - 6.0, -4), Vector3(side + 8, span.y - span.x + 12.0, side + 8))
 			var centre := Vector2(cell) * side + Vector2.ONE * side / 2.0
 			var gap := maxf(0.0, centre.distance_to(flat) - side * 0.71)
-			node.mesh = layer.mesh if layer.mesh is not Array else layer.mesh[int(gap > 40.0)] if layer.has("steep") else layer.mesh[_level(gap)]
+			node.mesh = layer.mesh if layer.mesh is not Array else layer.mesh[layer.steps.reduce(func(sum: int, step: float) -> int: return sum + int(gap > step), 0)]
 		for node in spare:
 			node.queue_free()
 
@@ -155,10 +209,6 @@ func _is_steep(known: Dictionary, cell: Vector2i, side: float) -> bool:
 	return known[cell] != null
 
 
-static func _level(away: float) -> int:
-	return 0 if away < 7.5 else 1 if away < 29.0 else 2
-
-
 static func _pack(points: PackedVector3Array, uvs: PackedVector2Array, numbers: PackedVector2Array, normals: PackedVector3Array, order: PackedInt32Array) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -175,43 +225,49 @@ static func _pack(points: PackedVector3Array, uvs: PackedVector2Array, numbers: 
 	return mesh
 
 
-## Three patches: near with bent blades, then fewer and simpler ones. The shader widens blades with distance.
-static func _grass() -> Array:
-	if _meshes.has("grass"):
-		return _meshes.grass
+## Blades around the feet, each on its own.
+static func _blades() -> Array:
+	if _meshes.has("blades"):
+		return _meshes.blades
 	var result := []
-	for detail: Array in [[TUFTS, 2], [4600, 1], [820, 1]]:
-		var tufts: int = detail[0]
-		var steps: int = detail[1]
-		var each := steps * 2 + 1
+	for count: int in [TUFTS, TUFTS / 3]:
 		var points := PackedVector3Array()
 		var uvs := PackedVector2Array()
 		var order := PackedInt32Array()
-		points.resize(tufts * BLADES * each)
-		uvs.resize(tufts * BLADES * each)
-		order.resize(tufts * BLADES * (each - 2) * 3)
-		var p := 0
-		var o := 0
-		for tuft in tufts:
+		for tuft in count:
 			for blade in BLADES:
-				var first := p
-				for step in steps:
-					var t := step / float(steps) * 1.1
-					points[p] = Vector3(-1, t, blade)
-					points[p + 1] = Vector3(1, t, blade)
-					uvs[p] = Vector2(tuft, 0)
-					uvs[p + 1] = Vector2(tuft, 0)
-					p += 2
-				points[p] = Vector3(0, 1, blade)
-				uvs[p] = Vector2(tuft, 0)
-				p += 1
-				for k in each - 2:
-					order[o] = first + k
-					order[o + 1] = first + k + 1
-					order[o + 2] = first + k + 2
-					o += 3
+				var first := points.size()
+				points.append_array([Vector3(-1, 0, blade), Vector3(1, 0, blade), Vector3(-1, 0.55, blade), Vector3(1, 0.55, blade), Vector3(0, 1, blade)])
+				for k in 5:
+					uvs.append(Vector2(tuft, 0))
+				order.append_array([first, first + 1, first + 2, first + 1, first + 3, first + 2, first + 2, first + 3, first + 4])
 		result.append(_pack(points, uvs, PackedVector2Array(), PackedVector3Array(), order))
-	_meshes.grass = result
+	_meshes.blades = result
+	return result
+
+
+## Painted tufts on cards that bend: many near the eye, fewer further away.
+static func _cards() -> Array:
+	if _meshes.has("cards"):
+		return _meshes.cards
+	var result := []
+	for count: int in [CARDS, 2400, 1000]:
+		var points := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var numbers := PackedVector2Array()
+		var order := PackedInt32Array()
+		for card in count:
+			var first := points.size()
+			for row in 3:
+				for column in 2:
+					points.append(Vector3(column - 0.5, row / 2.0, 0))
+					uvs.append(Vector2(column, 1.0 - row / 2.0))
+					numbers.append(Vector2(card, column * 2.0 - 1.0))
+			for row in 2:
+				var k := first + row * 2
+				order.append_array([k, k + 1, k + 2, k + 1, k + 3, k + 2])
+		result.append(_pack(points, uvs, numbers, PackedVector3Array(), order))
+	_meshes.cards = result
 	return result
 
 
@@ -224,7 +280,7 @@ static func _crosses() -> ArrayMesh:
 	var numbers := PackedVector2Array()
 	var order := PackedInt32Array()
 	for plant in PLANTS:
-		for turn: float in [0.0, 1.05, 2.1]:
+		for turn: float in [0.0, 1.25, 2.3]:
 			var side := Vector3(cos(turn), 0, sin(turn)) * 0.5
 			var lean := Vector3(-side.z, 0, side.x) * 0.25
 			var first := points.size()
@@ -237,20 +293,48 @@ static func _crosses() -> ArrayMesh:
 	return _meshes.crosses
 
 
-static func _pebbles() -> ArrayMesh:
+## Nine leaves per plant, folded along the middle; flat and with fewer joints further away.
+static func _rosettes() -> Array:
+	if _meshes.has("rosettes"):
+		return _meshes.rosettes
+	var result := []
+	for shape: Vector2i in [Vector2i(3, 6), Vector2i(2, 4)]:
+		var points := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var numbers := PackedVector2Array()
+		var order := PackedInt32Array()
+		for plant in FROND_PLANTS:
+			for leaf in 9:
+				var first := points.size()
+				for row in shape.y:
+					for column in shape.x:
+						points.append(Vector3(float(column) / (shape.x - 1) - 0.5, float(row) / (shape.y - 1), leaf))
+						uvs.append(Vector2.ZERO)
+						numbers.append(Vector2(plant, 0))
+				for row in shape.y - 1:
+					for column in shape.x - 1:
+						var k := first + row * shape.x + column
+						order.append_array([k, k + 1, k + shape.x, k + 1, k + shape.x + 1, k + shape.x])
+		result.append(_pack(points, uvs, numbers, PackedVector3Array(), order))
+	_meshes.rosettes = result
+	return result
+
+
+static func _pebbles() -> Array:
 	if not _meshes.has("pebbles"):
-		_meshes.pebbles = _stones(STONES, 7, 4, 9)
+		_meshes.pebbles = [_stones(STONES, 14, 8, 9), _stones(STONES, 8, 4, 9), _stones(STONES, 5, 3, 9)]
 	return _meshes.pebbles
 
 
-## Large blocks, near and further away.
+## Ledges of rock, near and further away.
 static func _blocks() -> Array:
 	if not _meshes.has("blocks"):
-		_meshes.blocks = [_stones(CRAGS, 16, 9, 12), _stones(CRAGS, 8, 4, 12)]
+		_meshes.blocks = [_stones(CRAGS, 18, 11, 6, true), _stones(CRAGS, 9, 5, 6, true)]
 	return _meshes.blocks
 
 
-static func _stones(count: int, around: int, rings: int, faces: int) -> ArrayMesh:
+## Six shapes, over and over. faces: how many cuts. ledge: broad blocks with a front, a flat top and an undercut foot, open at the back.
+static func _stones(count: int, around: int, rings: int, faces: int, ledge := false) -> ArrayMesh:
 	var ball := SphereMesh.new()
 	ball.radius = 0.5
 	ball.height = 1.0
@@ -264,6 +348,9 @@ static func _stones(count: int, around: int, rings: int, faces: int) -> ArrayMes
 	for i in 6:
 		# Cut flat faces into the ball, which makes it look broken instead of worn.
 		var cuts: Array[Plane] = []
+		if ledge:
+			for way: Vector3 in [Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(0, -1, 0.5), Vector3(1, 0, 0.2), Vector3(-1, 0, 0.2)]:
+				cuts.append(Plane((way + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.12).normalized(), dice.randf_range(0.24, 0.34)))
 		for k in faces:
 			cuts.append(Plane(Vector3(dice.randfn(), dice.randfn(), dice.randfn()).normalized(), dice.randf_range(0.27, 0.42)))
 		var shape := round_points.duplicate()
@@ -284,7 +371,7 @@ static func _stones(count: int, around: int, rings: int, faces: int) -> ArrayMes
 			var b := shape[round_order[k + 1]]
 			var c := shape[round_order[k + 2]]
 			var normal := (c - a).cross(b - a)
-			if normal.length_squared() < 1e-9:
+			if normal.length_squared() < 1e-9 or ledge and maxf(a.z, maxf(b.z, c.z)) < -0.15:
 				continue
 			for corner: Vector3 in [a, b, c]:
 				order.append(points.size())

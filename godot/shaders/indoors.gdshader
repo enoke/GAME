@@ -1,23 +1,34 @@
 shader_type spatial;
 render_mode fog_disabled;
 // Rooms and furniture. CUSTOM0 holds the root of the colour and the number of the material, CUSTOM1 the normal and the
-// distance to the nearest window. Light comes from lamps under the ceiling and through windows; both are reckoned here,
-// because the sky does not shine through walls. The sun itself falls in through the windows of the outer wall.
+// mark of what takes the colour of its place. Light comes from lamps under the ceiling and through windows; how much of
+// both a spot gets stands in a picture of the plan, see worldgen/indoors/light.py, because the sky does not shine through
+// walls. The sun itself falls in through the windows of the outer wall.
 
 uniform vec3 accent = vec3(0.10, 0.20, 0.24);  // the coloured band along the walls
 uniform bool furniture = false;
+uniform sampler2D chart : filter_linear, repeat_disable, hint_default_black;  // see light.py
+uniform vec4 chart_place = vec4(0.0, 0.0, 1.0, 1.0);  // its corner in metres of the house, and one over its size
+uniform vec4 home = vec4(0.0, 0.0, 1.0, 0.0);  // where the house stands, cosine and sine of its turn
+uniform sampler2D prints : source_color, filter_linear_mipmap_anisotropic, repeat_enable;  // see prints.py
+uniform float base = 0.0;  // height of the floor
+uniform float ceiling = 3.0;  // and of the lamps above it
 
-global uniform float lamplight;  // how strong the lamps look to eyes that are used to the daylight outside
-global uniform vec3 skylight;
+global uniform float lamplight;
+global uniform vec3 skylight;  // on a sheet under an open sky as bright as what windows see
+global uniform vec3 sunshine;
+global uniform vec3 sunward;
 
-const float NEAR = 20.0;
+const vec3 LAMP_COLOUR = vec3(1.0, 0.965, 0.905);
 const int PAINT = 0, BAND = 1, WALL_TILES = 2, TERRAZZO = 3, TILES = 4, TILES_WARM = 5, VINYL = 6, CARPET = 7, WOOD = 8, EPOXY = 9, CONCRETE = 10, RUBBER = 11, GRID = 12, PANEL = 13, METAL = 14, LAMP = 15,
-	TIMBER = 16, ACOUSTIC = 17, COURT = 18, WATER = 19, GLOSS = 20, STONE = 21;
+	TIMBER = 16, ACOUSTIC = 17, COURT = 18, WATER = 19, GLOSS = 20, STONE = 21, PLANKS = 22, SLATS = 23, PRINT = 24, CLOTH = 25, MIRROR = 26;
 
 varying vec3 place;
 varying vec3 facing;
 varying vec4 paint;
-varying float away;
+varying vec3 spot;  // in metres of the house, up from the floor
+varying vec3 front;  // the normal in the axes of the house
+varying flat vec3 across;  // only for water
 
 float hash(vec2 p) {
 	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
@@ -41,18 +52,87 @@ float joints(vec2 p, vec2 size, float width) {
 	return clamp(max(on.x, on.y), 0.0, 1.0);
 }
 
+vec2 to_house(vec2 p) {
+	return vec2(home.z * p.x - home.w * p.y, home.w * p.x + home.z * p.y);
+}
+
 void vertex() {
 	paint = CUSTOM0;
 	place = VERTEX;
 	facing = CUSTOM1.xyz;
+	if (int(CUSTOM0.a * 32.0) == WATER) {  // its normal is the way across the lanes
+		facing = vec3(0.0, 1.0, 0.0);
+	}
+	across = CUSTOM1.xyz;
 	NORMAL = facing;
-	away = CUSTOM1.w * NEAR;
 	if (furniture) {
+		place *= vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));  // cloth does not grow with a bed
 		if (CUSTOM1.w > 0.02) {
 			paint.rgb = sqrt(paint.rgb * paint.rgb * COLOR.rgb);
 		}
-		away = COLOR.a * NEAR;
 	}
+	if (int(CUSTOM0.a * 32.0) == PRINT) {  // the colour is a place on the printed sheet, that of the piece moves it to another cell
+		paint.rg = floor(CUSTOM0.rg * 255.0 + 0.5) / 256.0 + (CUSTOM1.w > 0.02 ? COLOR.rg : vec2(0.0));
+		paint.b = CUSTOM0.b;
+	}
+	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	spot = vec3(to_house(world.xz - home.xy), world.y - base).xzy;
+	vec3 way = normalize(mat3(MODEL_MATRIX) * facing);
+	front = vec3(to_house(way.xz), way.y).xzy;
+}
+
+// The upper half of the chart (0) or the lower one (1).
+vec4 light_at(vec2 p, float half_) {
+	vec2 at = clamp((p - chart_place.xy) * chart_place.zw, vec2(0.0), vec2(1.0));
+	float line = 0.5 / float(textureSize(chart, 0).y);
+	return textureLod(chart, vec2(at.x, clamp(at.y * 0.5, line, 0.5 - line) + 0.5 * half_), 0.0);
+}
+
+// Light that falls on a spot which looks towards w.
+vec3 light_on(vec3 p, vec3 w) {
+	vec4 here = light_at(p.xz + w.xz * 0.24, 0.0), more = light_at(p.xz + w.xz * 0.24, 1.0);
+	float upright = 1.0 - w.y * w.y;
+	// From the windows. Most of them reach from the height of a table to that of a door.
+	vec3 way = vec3(more.r * 2.0 - 1.0, 0.0, 1.0 - more.g * 2.0);
+	float lean = min(length(way), 1.0);
+	vec3 towards = normalize(vec3(way.x, 0.0, way.z) / max(lean, 0.02) + vec3(0.0, clamp((1.7 - p.y) * 0.45, -0.5, 0.6), 0.0));
+	float facing_it = max(dot(w, towards) * 0.8 + 0.2, 0.0);
+	float day = here.r * here.r * 0.6;
+	day /= 1.0 + 1.5 * day;  // a film gives way gently beside a window, it does not run into white
+	vec3 light = skylight * day * mix(0.85, 0.12 + 1.35 * facing_it, lean);
+	// Sun on floor and walls is thrown back into the whole room.
+	light += sunshine * more.b * 0.25 * max(dot(way.xz / max(lean, 0.02), to_house(sunward.xz)), 0.0) * smoothstep(0.1, 0.4, lean) * mix(0.8, 1.0, 0.5 - w.y * 0.5);
+	// Lamps shine down. Ceilings get only what comes back from below.
+	float down = w.y > 0.0 ? mix(0.80, 1.0, w.y) : mix(0.80, 0.62, -w.y);
+	down *= mix(1.0, 0.84 + 0.07 * clamp(p.y, 0.0, 3.0), upright);
+	light += LAMP_COLOUR * lamplight * here.g * 2.0 * down;
+	// Under and beside furniture.
+	float over = more.a * 3.0;
+	float below = w.y < -0.5 ? step(p.y, over + 0.1) : 1.0 - smoothstep(0.35 * over, over + 0.04, p.y);
+	light *= 1.0 - here.b * 0.85 * below;
+	return light * (1.0 - 0.22 * upright * exp(-max(p.y, 0.0) / 0.22));
+}
+
+// What a surface shows of the room in the direction r: lamps on the ceiling, windows, and walls in the light they get.
+vec3 mirrored(vec3 p, vec3 r, float rough, float most, float grain) {
+	vec3 around = light_on(p + r * 1.2, vec3(0.0, 1.0, 0.0)) * 0.45;
+	if (rough > 0.5) {
+		return around * 0.6;
+	}
+	float sharp = smoothstep(0.55, 0.15, rough);
+	// A floor is never quite a mirror: it draws every lamp out towards the eye, the more the flatter one looks.
+	float spread = 0.02 + 2.2 * rough * rough, lamps = 0.0;
+	for (int k = 0; k < 6; k++) {
+		float t = (float(k) + grain) / 3.0 - 1.0;
+		float rise = r.y + t * spread;
+		float up = max(ceiling - p.y, 0.3) / max(rise, 0.02);
+		lamps += (1.0 - t * t) * light_at(p.xz + r.xz * up, 0.0).a * step(up, 40.0) * step(0.02, rise);
+	}
+	around += LAMP_COLOUR * lamplight * 6.5 * sharp * lamps * 0.25;
+	// Near a window the chart is bright: go to where the ray has the height of one and see whether it is.
+	float far = min(1.2 / max(r.y, 0.03), most);
+	float window = 0.5 * (light_at(p.xz + r.xz * far, 0.0).r + light_at(p.xz + r.xz * far * (0.35 + 0.4 * grain), 0.0).r);
+	return around + skylight * smoothstep(0.35, 1.0, window) * 1.2 * sharp;
 }
 
 void fragment() {
@@ -76,13 +156,21 @@ void fragment() {
 			float soft = max(fwidth(height), 0.001);
 			colour = mix(colour, vec3(0.10, 0.10, 0.10), smoothstep(0.08 + soft, 0.08 - soft, height));
 		}
+	} else if (material == WALL_TILES && colour.r > colour.b * 1.6) {  // brick in running bond
+		vec2 brick = vec2(0.225, 0.070), q = along;
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-5);
+		q.x += 0.5 * brick.x * mod(floor(q.y / brick.y), 2.0);
+		colour *= mix(1.0, 0.66 + 0.68 * hash(floor(q / brick) + 5.0), smoothstep(0.10, 0.02, blur)) * (0.90 + 0.20 * noise(along * 0.6));
+		colour = mix(colour, vec3(0.22, 0.20, 0.18), joints(q, brick, 0.009) * 0.75);
+		rough = 0.8;
 	} else if (material == WALL_TILES) {
 		colour *= 0.96 + 0.08 * hash(floor(along / vec2(0.30, 0.20)) + 3.0);
 		colour = mix(colour, vec3(0.30), joints(along, vec2(0.30, 0.20), 0.006) * 0.7);
 		rough = 0.16;
 	} else if (material == TERRAZZO) {
 		float near = clamp(0.012 / max(max(fwidth(along.x), fwidth(along.y)), 1e-5), 0.0, 1.0);
-		float chip = hash(along * 85.0), other = hash(along * 47.0 + 9.0);
+		vec2 bent = along + 0.016 * vec2(noise(along * 95.0), noise(along * 95.0 + 31.0));  // chips are broken stone, not squares
+		float chip = hash(bent * 110.0), other = hash(bent * 55.0 + 9.0);
 		vec3 stones = colour * (chip > 0.80 ? 1.35 : chip < 0.16 ? 0.52 : 1.0) * (other > 0.9 ? vec3(0.80, 0.62, 0.52) : vec3(1.0));
 		colour = mix(colour, stones, near * 0.8);
 		colour *= 0.93 + 0.10 * noise(along * 0.5);
@@ -102,10 +190,14 @@ void fragment() {
 		colour = mix(colour, colour * 0.7, joints(along, vec2(0.60), 0.003) * 0.5);
 		rough = 0.42;
 	} else if (material == CARPET) {
-		float near = clamp(0.008 / max(max(fwidth(along.x), fwidth(along.y)), 1e-5), 0.0, 1.0);
-		colour *= mix(1.0, 0.70 + 0.55 * hash(along * 160.0), near);
-		if (!furniture) {
-			colour *= 0.88 + 0.22 * hash(floor(along / 0.5) + 7.0);
+		float size = furniture ? 0.0013 : 0.0040;  // a thread, a loop
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-6);
+		colour *= mix(1.0, 0.74 + 0.52 * hash(along / size), smoothstep(1.6, 0.5, blur / size));
+		if (furniture) {
+			colour *= 0.95 + 0.10 * noise(along * vec2(7.0, 11.0));
+		} else {
+			colour *= mix(1.0, 0.88 + 0.24 * noise(along * 55.0), smoothstep(0.02, 0.005, blur));
+			colour *= 0.92 + 0.14 * hash(floor(along / 0.5) + 7.0);
 		}
 		rough = 0.95;
 		shine = 0.1;
@@ -149,26 +241,85 @@ void fragment() {
 	} else if (material == ACOUSTIC) {
 		colour = mix(colour, colour * 0.35, joints(along, vec2(0.12, 60.0), 0.030) * 0.8);
 	} else if (material == WATER) {
-		colour = vec3(0.02, 0.16, 0.22);
+		vec3 eye = vec3(to_house(CAMERA_POSITION_WORLD.xz - home.xy), CAMERA_POSITION_WORLD.y - base).xzy;
+		vec2 wave = vec2(0.0);
+		for (int k = 0; k < 5; k++) {
+			float turn = float(k) * 2.4 + 0.7, long = 2.2 + 1.9 * float(k);
+			vec2 way = vec2(cos(turn), sin(turn));
+			wave += way * cos(dot(place.xz, way) * long + TIME * sqrt(9.8 * long) * 0.8 + 3.0 * noise(place.xz * 0.35 + float(k))) * 0.011;
+		}
+		vec3 up = normalize(vec3(wave.x, 1.0, wave.y)), ray = refract(normalize(spot - eye), up, 0.75);
+		float path = 1.45 / max(-ray.y, 0.3), wide = paint.b * 25.5;
+		vec2 shift = ray.xz * path, q = place.xz + shift, over = normalize(across.xz + vec2(1e-5));
+		float lane = paint.r * wide + dot(shift, over);
+		vec2 tile = vec2(dot(q, over), dot(q, vec2(-over.y, over.x)));
+		colour = vec3(0.07, 0.38, 0.46) * (0.94 + 0.10 * hash(floor(tile / 0.20)));
+		colour = mix(colour, vec3(0.05, 0.22, 0.27), joints(tile, vec2(0.20), 0.010) * 0.5);
+		float line = abs(fract(lane / 2.3) - 0.5) * 2.3, blur = max(fwidth(lane), 1e-4);
+		colour = mix(colour, vec3(0.015, 0.05, 0.13), smoothstep(0.125 + blur, 0.125 - blur, line) * step(0.04, paint.g) * step(paint.g, 0.96) * step(0.0, lane) * step(lane, wide));
+		float net = abs(noise(q * 2.6 + wave * 40.0 + TIME * 0.25) - 0.5) * abs(noise(q * 3.4 - TIME * 0.21) - 0.5);  // where the waves gather the light
+		colour *= 0.78 + 0.55 * exp(-net * 60.0);
+		colour *= exp(-path * vec3(0.42, 0.055, 0.040));
+		vec2 lean = vec2(home.z * up.x + home.w * up.z, -home.w * up.x + home.z * up.z);
+		NORMAL = normalize((VIEW_MATRIX * vec4(lean.x, up.y, lean.y, 0.0)).xyz);
 		rough = 0.05;
+		shine = 0.5;
 	} else if (material == GLOSS) {
 		rough = 0.20;
+	} else if (material == MIRROR) {
+		rough = 0.03;
+		metal = 1.0;
 	} else if (material == STONE) {
 		colour *= 0.86 + 0.24 * noise(along * 3.0);
+		if (level && !furniture) {  // slabs, dark ones with light joints
+			vec2 q = along;
+			q.y += 0.6 * mod(floor(q.x / 0.6), 2.0);
+			colour *= 0.88 + 0.22 * hash(floor(q / vec2(0.6, 1.2)) + 2.0);
+			colour = mix(colour, vec3(0.20), joints(q, vec2(0.6, 1.2), 0.008) * 0.8);
+		}
 		rough = 0.25;
+	} else if (material == PLANKS) {  // strips of carpet in greys, some of them dark
+		vec2 cell = along / vec2(0.25, 1.0);
+		cell.y += hash(vec2(floor(cell.x), 3.0));
+		float tone = hash(floor(cell) + 11.0);
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-6);
+		colour *= tone > 0.82 ? 0.45 : 0.80 + 0.45 * tone;
+		colour *= mix(1.0, 0.86 + 0.28 * hash(vec2(along.x / 0.012, floor(cell.y))), smoothstep(0.012, 0.004, blur));
+		colour *= mix(1.0, 0.76 + 0.48 * hash(along / 0.0040), smoothstep(1.6, 0.5, blur / 0.0040));
+		rough = 0.95;
+		shine = 0.1;
+	} else if (material == SLATS) {  // timber on edge below a black void
+		vec2 cell = along / vec2(0.10, 2.4);
+		float grain = noise(along * vec2(90.0, 4.0));
+		colour *= (0.80 + 0.35 * hash(vec2(floor(cell.x), 2.0))) * (0.85 + 0.30 * grain);
+		colour = mix(colour, vec3(0.004), joints(along, vec2(0.10, 60.0), 0.045));
+		rough = 0.5;
+	} else if (material == PRINT) {  // paper, something glossy, or a screen
+		colour = texture(prints, paint.rg).rgb;
+		rough = paint.b > 0.25 ? 0.22 : 0.8;
+		if (paint.b > 0.75) {
+			EMISSION = colour * lamplight * 1.1;
+			colour = vec3(0.012);
+		}
+	}
+	if (material == CLOTH) {  // blinds and curtains: some of the day comes through
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-6);
+		colour *= mix(1.0, 0.80 + 0.40 * hash(along / 0.0011), smoothstep(1.6, 0.5, blur / 0.0011)) * (0.96 + 0.08 * noise(along * vec2(9.0, 0.8)));
+		EMISSION = colour * skylight * 0.13;
+		rough = 0.95;
+		shine = 0.05;
 	}
 	ALBEDO = clamp(colour, 0.0, 0.95);
 	ROUGHNESS = rough;
 	SPECULAR = shine;
 	METALLIC = metal;
-	// Lamps shine down: floors get most of it, ceilings only what comes back from below.
-	float down = n.y > 0.0 ? mix(0.86, 1.0, n.y) : mix(0.86, 0.62, -n.y);
-	if (!level) {
-		down *= 0.90 + 0.05 * clamp(height, 0.0, 3.0);
+	IRRADIANCE = vec4(light_on(spot, normalize(front)), 1.0);
+	vec3 r = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
+	RADIANCE = vec4(mirrored(spot, normalize(vec3(to_house(r.xz), r.y).xzy), rough, front.y > 0.7 ? 14.0 : 4.0,
+			fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))))), 1.0);
+	if (material == MIRROR) {  // the light on what stands a few steps away from it
+		vec3 back = normalize(vec3(to_house(r.xz), r.y).xzy);
+		RADIANCE.rgb = light_on(spot + back * 3.5, -back) * 0.42;
 	}
-	vec3 light = vec3(1.0, 0.955, 0.88) * lamplight * down;
-	light += skylight * (exp(-away / 3.2) * 0.75 + exp(-away / 9.0) * 0.12) * (n.y < -0.5 ? 0.6 : 1.0);
-	IRRADIANCE = vec4(light, 1.0);
-	RADIANCE = vec4(light * mix(0.25, 0.55, clamp(reflect(-VIEW, NORMAL).y * 0.5 + 0.5, 0.0, 1.0)), 1.0);
-	EMISSION = glow * colour * lamplight * 2.6;
+	EMISSION += glow * colour * lamplight * 14.0;
 }

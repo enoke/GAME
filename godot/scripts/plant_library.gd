@@ -6,13 +6,16 @@ const FOLDER := "res://assets/plants/"
 const FILE := FOLDER + "library.res"
 const FRAME := 128  # pixels per picture of a distant tree
 const TURNS := 8
+const LEVELS := 3  # close up, from about 15 m, from about 50 m
 const RISES := [0.0, 30.0, 62.0]
 
 @export var kinds: Array = []
-@export var meshes: Array[ArrayMesh] = []  # kind, variant, near and mid
+@export var meshes: Array[ArrayMesh] = []  # kind, variant, level
 @export var frames: PackedVector3Array = []  # per look: side of the picture, height of its middle, usual height
 @export var leaves: Texture2DArray
+@export var forms: Texture2DArray  # which way each leaf faces, how much light it lets through, its gloss
 @export var bark: Texture2DArray
+@export var crust: Texture2DArray  # the relief of the bark
 @export var pictures: Texture2DArray
 @export var shapes: Texture2DArray
 
@@ -26,12 +29,8 @@ static func shared() -> PlantLibrary:
 
 
 ## A look is a kind in one of its two variants.
-func mesh(look: int, middle_distance: bool) -> ArrayMesh:
-	return meshes[look * 2 + (1 if middle_distance else 0)]
-
-
-func far_looks() -> int:
-	return frames.size()
+func mesh(look: int, level: int) -> ArrayMesh:
+	return meshes[look * LEVELS + level]
 
 
 static func _layers(file: String, side: int, format: Image.Format) -> Array[Image]:
@@ -71,9 +70,11 @@ func read_models() -> void:
 			var tool := SurfaceTool.new()
 			tool.create_from_arrays(arrays)
 			tool.index()
-			meshes.append(tool.commit())
+			meshes.append(tool.commit(null, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES))
 	leaves = _array(_layers("leaves.png", int(listing.side), Image.FORMAT_RGBA8), true)
+	forms = _array(_layers("forms.png", int(listing.side), Image.FORMAT_RGBA8), false)
 	bark = _array(_layers("bark.png", int(listing.side), Image.FORMAT_RGBA8), true)
+	crust = _array(_layers("crust.png", int(listing.side), Image.FORMAT_RGBA8), false)
 
 
 ## Photograph every tree from 24 sides. Needs a window.
@@ -100,12 +101,10 @@ func bake(host: Node) -> bool:
 	var colours: Array[Image] = []
 	var forms: Array[Image] = []
 	for k in kinds.size():
-		if kinds[k].tuft:
-			continue
 		for variant in 2:
-			var model: ArrayMesh = mesh(k * 2 + variant, false)
+			var model: ArrayMesh = mesh(k * 2 + variant, 0)
 			var box := model.get_aabb()
-			var middle := box.position.y * 0.0 + box.end.y / 2.0
+			var middle := box.end.y / 2.0
 			var reach := maxf(maxf(-box.position.x, box.end.x), maxf(-box.position.z, box.end.z)) * 1.05
 			var side := 2.0 * sqrt(middle * middle + reach * reach * 0.6)
 			side = maxf(side, maxf(2.0 * reach, box.end.y * 1.02))

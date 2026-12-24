@@ -1,17 +1,30 @@
 shader_type spatial;
-// Walls, roofs and floors of models. UV holds metres, COLOR the reflectance.
+// Walls, roofs and floors of models. UV holds metres, COLOR the reflectance and in alpha how much of the sky is seen from there.
+// UV2: height above the ground + 64 (0 in models that do not know it), distance below the upper edge of the wall.
+#include "res://shaders/wall.gdshaderinc"
+#include "shade.gdshaderinc"
 
 uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D stones : hint_default_black, filter_linear_mipmap_anisotropic, repeat_enable;  // a number for every stone of the picture
 uniform bool textured = false;
+uniform bool shapeless = false;  // no joints or boards in the picture
+uniform bool paved = false;  // stones have numbers
+uniform vec4 mortar = vec4(0.0);  // reflectance of the joints, and 1 where they are not of the stuff of the stones
 uniform int windows = 0;  // 1 single windows, 2 bands of glass or glass walls
+uniform vec4 slabs = vec4(0.0);  // stone comes in slabs: width and height on walls, then on floors, in metres
+uniform vec4 glazed_tiles = vec4(0.0);  // small tiles on a wall: width, height and joint in metres, and 1 where they are laid in bond
 uniform float tile = 3.0;
+uniform float spotty = 1.0;  // how much of the picture's light and dark is seen: paint covers most of it
 uniform float roughness = 0.7;
 uniform float metallic = 0.0;
+uniform float relief = 1.0;  // how strongly the normals work
+uniform float worn = 0.8;  // how much the material shows of the weather
 uniform float glow = 0.0;
 uniform float floodlight = 0.0;
 instance uniform float lit = 0.0;  // lamps that shine on a whole landmark
 uniform float night = 0.0;
+uniform bool glass = false;
 uniform bool glazed = false;  // glass lets the sun into the house that the player is in
 uniform bool doorway = false;  // stands for an open door as long as nobody is near
 global uniform vec4 room_place;  // middle, cosine and sine of that house
@@ -21,19 +34,6 @@ const vec2 BAY = vec2(2.8, 3.3);
 
 varying vec3 world;
 varying flat vec3 tint;  // not blended, so numbers drawn from it stay the same over a whole wall
-
-float hash(vec2 p) {
-	// Whole numbers, because a sine this steep differs between neighbouring cells and shows as squares.
-	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
-	uint h = (q.x ^ q.y) * 1597334673u;
-	return float(h ^ (h >> 16u)) / 4294967295.0;
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p), f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
 
 void vertex() {
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -45,67 +45,188 @@ void vertex() {
 			VERTEX = vec3(0.0);
 		}
 	}
-	if (doorway && distance(world, CAMERA_POSITION_WORLD) < 42.0) {
+	if (doorway && distance(world, CAMERA_POSITION_WORLD) < 17.0) {
 		VERTEX = vec3(uintBitsToFloat(0x7FC00000u));  // one lost corner takes the whole triangle away
 	}
 }
 
+// Share of a pixel inside a box around the middle, each side blurred by its own measure, so windows far away melt into the wall.
+float inside(vec2 at, vec2 half_size, vec2 blur) {
+	vec2 edge = smoothstep(-blur, blur, half_size - abs(at));
+	return edge.x * edge.y;
+}
+
 void fragment() {
+	vec3 n = normalize(NORMAL), plain = n;
+	vec3 out_there = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
+	// Tangents from the screen, because the files carry none.
+	vec3 px = dFdx(VERTEX), py = dFdy(VERTEX);
+	vec2 ux = dFdx(UV), uy = dFdy(UV);
+	float turn = ux.x * uy.y - uy.x * ux.y;
+	bool known = abs(turn) > 1e-12;
+	vec3 t = known ? normalize((px * uy.y - py * ux.y) / turn) : vec3(1.0, 0.0, 0.0);
+	vec3 b = known ? normalize((py * ux.x - px * uy.x) / turn) : vec3(0.0, 1.0, 0.0);
+	vec2 width = abs(ux) + abs(uy);  // metres in one pixel
+
+	float open = COLOR.a, ground = UV2.x > 0.0 ? UV2.x - 64.0 : 6.0, drop = UV2.x > 0.0 ? UV2.y : 6.0;
+	float rough = roughness, metal = metallic, specular = 0.4, hollow = 1.0;
 	vec3 colour = COLOR.rgb;
-	float rough = roughness;
-	vec3 n = normalize(NORMAL);
+	if (metallic < 0.5) {
+		// Paint fades. No wall that has stood in the sun keeps a pure colour.
+		float grey = dot(colour, vec3(0.2126, 0.7152, 0.0722)), high = max(colour.r, max(colour.g, colour.b));
+		float vivid = 1.0 - min(colour.r, min(colour.g, colour.b)) / max(high, 1e-3);
+		colour = mix(colour, vec3(grey) * 1.05, 0.30 * vivid * vivid);
+	}
+	vec2 uv = vec2(UV.x, -UV.y) / tile;
 	if (textured) {
-		vec2 uv = vec2(UV.x, -UV.y) / tile;
-		colour *= texture(albedo_height, uv).rgb / NEUTRAL;
-		// The same picture once more at another size and turned, so the repeats do not line up on large walls.
-		vec2 wide = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * uv * 0.17;
-		colour *= mix(1.0, dot(texture(albedo_height, wide).rgb, vec3(0.333)) / NEUTRAL, 0.45);
+		vec4 near = texture(albedo_height, uv);
+		// Without the large spots of the picture itself. They come back every few metres, the traces of weather do not.
+		vec3 broad = textureLod(albedo_height, uv, float(textureQueryLevels(albedo_height)) - 4.0).rgb;
+		colour *= mix(vec3(1.0), near.rgb / mix(vec3(NEUTRAL), broad, 0.85), spotty);
+		if (shapeless) {
+			// The same picture once more at another size and turned, so the repeats do not line up on large walls.
+			vec2 wide = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * uv * 0.17;
+			colour *= mix(1.0, dot(texture(albedo_height, wide).rgb, vec3(0.333)) / NEUTRAL, 0.45 * spotty);
+		}
+		hollow = smoothstep(0.0, 0.45, near.a);
+		if (paved) {
+			// Every stone has a tone of its own, never the same in two repeats.
+			float number = texture(stones, uv).r;
+			float whim = hash(floor(uv) + 17.0);
+			float clear = smoothstep(0.03, 0.01, max(width.x, width.y) / tile) * step(0.08, number);
+			vec2 tone = vec2(sin(number * 91.0 + whim * 40.0), sin(number * 57.0 + whim * 71.0));
+			colour *= mix(vec3(1.0), (1.0 + (0.24 - 0.10 * mortar.a) * tone.x) * mix(vec3(1.0), vec3(1.08, 1.0, 0.88), tone.y), clear);
+			float joint = mix(0.22, smoothstep(0.10, 0.04, number), clear);
+			colour = mix(colour, mortar.rgb * near.rgb / NEUTRAL, joint * mortar.a);
+		}
+	}
+	if (textured || relief < 1.0) {
 		vec4 bump = texture(normal_rough, uv);
-		rough = bump.a;
-		// Tangents from the screen, because the files carry none.
-		vec3 px = dFdx(VERTEX), py = dFdy(VERTEX);
-		vec2 ux = dFdx(UV), uy = dFdy(UV);
-		float turn = ux.x * uy.y - uy.x * ux.y;
-		if (abs(turn) > 1e-12) {
-			vec3 t = normalize((px * uy.y - py * ux.y) / turn);
-			vec3 b = normalize((py * ux.x - px * uy.x) / turn);
-			vec3 m = bump.rgb * 2.0 - 1.0;
-			n = normalize(t * m.x + b * m.y + n * m.z);
-		}
+		rough = textured ? bump.a : roughness * (0.8 + 0.4 * bump.a);
+		vec3 m = bump.rgb * 2.0 - 1.0;
+		m.xy *= relief;
+		n = normalize(t * m.x + b * m.y + n * m.z);
 	}
-	// Large soft stains keep big surfaces from looking printed.
-	colour *= 0.86 + 0.28 * noise(world.xz / 6.0 + world.y / 5.0);
-	vec3 painted = colour;
-	float metal = metallic;
-	float specular = 0.4;
-	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9) + painted * lit * night * vec3(1.0, 0.86, 0.66);
-	if (windows > 0 && UV.y > 0.0) {
-		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1)));
-		vec2 cell = floor(UV / BAY);
-		vec2 at = fract(UV / BAY);
-		vec2 half_size = vec2(mix(0.20, 0.42, style), mix(0.24, 0.36, fract(style * 7.0)));
+	bool upright = abs(out_there.y) < 0.3;
+	vec2 slab = upright ? slabs.xy : out_there.y > 0.97 ? slabs.zw : vec2(0.0);
+	if (slab.x > 0.0) {
+		vec2 at = UV / slab;
+		at.x += upright ? 0.5 * mod(floor(at.y), 2.0) : 0.0;  // walls are laid in bond
+		vec2 away = (0.5 - abs(fract(at) - 0.5)) * slab;
+		vec2 line = smoothstep(vec2(0.003) + width, vec2(0.0), away) * min(vec2(0.005) / width, vec2(1.0));
+		float far = smoothstep(0.35, 0.05, max(width.x / slab.x, width.y / slab.y));
+		vec2 number = floor(at) + floor(tint.rg * 700.0);
+		colour *= (1.0 + (hash(number) - 0.5) * 0.20 * far) * (1.0 - 0.62 * max(line.x, line.y));
+		n = normalize(n + t * (hash(number + 5.0) - 0.5) * 0.012 + b * (hash(number + 9.0) - 0.5) * 0.012);
+	}
+	if (glazed_tiles.x > 0.0) {
+		vec2 at = UV / glazed_tiles.xy;
+		at.x += 0.5 * mod(floor(at.y), 2.0) * glazed_tiles.w;
+		vec2 away = (0.5 - abs(fract(at) - 0.5)) * glazed_tiles.xy, half_joint = vec2(glazed_tiles.z * 0.5);
+		// A joint thinner than a pixel still darkens it by its share.
+		vec2 line = smoothstep(half_joint + width * 0.6, half_joint - width * 0.6, away) * min(vec2(glazed_tiles.z) / max(width, vec2(1e-4)), vec2(1.0));
+		float joint = 1.0 - (1.0 - line.x) * (1.0 - line.y);
+		float clear = smoothstep(0.9, 0.25, max(width.x / glazed_tiles.x, width.y / glazed_tiles.y));
+		vec2 number = floor(at) + floor(tint.rg * 700.0);
+		float whim = hash(number);
+		// Boxes of tiles differ a little, and where some fell off, others were set in.
+		vec2 box = vec2(UV.x / 2.6 + 0.37 * floor(UV.y / 1.3), UV.y / 1.3);
+		colour *= (1.0 + (whim - 0.5) * 0.17 * clear) * (0.955 + 0.09 * hash(floor(box) + floor(tint.gb * 500.0)));
+		colour *= 1.0 - 0.16 * step(0.985, hash(floor(at / vec2(5.0, 7.0)) + 63.0));
+		colour = mix(colour, mix(vec3(0.20, 0.19, 0.175), colour, 0.35), joint * 0.75);
+		n = normalize(n + (t * (hash(number + 5.0) - 0.5) + b * (hash(number + 9.0) - 0.5)) * 0.045 * clear);
+		rough = mix(mix(0.40, 0.30 + 0.16 * whim, clear), 0.85, joint);
+		specular = 0.5;
+	}
+	vec2 spot = UV + tint.rg * 131.0;  // walls of different colour do not wear the same stains
+	colour = weathered(colour, rough, spot, out_there.y, ground, drop, open, worn);
+	vec3 bare = colour;
+	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9);
+	vec4 mirror = vec4(0.0);
+	float pane = 0.0;  // how much of the pixel is glass
+
+	vec3 eye = normalize(VERTEX);
+	vec3 into = vec3(dot(eye, t), dot(eye, b), max(-dot(eye, plain), 0.06));
+	if (glass) {
+		pane = 1.0;
+		vec3 behind = COLOR.rgb * open_light * 0.06;
+		if (upright && known) {
+			vec4 view = room(UV, into, vec2(4.2, 3.3), 3.0);
+			behind = view.rgb * open_light * mix(vec3(1.0), COLOR.rgb / max(COLOR.g, 0.01), 0.7);
+			light += view.rgb * night * view.a * vec3(1.0, 0.78, 0.52) * 0.7;
+		}
+		light += behind;
+		// Panes are never quite flat, and no two stand exactly alike.
+		vec2 sheet = floor(UV / vec2(1.4, 1.65));
+		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 1.3) - 0.5) + b * (noise(UV * 1.1 + 40.0) - 0.5)) * 0.016);
+		colour = vec3(0.012);
+		rough = 0.04;
+	} else if (windows > 0 && UV.y > 0.0 && upright && known) {
+		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1))), second = fract(style * 7.0), third = fract(style * 31.0);
+		vec2 cell = floor(UV / BAY), at = (UV / BAY - cell - vec2(0.5, 0.54)) * BAY;
+		float number = hash(cell + floor(tint.rg * 400.0));
+		vec2 half_size = vec2(mix(0.46, 0.80, style), mix(0.72, 0.95, second));
+		float deep = 0.16, bar = 0.032;
 		if (windows == 2) {
-			half_size = style < 0.55 ? vec2(0.52, mix(0.22, 0.32, style)) : vec2(0.465, 0.45);
+			half_size = style < 0.55 ? vec2(1.5, mix(0.72, 0.98, second)) : vec2(1.34, 1.50);
+			deep = 0.07;
 		}
-		vec2 off = abs(at - vec2(0.5, 0.54)) - half_size;
-		// Far away the windows melt into the average instead of flickering.
-		vec2 width = fwidth(UV / BAY);
-		float blur = clamp(max(width.x, width.y) * 1.5, 0.004, 0.5);
-		float glass = smoothstep(blur, -blur, max(off.x, off.y));
-		float frame = smoothstep(0.035 + blur, 0.035 - blur, abs(max(off.x, off.y))) * step(blur, 0.05);
-		float chance = hash(cell + floor(tint.rg * 400.0));
-		vec3 pane = mix(vec3(0.015, 0.02, 0.026), vec3(0.10, 0.095, 0.085), step(0.72, chance) * 0.7);
-		colour = mix(colour, colour * 0.55 + 0.04, frame);
-		colour = mix(colour, pane, glass * (1.0 - frame * 0.8));
-		rough = mix(rough, 0.07, glass);
-		specular = mix(specular, 0.6, glass);
-		n = normalize(mix(n, normalize(NORMAL), glass));
-		light += glass * night * step(0.55, hash(cell * 1.7 + 3.0 + floor(tint.gb * 300.0))) * vec3(1.0, 0.66, 0.34) * (0.10 + 0.16 * hash(cell + 9.0));
+		vec2 blur = max(width * 0.7, vec2(0.004));
+		float gap = inside(at, half_size, blur);
+		vec2 behind = at + into.xy / into.z * deep;
+		float clear = inside(behind, half_size, blur);
+		// The sun reaches the pane only where the wall in front does not stop it.
+		vec3 sun = (VIEW_MATRIX * vec4(sunward, 0.0)).xyz;
+		vec3 from = vec3(dot(sun, t), dot(sun, b), max(dot(sun, plain), 0.05));
+		float sunny = mix(1.0, inside(behind + from.xy / from.z * deep, half_size, blur + 0.01), 0.75);
+		vec2 lap = half_size - abs(behind);
+		vec2 far = max(blur, vec2(0.0));
+		float frame = 1.0 - inside(behind, half_size - 0.055, far);
+		frame = max(frame, smoothstep(bar + far.x, bar - far.x, abs(windows == 2 ? abs(fract(behind.x / 1.4) - 0.5) * 1.4 - 0.7 : behind.x)));
+		frame = max(frame, second < 0.6 ? smoothstep(bar + far.y, bar - far.y, abs(behind.y - half_size.y * 0.38)) : 0.0);
+		vec3 paint = windows == 2 ? mix(vec3(0.05), vec3(0.32, 0.33, 0.33), step(0.5, third)) : third < 0.62 ? vec3(0.58, 0.56, 0.51) : third < 0.8 ? vec3(0.09, 0.045, 0.02) : vec3(0.10, 0.11, 0.11);
+		// Surround, sill, and the rain that runs down from the ends of the sill.
+		if (windows == 1) {
+			float rim = inside(at, half_size + 0.13, blur) * (1.0 - gap) * step(second, 0.45);
+			colour = mix(colour, mix(colour, vec3(0.42, 0.39, 0.33), 0.55), rim);
+			vec2 ledge = at + vec2(0.0, half_size.y + 0.045);
+			float sill = inside(ledge, vec2(half_size.x + 0.07, 0.045), blur);
+			float shade = inside(ledge + vec2(0.0, 0.10), vec2(half_size.x + 0.07, 0.07), blur + 0.02) * (1.0 - sill);
+			float runs = smoothstep(0.16, 0.0, abs(abs(at.x) - half_size.x)) * smoothstep(-half_size.y - 1.1, -half_size.y - 0.05, at.y) * step(at.y, -half_size.y) * texture(weather, vec2(spot.x, -spot.y) / 2.5).r;
+			colour = mix(colour, bare * 1.12 + 0.03, sill * 0.8) * (1.0 - 0.45 * shade) * (1.0 - 0.55 * runs);
+		}
+		vec4 cloth = curtain(behind / half_size * 0.5 + 0.5, number, blur.x / half_size.x);
+		vec4 view = room(vec2(behind.x + BAY.x * 0.5, behind.y + BAY.y * 0.54) + cell * BAY, into, BAY, 11.0 + floor(tint.b * 300.0));
+		view.rgb = mix(view.rgb, vec3(0.025), smoothstep(0.1, 0.6, max(blur.x, blur.y)));
+		float shows = gap * clear * (1.0 - frame);
+		cloth.a *= shows;
+		float side = behind.y > half_size.y ? 0.34 : behind.y < -half_size.y ? 1.05 : 0.62;
+		vec3 reveal = bare * side;
+		vec3 glassy = mix(vec3(0.012), cloth.rgb * 0.55, cloth.a);
+		colour = mix(colour, mix(reveal, mix(glassy, paint, frame) * sunny, clear), gap);
+		light += (view.rgb * open_light * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * shows;
+		pane = shows;
+		rough = mix(rough, 0.05, pane);
+		vec3 wavy = plain + t * (hash(cell + 3.0) - 0.5) * 0.02 + b * (hash(cell + 9.0) - 0.5) * 0.02;
+		n = normalize(mix(n, wavy, gap));
 	}
+	if (pane > 0.0 || metal > 0.5) {
+		vec3 way = (INV_VIEW_MATRIX * vec4(reflect(eye, n), 0.0)).xyz;
+		mirror = across(world, way, ground, rough);
+		mirror.a *= max(pane, step(0.5, metal));
+	}
+	// Two panes of glass mirror twice as much as one surface of water.
+	specular = mix(specular, glass || windows == 1 ? 0.72 : 1.0, pane);
+	RADIANCE = mirror;
+	light += bare * lit * night * vec3(1.0, 0.86, 0.66) * (1.0 - pane);
 	ALBEDO = clamp(colour, 0.0, 0.95);
 	ROUGHNESS = rough;
-	METALLIC = metal;
+	METALLIC = metal * (1.0 - pane);
 	SPECULAR = specular;
 	NORMAL = n;
+	AO = mix(open, 1.0, pane * 0.5) * mix(0.55, 1.0, hollow);
 	EMISSION = light;
+	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, mat3(INV_VIEW_MATRIX) * NORMAL);
+	AO *= sky_seen;
+	SPECULAR *= mix(sky_seen, 1.0, pane);  // what stands around is in the mirror already
 }

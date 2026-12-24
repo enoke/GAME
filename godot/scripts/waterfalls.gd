@@ -2,7 +2,13 @@ class_name Waterfalls
 extends Node3D
 ## The falling water of a scene or of one square of a region, with its spray and its roar.
 
-static var _material: ShaderMaterial
+const LEAST := 6.0  ## metres of drop below which there is no cloud of spray
+
+static var _water: ShaderMaterial
+static var _spray: ShaderMaterial
+
+var _clouds: Array[MeshInstance3D] = []
+var _sun_was := Vector3.ZERO
 
 
 ## Can be called beside the running game.
@@ -11,15 +17,19 @@ static func curtain(file: LandFile) -> ArrayMesh:
 
 
 func _init(water: ArrayMesh, falls: Array) -> void:
+	if _water == null:
+		_water = ShaderMaterial.new()
+		_water.shader = load("res://shaders/fall.gdshader")
+		_water.set_shader_parameter("pattern", Lakes.pattern("fall"))
+		_water.render_priority = 1  # after the river, which ends right behind the curtain
+		_spray = ShaderMaterial.new()
+		_spray.shader = load("res://shaders/mist.gdshader")
+		_spray.set_shader_parameter("noise", Clouds.noise())
+		_spray.render_priority = 2
 	if water != null:
-		if _material == null:
-			_material = ShaderMaterial.new()
-			_material.shader = load("res://shaders/fall.gdshader")
-			_material.set_shader_parameter("noise", Clouds.noise())
-			_material.render_priority = 1  # after the river, which ends right behind the curtain
 		var sheet := MeshInstance3D.new()
 		sheet.mesh = water
-		sheet.material_override = _material
+		sheet.material_override = _water
 		sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(sheet)
 	for fall: Dictionary in falls:
@@ -40,51 +50,59 @@ func _add_roar(fall: Dictionary) -> void:
 	add_child(player)
 
 
-## Clouds of fine drops that rise from the pool and drift away.
+## The box in which mist.gdshader looks for fine drops.
 func _add_spray(fall: Dictionary) -> void:
 	var drop := float(fall.drop)
-	if drop < 6.0:
+	if drop < LEAST:
 		return
-	var ahead := Vector3(fall.ahead[0], 0, -fall.ahead[1])
-	var process := ParticleProcessMaterial.new()
-	process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	process.emission_box_extents = Vector3(float(fall.width) * 0.45, 1.0, 2.0)
-	process.direction = Vector3(0, 0.75, -1)
-	process.spread = 32.0
-	process.initial_velocity_min = sqrt(drop) * 0.30
-	process.initial_velocity_max = sqrt(drop) * 0.95
-	process.gravity = Vector3(0, -0.12, 0)
-	process.damping_min = 0.25
-	process.damping_max = 0.6
-	process.scale_min = drop * 0.12
-	process.scale_max = drop * 0.30
-	var grow := Curve.new()
-	grow.add_point(Vector2(0, 0.35))
-	grow.add_point(Vector2(1, 1.0))
-	var growing := CurveTexture.new()
-	growing.curve = grow
-	process.scale_curve = growing
-	var fade := Gradient.new()
-	fade.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)])
-	fade.offsets = PackedFloat32Array([0.0, 0.12, 0.55, 1.0])
-	var fading := GradientTexture1D.new()
-	fading.gradient = fade
-	process.color_ramp = fading
-	var puff := QuadMesh.new()
-	puff.size = Vector2(2, 2)
-	var material := ShaderMaterial.new()
-	material.shader = load("res://shaders/mist.gdshader")
-	material.set_shader_parameter("noise", Clouds.noise())
-	puff.material = material
-	var spray := GPUParticles3D.new()
-	spray.amount = int(clampf(drop * 2.6, 24, 170))
-	spray.lifetime = clampf(sqrt(drop) * 1.15, 3.0, 11.0)
-	spray.preprocess = spray.lifetime
-	spray.process_material = process
-	spray.draw_pass_1 = puff
-	spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	spray.visibility_aabb = AABB(Vector3(-drop * 2, -drop * 0.5, -drop * 2.5), Vector3(drop * 4, drop * 2.5, drop * 4))
-	spray.visibility_range_end = maxf(drop * 40.0, 500.0)
-	spray.position = Vector3(fall.x, float(fall.foot) + 0.5, -fall.y)
-	spray.basis = Basis.looking_at(ahead, Vector3.UP)
-	add_child(spray)
+	var place := Basis.looking_at(Vector3(fall.ahead[0], 0, -fall.ahead[1]), Vector3.UP)
+	var drift := clampf(place.x.dot(Vector3(Clouds.WIND.x, 0, Clouds.WIND.y).normalized()), -1.0, 1.0) * 0.6
+	var size := Vector3(float(fall.width) + drop * 2.4, drop * 1.35, drop * 2.6)
+	var box := BoxMesh.new()
+	box.size = size
+	var cloud := MeshInstance3D.new()
+	cloud.mesh = box
+	cloud.material_override = _spray
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloud.custom_aabb = AABB(-size, size * 2.0)
+	cloud.visibility_range_end = maxf(drop * 60.0, 700.0)
+	cloud.position = Vector3(fall.x, float(fall.foot), -fall.y)
+	cloud.basis = place
+	for name: String in ["drop", "drift", "shade"]:
+		cloud.set_instance_shader_parameter(name, {"drop": drop, "drift": drift, "shade": 0.0}[name])
+	cloud.set_instance_shader_parameter("box", size)
+	cloud.set_instance_shader_parameter("wide", float(fall.width))
+	add_child(cloud)
+	_clouds.append(cloud)
+
+
+func _process(_delta: float) -> void:
+	var lights := get_tree().get_nodes_in_group("sun")
+	if _clouds.is_empty() or lights.is_empty():
+		return
+	var sun: DirectionalLight3D = lights[0]
+	var light := sun.light_color.srgb_to_linear() * (sun.light_energy if sun.visible else 0.0)
+	_spray.set_shader_parameter("sunlight", Vector3(light.r, light.g, light.b))
+	var way := sun.global_basis.z
+	if way.distance_squared_to(_sun_was) > 1e-4:
+		_sun_was = way
+		for cloud in _clouds:
+			cloud.set_instance_shader_parameter("shade", _shade(cloud.global_position, way))
+
+
+## Height above a place up to which the land in front of the sun keeps it dark.
+func _shade(spot: Vector3, way: Vector3) -> float:
+	var world := get_parent()
+	while world != null and not world.has_method("ground"):
+		world = world.get_parent()
+	var flat := Vector2(way.x, way.z)
+	if world == null or way.y <= 0.0 or flat.length() < 0.01:
+		return 0.0 if way.y > 0.0 else 1e4
+	var rise := way.y / flat.length()
+	flat = flat.normalized()
+	var high := 0.0
+	var away := 10.0
+	while away < 4000.0:
+		high = maxf(high, world.ground(spot.x + flat.x * away, spot.z + flat.y * away) - spot.y - rise * away)
+		away *= 1.08
+	return high

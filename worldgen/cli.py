@@ -21,7 +21,9 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--at", metavar="LAT,LON", help="use this position and take the place only as a name")
     models = commands.add_parser("models", help="build only the buildings and landmarks of a finished scene again")
     models.add_argument("scene", help="folder name in data/scenes")
-    models.add_argument("--only", default="", help="module name of the one landmark to build")
+    models.add_argument("--only", default="", help="build only these: module names of landmarks, or buildings, separated by commas")
+    trees = commands.add_parser("trees", help="plant the trees of a finished scene again")
+    trees.add_argument("scene", help="folder name in data/scenes")
     cut = commands.add_parser("maps", help="cut a local copy of the map from a country file (.osm.pbf)")
     cut.add_argument("file")
     cut.add_argument("bounds", help="west,south,east,north in degrees")
@@ -45,6 +47,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "models":
         package.refresh(args.scene, args.only)
+        print(f"done in {time.time() - started:.1f} s")
+        return 0
+    if args.command == "trees":
+        package.replant(args.scene)
         print(f"done in {time.time() - started:.1f} s")
         return 0
     if args.command == "region":

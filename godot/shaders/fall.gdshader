@@ -1,35 +1,51 @@
 shader_type spatial;
-render_mode cull_disabled, depth_draw_opaque;
-// Falling water. UV: metres across, seconds since the ledge. UV2: distance from the side (0 to 1), share of the way down.
-// The pattern moves in time and not in metres, so it stretches by itself as the water gets faster.
+render_mode cull_disabled, depth_draw_never;
+// Falling water. UV: metres across (and a thousand for every layer), seconds since the ledge. UV2: metres to the side, share of the way down.
+// The pattern moves in time and not in metres, so clumps grow longer by themselves as the water gets faster.
 
-uniform sampler3D noise : filter_linear, repeat_enable;
+#include "air.gdshaderinc"
+
+uniform sampler2D pattern : filter_linear_mipmap_anisotropic, repeat_enable;  // see worldgen/waves.py
+
+const vec2 TILE = vec2(16.0, 2.0);
 
 varying vec2 at;
 varying vec2 where;
+varying float layer;
+varying vec3 world;
 
 void vertex() {
-	at = UV;
+	layer = round(UV.x / 1000.0);
+	at = vec2(UV.x - layer * 1000.0, UV.y);
 	where = UV2;
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 void fragment() {
-	float t = at.y - TIME;
-	// Threads, bundles of threads, and gusts of more or less water.
-	float threads = texture(noise, vec3(at.x * 0.37, t * 0.55, 0.13)).g;
-	float bundles = texture(noise, vec3(at.x * 0.075, t * 0.22, 0.47)).r;
-	float gusts = texture(noise, vec3(at.x * 0.021, t * 0.13, 0.81)).r;
-	float water = threads * 0.45 + bundles * 0.37 + gusts * 0.18;
-	float down = clamp(where.y, 0.0, 1.0);
-	// At the ledge the water is still half smooth, further down it breaks up into white threads.
-	float broken = smoothstep(-0.03, 0.035, down);
-	float cut = mix(-0.2, mix(0.36, 0.50, down), broken) + (1.0 - smoothstep(0.0, 0.32, where.x)) * 0.34;
-	float body = smoothstep(cut - 0.10, cut + 0.16, water);
-	vec3 white = mix(vec3(0.62, 0.68, 0.70), vec3(0.90, 0.92, 0.93), smoothstep(0.35, 0.8, water));
-	ALBEDO = mix(vec3(0.20, 0.25, 0.25), white, clamp(broken * 1.1, 0.0, 1.0));
-	ROUGHNESS = mix(0.08, 0.75, broken);
-	SPECULAR = mix(0.5, 0.15, broken);
-	BACKLIGHT = vec3(0.35, 0.38, 0.40) * broken;
-	NORMAL = normalize(NORMAL + vec3(threads - 0.5, 0.0, 0.0) * 0.8);
-	ALPHA = body * mix(0.90, 0.72, down) * smoothstep(0.0, 0.03, where.x + 0.02);
+	vec2 place = vec2(at.x + layer * 5.3, at.y - TIME * (1.0 - layer * 0.04)) / TILE;
+	vec4 water = texture(pattern, place);
+	// The shape of the ledge decides where much water comes and where little: ropes and gaps that keep their place.
+	float ropes = texture(pattern, vec2(at.x / 41.0 + layer * 0.07, 0.31 + TIME * 0.004)).b * 0.6 + texture(pattern, vec2(at.x / 15.0 + layer * 0.03, 0.77 - TIME * 0.007)).b * 0.4;
+	float side = smoothstep(0.0, 2.4, where.x + (water.b - 0.5) * 1.6);
+	float age = at.y / 3.0;
+	float amount = mix(0.12, 1.6, smoothstep(0.22, 0.72, ropes)) * side;
+	float much = amount * (water.r * 3.9 + 0.04 + 0.8 * age * age) - 0.62;
+	// At the ledge it is still a smooth, clear sheet with streaks.
+	float sheet = 1.0 - smoothstep(0.1, 0.6, at.y);
+	much = mix(much, amount * (0.35 + water.a * 1.1), sheet);
+	ALPHA = 1.0 - exp(-max(much, 0.0) * mix(1.0, 1.6, sheet));
+	float bright = clamp(mix(water.g * 1.3, 0.35 + 0.5 * water.a, sheet), 0.0, 1.0);
+	bright = mix(bright, 0.8, 0.35 * smoothstep(0.4, 1.0, age)) * mix(0.68, 1.0, smoothstep(0.25, 0.65, ropes));
+	// The layers behind lie in the shade of those in front.
+	ALBEDO = mix(vec3(0.93, 0.965, 0.98), vec3(0.72, 0.84, 0.82), sheet) * bright * (0.52 + 0.14 * layer);
+	AO = 0.35 + 0.65 * bright;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+	FOG = air_fog(CAMERA_POSITION_WORLD, world);
+}
+
+// Drops pass light on in all directions, so the water is bright from every side and glows against the sun.
+void light() {
+	float faced = dot(NORMAL, LIGHT), onward = pow(clamp(dot(-VIEW, LIGHT), 0.0, 1.0), 4.0);
+	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * (0.35 + 0.65 * clamp(abs(faced) * 0.85 + 0.15, 0.0, 1.0) + 0.6 * onward) / PI;
 }

@@ -13,12 +13,20 @@ from pathlib import Path
 
 import numpy as np
 
+from . import shelter
+
 # Surfaces that the game knows. It adds the detailed texture, the model gives the colour.
-SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway")
+SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic")
+# Things thinner than this, in metres, are drawn only near the player: bars and frames, then railings and air conditioners.
+THIN = (0.16, 0.75)
+CELLS = (0.25, 0.5, 1.0)  # their cells, as shares of those for walls
 
 
 class Mesh:
     """Triangles grouped by surface. Colours are stored per vertex, so any number of them is free."""
+
+    FINE = 0.4  # metres, see write()
+    zones: list = []  # (outline, middle) of houses that change to their simple model one by one
 
     def __init__(self) -> None:
         self.groups: dict[tuple, list] = {}
@@ -50,13 +58,19 @@ class Mesh:
 
     @staticmethod
     def _metres(corner, normals):
-        """Project along the main direction of each triangle: walls by length and height, floors from above."""
+        """Project along the main direction of each triangle: walls by length and height, floors from above, along their longest edge."""
         n = normals.mean(1)
         flat = np.abs(n[:, 2]) > 0.75
         side = np.stack([-n[:, 1], n[:, 0]], 1)
         side /= np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9)
-        u = np.where(flat[:, None], corner[..., 0], corner[..., 0] * side[:, None, 0] + corner[..., 1] * side[:, None, 1])
-        return np.stack([u, np.where(flat[:, None], corner[..., 1], corner[..., 2])], 2)
+        up = corner[..., 2]
+        if flat.any():
+            edge = (np.roll(corner[flat], -1, 1) - corner[flat])[..., :2].reshape(-1, 2)
+            turn = np.arctan2(*edge[np.argmax((edge**2).sum(1))][::-1])
+            turn = np.round((turn + np.pi / 4) % (np.pi / 2) - np.pi / 4, 3)  # the same for all floors of a house
+            side[flat] = np.cos(turn), np.sin(turn)
+            up = np.where(flat[:, None], corner[..., 1] * np.cos(turn) - corner[..., 0] * np.sin(turn), up)
+        return np.stack([corner[..., 0] * side[:, None, 0] + corner[..., 1] * side[:, None, 1], up], 2)
 
     def quad(self, a, b, c, d, surface, colour=(0.5, 0.5, 0.5), **options) -> None:
         self.add([a, b, c, d], [[0, 1, 2], [0, 2, 3]], surface, colour, **options)
@@ -137,46 +151,97 @@ class Mesh:
         points = np.concatenate([p[0] for parts in self.groups.values() for p in parts])
         return points.min(0), points.max(0)
 
-    def write(self, path: Path, cell: float = 256.0) -> None:
+    def write(self, path: Path, cell: float = 256.0, ground=None, fine: float | None = None, coarse: bool = False, middle=None) -> None:
         """Save as GLB, cut into square cells so that the game can skip what is out of view.
 
-        A node is named 'surface@column_row', or 'surface-pass@...' where the player may walk through.
+        A node is named 'surface@column_row', or 'surface-pass@...' where the player may walk through. Thin things carry
+        '-fine' or '-small' as well and lie in smaller cells, because nobody sees them from far away. The alpha of the
+        colour says how much of the sky a corner sees. With ground(x, y), the height of the land, the second texture
+        coordinates hold the height above it + 64 and the distance below the upper edge of the wall, for the traces of rain.
+        fine: size in metres of the smallest thing that keeps light away; larger is faster. coarse: the simple model for
+        great distances, without thin things. It takes the place of the other one around the same spot, which is middle,
+        or for a mesh with zones (house by house) the middle of each cell.
         """
         binary, views, accessors, meshes, nodes = bytearray(), [], [], [], []
         surfaces = sorted({key[0] for key in self.groups})
+        zones = self.zones
+        if zones:
+            cell = min(cell, 128.0)
 
-        def store(data: np.ndarray, kind: str, target: int, component: int, **extra) -> int:
+        def view(data: np.ndarray, target: int, **extra) -> int:
             raw = data.tobytes()
-            views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw), "target": target})
+            views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw), "target": target, **extra})
             binary.extend(raw + b"\0" * (-len(raw) % 4))
-            accessors.append({"bufferView": len(views) - 1, "componentType": component, "count": len(data), "type": kind, **extra})
+            return len(views) - 1
+
+        def store(data: np.ndarray, kind: str, component: int, **extra) -> int:
+            accessors.append({"bufferView": view(data, 34962, byteStride=data.itemsize * data.shape[1]), "componentType": component, "count": len(data), "type": kind, **extra})
             return len(accessors) - 1
 
         joined: dict[tuple, list] = {}
         for (surface, colour, solid), parts in self.groups.items():
             for v, n, uv in parts:
                 joined.setdefault((surface, solid), []).append(np.concatenate([v, n, uv, np.broadcast_to(np.array(colour), v.shape)], 1))
-        for (surface, solid), parts in joined.items():
+        for i, (key, parts) in enumerate(joined.items()):
             data = np.concatenate(parts).reshape(-1, 3, 11)
-            place = np.floor(data[:, :, :2].mean(1) / cell).astype(int)
-            cells, which = np.unique(place, axis=0, return_inverse=True)
-            for i, (column, row) in enumerate(cells):
-                block = data[which.ravel() == i].reshape(-1, 11)
-                turned = np.concatenate([block[:, [0, 2]], -block[:, 1:2], block[:, [3, 5]], -block[:, 4:5], block[:, 6:]], 1)
-                unique, index = np.unique(np.round(turned, 4), axis=0, return_inverse=True)
-                unique = unique.astype("<f4")
-                colour = np.concatenate([np.clip(unique[:, 8:11], 0, 1), np.ones((len(unique), 1))], 1)
-                name = f"{surface}{'' if solid else '-pass'}@{column}_{row}"
-                limits = {"min": unique[:, :3].min(0).tolist(), "max": unique[:, :3].max(0).tolist()}
-                meshes.append({"name": name, "primitives": [{"material": surfaces.index(surface), "indices": store(index.reshape(-1, 1).astype("<u4"), "SCALAR", 34963, 5125), "attributes": {
-                    "POSITION": store(unique[:, :3], "VEC3", 34962, 5126, **limits), "NORMAL": store(unique[:, 3:6], "VEC3", 34962, 5126),
-                    "TEXCOORD_0": store(unique[:, 6:8], "VEC2", 34962, 5126), "COLOR_0": store(np.round(colour * 65535).astype("<u2"), "VEC4", 34962, 5123, normalized=True)}}]})
-                nodes.append({"name": name, "mesh": len(meshes) - 1})
+            data = np.concatenate([data, np.full((len(data), 3, 1), i), np.repeat(np.searchsorted(THIN, shelter.sizes(data[..., :3]), side="right")[:, None, None], 3, 1)], 2)
+            joined[key] = data[data[:, 0, 12] == len(THIN)] if coarse else data
+        whole = np.concatenate(list(joined.values())) if joined else np.zeros((0, 3, 13))
+        lit_corner, lit = shelter.bake(whole[..., :3], whole[..., 3:], fine or self.FINE) if len(whole) else (whole[..., :3], whole[..., 3:])
+        for i, (surface, solid) in enumerate(joined):
+            mine = np.rint(lit[:, 0, 8]) == i
+            if not mine.any():
+                continue
+            corner, others, thin = lit_corner[mine], lit[mine][..., [0, 1, 2, 3, 4, 5, 6, 7, 10]], np.rint(lit[mine][:, 0, 9]).astype(int)
+            drop = shelter.tops(corner, others[..., :3])[:, None] - corner[..., 2]
+            high = np.clip(ground(corner[..., 0], corner[..., 1]) if ground else np.full(drop.shape, np.nan), -1e5, 1e5)
+            above = np.where(np.isfinite(high), np.clip(corner[..., 2] - high + 64, 0.1, 400), 0)
+            for size in np.unique(thin):
+                part = thin == size
+                wide = cell * CELLS[size]
+                spot = corner[part][:, :, :2].mean(1)
+                if zones and size == len(THIN):
+                    spot = _at_home(spot, zones)
+                cells, which = np.unique(np.floor(spot / wide).astype(int), axis=0, return_inverse=True)
+                order = np.argsort(which.ravel(), kind="stable")
+                for (column, row), block in zip(cells, np.split(order, np.cumsum(np.bincount(which.ravel()))[:-1])):
+                    v, o, w = corner[part][block].reshape(-1, 3), others[part][block].reshape(-1, 9), np.stack([above[part][block].ravel(), drop[part][block].ravel()], 1)
+                    place = np.round(np.c_[v[:, 0], v[:, 2], -v[:, 1]], 3).astype("<f4")
+                    normal = np.c_[np.rint(np.c_[o[:, 0], o[:, 2], -o[:, 1]] * 127), np.zeros(len(o))].astype("i1")
+                    uv, rain = np.round(o[:, 3:5], 3).astype("<f4"), np.round(w, 2).astype("<f4")
+                    colour = np.rint(np.clip(o[:, 5:9], 0, 1) * 255).astype("u1")
+                    _, first, index = np.unique(shelter.numbers(np.round(place * 1000), normal, np.round(uv * 1000), np.round(rain * 20), colour), return_index=True, return_inverse=True)
+                    rank = np.argsort(np.argsort(first))  # corners in the order in which the triangles need them
+                    first, index = np.sort(first), rank[index.ravel()]
+                    name = f"{surface}{'' if solid else '-pass'}{('-fine', '-small', '')[size]}@{column}_{row}"
+                    limits = {"min": place[first].min(0).tolist(), "max": place[first].max(0).tolist()}
+                    accessors.append({"bufferView": view(index.astype("<u2" if len(first) < 65536 else "<u4"), 34963), "componentType": 5123 if len(first) < 65536 else 5125, "count": len(index), "type": "SCALAR"})
+                    meshes.append({"name": name, "primitives": [{"material": surfaces.index(surface), "indices": len(accessors) - 1, "attributes": {
+                        "POSITION": store(place[first], "VEC3", 5126, **limits), "NORMAL": store(normal[first], "VEC3", 5120, normalized=True),
+                        "TEXCOORD_0": store(uv[first], "VEC2", 5126), "TEXCOORD_1": store(rain[first], "VEC2", 5126), "COLOR_0": store(colour[first], "VEC4", 5121, normalized=True)}}]})
+                    nodes.append({"name": name, "mesh": len(meshes) - 1})
+                    if size == len(THIN) and (zones or middle is not None):
+                        x, y = ((column + 0.5) * wide, (row + 0.5) * wide) if zones else middle[:2]
+                        z = float(np.nan_to_num(ground(np.array([x]), np.array([y]))[0])) if ground else 0.0
+                        nodes[-1]["extras"] = {"middle": [round(float(x), 1), round(z + 8, 1), round(float(-y), 1)]}
         materials = [{"name": surface, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.8}} for surface in surfaces]
-        document = {"asset": {"version": "2.0", "generator": "worldgen"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
+        document = {"asset": {"version": "2.0", "generator": "worldgen"}, "extensionsUsed": ["KHR_mesh_quantization"], "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
                     "materials": materials, "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(binary)}]}
         text = json.dumps(document, separators=(",", ":")).encode()
         text += b" " * (-len(text) % 4)
         with open(path, "wb") as handle:
             handle.write(struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(binary)))
             handle.write(struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(binary), b"BIN\0") + bytes(binary))
+
+
+def _at_home(spots: np.ndarray, zones: list) -> np.ndarray:
+    """What belongs to a house goes to the middle of the house, so that all of it changes to the simple model at once."""
+    import shapely
+
+    shapes = shapely.buffer([shapely.Polygon(outline) for outline, _ in zones], 3.0, quad_segs=1)
+    tree = shapely.STRtree(shapes)
+    point, zone = tree.query(shapely.points(spots), predicate="intersects")
+    first = np.r_[True, point[1:] != point[:-1]] if len(point) else np.zeros(0, bool)
+    spots = spots.copy()
+    spots[point[first]] = np.array([centre for _, centre in zones])[zone[first]]
+    return spots

@@ -14,12 +14,14 @@ Optional:
     def build_far(frame, ground, features) -> Mesh     a simple version for more than SWITCH metres away
     REACH = 900.0                                      metres from POSITION to its farthest part, for whole regions
     VIEW = ((lat, lon), (lat, lon))                    where to stand at the start, and what to look at
+    NEEDS = ("indoors",)                               other folders of worldgen that the model is made with
     FLOODLIGHT = 0.5                                   how strongly lamps light it up after dark, 0 to 1
     def amend(features) -> None                        add missing tags to map features, or whole features, before
                                                        anything is built: building:levels, height, building:colour,
                                                        roof:shape, roof:colour, building:material, surface, width
     def trees(frame, features) -> list[dict]           single trees that matter to the look of the place:
-                                                       {"species": key, "x": m, "y": m, "height": m}, see TREES
+                                                       {"species": key, "x": m, "y": m, "height": m}, see TREES;
+                                                       a piece of a hedge, one metre long, also has "turn", its direction in radians from east to north
 
 ground(x, y) gives the height of the terrain in metres. The model is used in every
 scene whose walkable terrain contains POSITION. A place with many buildings, such as
@@ -36,7 +38,7 @@ import warnings
 from ..geo import LocalFrame
 
 
-TREES = {"broadleaf": "闊葉樹（樟樹、台灣欒樹等）", "banyan": "榕樹", "sweetgum": "楓香", "royal_palm": "大王椰子", "bald_cypress": "落羽松", "pine": "松樹", "cedar": "柳杉、檜木",
+TREES = {"broadleaf": "闊葉樹（台灣欒樹等）", "camphor": "樟樹", "laurel": "楠木、青剛櫟", "acacia": "相思樹", "juniper": "龍柏", "hedge": "修剪過的綠籬", "betel": "檳榔", "banyan": "榕樹", "sweetgum": "楓香", "royal_palm": "大王椰子", "bald_cypress": "落羽松", "pine": "松樹", "cedar": "柳杉、檜木",
          "cherry": "櫻花、梅花", "flame": "鳳凰木", "bamboo": "竹叢", "shrub": "灌木與綠籬"}
 
 

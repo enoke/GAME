@@ -11,23 +11,26 @@ from scipy import ndimage
 from ..colour import encode, luminance
 from ..geo import Grid
 from ..materials import INDEX, MATERIALS, NEUTRAL
-from ..sources import landcover as lc
+from ..sources import houses_taiwan, landcover as lc
 from .terrain import noise, slope_degrees
 
 COUNT = len(MATERIALS)
 RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
 NARROW = ("asphalt", "paving", "path", "sett")  # too narrow for the satellite, which sees the grass beside them
-PHOTO_GROUPS = {"grass": ("grass", "plant"), "moss": ("grass", "grass", "grass", "plant", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
+PHOTO_GROUPS = {"grass": ("grass", "plant"), "lawn": ("grass",), "paddy": ("grass", "plant"), "moss": ("grass", "grass", "grass", "plant", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
-KIN = (("grass", "moss", "forest"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
+KIN = (("grass", "moss", "forest", "lawn", "paddy"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
+YARD = [0.118, 0.114, 0.106]  # old concrete, grey from dust and rain
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
+LOOSE = {"gravel", "fine_gravel", "compacted", "pebblestone", "ground", "dirt", "earth", "unpaved", "grass"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 5, "tertiary_link": 5, "living_street": 4, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
          ("natural", "scree"): "scree", ("natural", "shingle"): "gravel", ("natural", "glacier"): "snow", ("natural", "wood"): "forest",
-         ("landuse", "forest"): "forest", ("landuse", "meadow"): "grass", ("landuse", "grass"): "grass", ("natural", "grassland"): "grass",
-         ("natural", "heath"): "moss", ("amenity", "parking"): "gravel", ("natural", "mud"): "soil", ("landuse", "farmland"): "grass", ("leisure", "park"): "grass", ("leisure", "garden"): "grass", ("leisure", "pitch"): "grass"}
+         ("landuse", "forest"): "forest", ("landuse", "meadow"): "grass", ("landuse", "grass"): "lawn", ("landuse", "cemetery"): "lawn", ("landuse", "recreation_ground"): "lawn", ("landuse", "village_green"): "lawn", ("natural", "grassland"): "grass",
+         ("natural", "heath"): "moss", ("amenity", "parking"): "parking", ("natural", "mud"): "soil", ("landuse", "farmland"): "field", ("leisure", "park"): "lawn", ("leisure", "garden"): "lawn", ("leisure", "pitch"): "lawn", ("leisure", "track"): "lawn", ("leisure", "golf_course"): "lawn",
+         **{("amenity", kind): "campus" for kind in ("university", "college", "school", "kindergarten", "hospital")}}
 
 
 def road_width(item: dict) -> float:
@@ -59,6 +62,12 @@ def vegetation_index(reflect: np.ndarray) -> np.ndarray:
     return (infrared - red) / np.maximum(infrared + red, 1e-3)
 
 
+def open_green(reflect: np.ndarray, leaves: np.ndarray | None) -> np.ndarray:
+    """Vegetation index of the ground itself, zero below trees and where nothing is known."""
+    green = np.nan_to_num(vegetation_index(reflect))
+    return green if leaves is None else np.where(np.nan_to_num(leaves) < 3, green, 0)
+
+
 def fill(field: np.ndarray, fallback=0.0) -> np.ndarray:
     """Replace NaN with the nearest known value."""
     gaps = ~np.isfinite(field)
@@ -88,8 +97,8 @@ def _soft_classes(cover: np.ndarray, grid: Grid) -> dict[int, np.ndarray]:
     return dict(zip(present, smooth(masks, blur) if blur > 0.3 else masks))
 
 
-def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
-    """Masks from the map: areas by material, plus paths, roads and streams."""
+def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str, np.ndarray]:
+    """Masks from the map: areas by material, plus paths, roads and streams. laid: ids of the features that lie on the ground as sheets, see walks.py."""
     sheets: dict[str, Image.Image] = {}
 
     def pen(name: str) -> ImageDraw.ImageDraw:
@@ -99,10 +108,14 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
 
     cells = lambda ring: [(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in ring)]
     for item in features:
-        points = cells(item["points"])
         tags, shape = item["tags"], item["shape"]
+        if id(item) in laid and not (item["type"] in ROAD_WIDTH and shape == "line"):
+            continue
+        points = cells(item["points"])
         if shape == "area" and (item["kind"], item["type"]) in AREAS:
             name = AREAS[item["kind"], item["type"]]
+            if name == "parking" and tags.get("surface"):
+                name = "road" if tags["surface"] in PAVED else "gravel" if tags["surface"] in LOOSE else "paving"
             area = Image.new("L", (grid.size, grid.size)) if item.get("holes") else None
             (ImageDraw.Draw(area) if area else pen(name)).polygon(points, fill=255)
             if area:
@@ -117,7 +130,14 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
             surface = tags.get("surface", "")
             hard = surface in PAVED or (not surface and width > 4)
             name = "sett" if surface in SETTS else "paving" if surface == "paving_stones" else "road" if hard and width > 3 else "gravel_road" if width > 3 else "path"
+            if id(item) in laid:  # the road lies on top with straight edges, so the paint stays well inside
+                name, width = "lane", width - 2.5
             pen(name).line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
+        elif item["kind"] == "natural" and item["type"] in ("tree", "tree_row"):
+            for col, row in points if shape == "point" else []:
+                pen("verge").point((round(col), round(row)), fill=255)
+            if shape == "line":
+                pen("verge").line(points, fill=255, width=2)
         elif item["kind"] == "waterway" and shape == "line" and item["type"] in ("river", "stream"):
             try:
                 width = float(tags["width"])
@@ -126,7 +146,7 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
             pen("stream").line(points, fill=255, width=max(1, round(width * 1.6 / grid.spacing)), joint="curve")
     soft = {name: ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.7) for name, sheet in sheets.items()}
     # Lines one cell wide lose half their strength in the blur and would look broken.
-    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
+    return {name: np.minimum(mask * 2.0, 1) if name in ("verge", "path", "road", "lane", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
 
 
 def clear_haze(reflect: np.ndarray, cover: np.ndarray, usual: dict[int, float] | None = None) -> np.ndarray:
@@ -170,17 +190,28 @@ def hide_buildings(reflect: np.ndarray, grid: Grid, features: list[dict]) -> np.
     return cleaned
 
 
-def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0, town=None) -> np.ndarray:
+def rice_grows(lat: float, lon: float) -> bool:
+    """Whether flat fields are paddies here."""
+    return -11 < lat < 39 and (88 < lon < 146 or 73 < lon and lat < 27)
+
+
+def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0, town=None, rice: bool = False, laid: set = frozenset(), leaves: np.ndarray | None = None, lakes: np.ndarray | None = None) -> np.ndarray:
     """How much of each material lies at every vertex. Shape (materials, size, size), summing to one.
 
     resolution is the real detail of the height data in metres. town, 0 to 1, says how urban the place is;
-    without it the share of built-up land in this square decides.
+    without it the share of built-up land in this square decides. rice: flat fields are paddies.
+    laid: ids of the features that are not painted, because walks.py and roads.py lay them.
+    leaves: height of the leaves above the ground, from sources/canopy.py. lakes: where still water stands.
     """
     slope = slope_degrees(ndimage.gaussian_filter(height, 1.0) if grid.spacing < 10 else height, grid.spacing)
     green = fill(vegetation_index(reflect), 0.55)
     bright = fill(luminance(reflect[..., :3]), 0.12)
     warm = fill(reflect[..., 0] / np.maximum(reflect[..., 2], 1e-3), 1.2)
     share = _soft_classes(cover, grid)
+    if leaves is not None and grid.spacing < 10:
+        clearings(share, leaves, grid)
+    if lakes is not None and lakes.any():
+        banks(share, lakes, grid)
     zero = np.zeros_like(height, np.float32)
     part = lambda *codes: sum((share[c] for c in codes if c in share), zero)
     out = np.zeros((COUNT, *height.shape), np.float32)
@@ -200,6 +231,11 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     out[INDEX["soil"]] += bare * soil
     out[INDEX["gravel"]] += bare * (1 - sand - scree - soil) * floor
 
+    level_ground = 1 - ramp(slope, 2.0, 5.0)
+    if rice and lc.CROP in share:
+        fields = share[lc.CROP] * level_ground
+        out[INDEX["paddy"]] += fields
+        share[lc.CROP] = share[lc.CROP] - fields
     # Plants: dense green is grass, a weaker green is moss and heath, hardly any is soil, or stones on slopes.
     lush = ramp(green + rough * 0.08, 0.42, 0.62)
     thin = 1 - ramp(green + rough * 0.06, 0.16, 0.34)
@@ -226,14 +262,29 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     # Yards in a town are paved, on a farm they are gravel.
     out[INDEX["paving"]] += built * (1 - lush) * town
     out[INDEX["gravel"]] += built * (1 - lush) * (1 - town)
-    out[INDEX["grass"]] += built * lush
+    out[INDEX["lawn"]] += built * lush * town
+    out[INDEX["grass"]] += built * lush * (1 - town)
     out[INDEX["gravel"]] += part(lc.WATER)
     out[INDEX["snow"]] += part(lc.SNOW)
 
-    marks = _draw(features, grid) if grid.spacing < 10 else {}
-    for name in ("grass", "moss", "soil", "sand", "gravel", "scree", "rock", "snow", "forest"):
+    marks = _draw(features, grid, laid) if grid.spacing < 10 else {}
+    if "campus" in marks:  # between the houses of schools lie lawns
+        for name, tended in (("paving", ramp(green + rough * 0.08, 0.20, 0.38)), ("grass", 1 - ramp(slope, 14, 22))):
+            yard = out[INDEX[name]] * marks["campus"] * tended
+            out[INDEX[name]] -= yard
+            out[INDEX["lawn"]] += yard
+    if "field" in marks:
+        marks["paddy" if rice else "grass"] = np.maximum(marks["field"] * (level_ground if rice else 1), marks.get("paddy" if rice else "grass", 0))
+    # Where people live, lanes and parking places have a hard surface.
+    lived = np.clip(built * town * 1.5, 0, 1)
+    if grid.spacing < 10 and lc.BUILT in share:
+        lived = np.maximum(lived, ramp(ndimage.gaussian_filter(built[::8, ::8], 60 / grid.spacing / 8), 0.05, 0.2).repeat(8, 0).repeat(8, 1)[:built.shape[0], :built.shape[1]])
+    if "parking" in marks:
+        for name, part_ in (("road", lived), ("gravel", 1 - lived)):
+            marks[name] = np.maximum(marks["parking"] * part_, marks.get(name, 0))
+    for name in ("grass", "lawn", "paddy", "moss", "soil", "sand", "gravel", "scree", "rock", "snow", "forest"):
         if name in marks:
-            strength = marks[name] * (0.9 if name in ("sand", "snow", "rock", "scree", "gravel") else 0.6)
+            strength = marks[name] * (0.9 if name in ("sand", "snow", "rock", "scree", "gravel", "lawn", "paddy") else 0.6)
             out *= 1 - strength
             out[INDEX[name]] += strength
 
@@ -250,27 +301,86 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     out *= 1 - cliff
     out[INDEX["rock"]] += cliff
     # Where the map gives no surface, lanes and paths in a town are paved, and brooks run between walls.
-    street = np.clip(built * town * 1.5, 0, 1)
+    street = np.clip(built * town * 1.5, 0, 1) * (1 - marks.get("campus", 0))
+    if "lane" in marks:
+        marks["road"] = np.maximum(marks.get("road", 0), marks["lane"] * street)
     if "road" in marks and np.any(street > 0):  # asphalt reaches up to the houses
         marks["road"] = np.maximum(marks["road"], ndimage.grey_dilation(marks["road"], size=(5, 5)) * street)
     for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
+            hard = lived if name == "gravel_road" else street
             out *= 1 - strength
-            out[INDEX[target]] += strength * (1 - street if paved else 1)
+            out[INDEX[target]] += strength * (1 - hard if paved else 1)
             if paved:
-                out[INDEX[paved]] += strength * street
+                out[INDEX[paved]] += strength * hard
+    if "verge" in marks:  # trees in a row stand in a strip of lawn or in open soil, not in the tar
+        for name in ("asphalt", "paving", "path", "sett", "gravel"):
+            freed = out[INDEX[name]] * marks["verge"]
+            out[INDEX[name]] -= freed
+            out[INDEX["lawn"]] += freed * 0.6
+            out[INDEX["soil"]] += freed * 0.4
     out /= np.maximum(out.sum(0), 1e-6)
     return out
 
 
-def bed(share: np.ndarray, wet: np.ndarray) -> None:
-    """Stones under water that is too narrow for the satellite, where grass and ferns would grow otherwise. Changes the shares in place."""
+def clearings(share: dict[int, np.ndarray], leaves: np.ndarray, grid: Grid) -> None:
+    """The land cover knows woods in squares of ten metres. Between the crowns of a wood lies a meadow, and below a single tree the floor of a wood. Changes the shares in place."""
+    if not np.isfinite(leaves).any():
+        return
+    share.setdefault(lc.TREE, np.zeros(leaves.shape, np.float32))
+    crowns = ndimage.gaussian_filter(np.where(np.isfinite(leaves), leaves > 2.5, True).astype(np.float32), 2.5 / grid.spacing)
+    open_ = share[lc.TREE] * (1 - ramp(crowns, 0.10, 0.40))
+    tall = ramp(ndimage.gaussian_filter((np.nan_to_num(leaves) > 4).astype(np.float32), 1.5 / grid.spacing), 0.3, 0.8) * 0.7
+    share[lc.TREE] = share[lc.TREE] - open_
+    for code in (lc.GRASS, lc.SHRUB, lc.CROP):
+        if code in share:
+            shaded = share[code] * tall
+            share[code] = share[code] - shaded
+            share[lc.TREE] = share[lc.TREE] + shaded
+    share[lc.GRASS] = share.get(lc.GRASS, 0) + open_
+
+
+def banks(share: dict[int, np.ndarray], lakes: np.ndarray, grid: Grid) -> None:
+    """What grows around a lake reaches down to its water; only rivers and the sea have beaches of stones. Changes the shares in place."""
+    if lc.WATER not in share:
+        return
+    reach = ndimage.distance_transform_edt(~lakes) * grid.spacing < 40
+    water = share[lc.WATER] * reach
+    share[lc.WATER] = share[lc.WATER] - water
+    rest = [c for c in share if c not in (lc.WATER, lc.BARE)] or [lc.GRASS]
+    soft = {c: ndimage.gaussian_filter(share[c], 8 / grid.spacing) + 1e-6 * (c == lc.GRASS) for c in rest if c in share} or {lc.GRASS: np.ones_like(water)}
+    total = sum(soft.values()) + 1e-9
+    for code, part in soft.items():
+        share[code] = share.get(code, 0) + water * part / total
+
+
+def bed(share: np.ndarray, wet: np.ndarray, key: str = "gravel") -> None:
+    """Stones or mud under water that is too narrow for the satellite, where grass and ferns would grow otherwise. Changes the shares in place."""
     if wet.any():
         under = np.minimum(ndimage.gaussian_filter(wet.astype(np.float32), 0.8) * 1.2, 1).astype(share.dtype)
         under[under < 0.02] = 0
         share *= 1 - under
-        share[INDEX["gravel"]] += under
+        share[INDEX[key]] += under
+
+
+def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid) -> None:
+    """Under trees on a lawn the grass is thin. There lie trodden soil and fallen leaves. Changes the shares in place."""
+    lawn = share[INDEX["lawn"]]
+    row, col = grid.index(trees["x"], trees["y"])
+    on = (trees["height"] > 3.5) & (lawn[np.clip(np.rint(row).astype(int), 0, grid.size - 1), np.clip(np.rint(col).astype(int), 0, grid.size - 1)] > 0.1)
+    if not on.any():
+        return
+    sheet = Image.new("L", (grid.size, grid.size))
+    pen = ImageDraw.Draw(sheet)
+    reach = np.clip(trees["height"][on] * 0.30, 1.5, 5.0) / grid.spacing
+    for r, c, wide in zip(row[on].tolist(), col[on].tolist(), reach.tolist()):
+        pen.ellipse((c - wide, r - wide, c + wide, r + wide), fill=255)
+    worn = ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.9) * lawn * np.clip(0.75 + 0.45 * noise(grid, 18, 31), 0, 1)
+    leaves = np.clip(0.45 + 0.8 * noise(grid, 9, 32), 0, 1)
+    lawn -= worn
+    share[INDEX["forest"]] += worn * leaves
+    share[INDEX["soil"]] += worn * (1 - leaves)
 
 
 def doubtful_woods(cover: np.ndarray, height: np.ndarray, grid: Grid) -> np.ndarray:
@@ -300,6 +410,15 @@ def control_map(share: np.ndarray) -> np.ndarray:
     high, low = values.max(0), values.min(0)
     blend = np.round(255 * low / np.maximum(high + low, 1e-6)).astype(np.uint32)
     return (first.astype(np.uint32) << 27) | (second.astype(np.uint32) << 22) | (blend << 14)
+
+
+def shares(control: np.ndarray) -> np.ndarray:
+    """The way back from control_map(): how much of each material lies at every vertex."""
+    share = np.zeros((COUNT, *control.shape), np.float32)
+    low = (control >> 14 & 255).astype(np.float32) / 255
+    np.put_along_axis(share, (control >> 22 & 31).astype(np.int64)[None], low[None], 0)
+    np.put_along_axis(share, (control >> 27).astype(np.int64)[None], 1 - low[None], 0)
+    return share
 
 
 def _kin_light(key: str, medians: dict) -> float:
@@ -339,7 +458,7 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
             # The satellite image averages the whole year. Photos show the green season.
             weight = (0.85 if material.key in KIN[0] and photo[0] < hue[0] else 0.6) * count / (count + 5)
             hue = hue * (1 - weight) + photo * weight
-        elif seen and material.key in ("grass", "moss", "forest"):
+        elif seen and material.key in KIN[0]:
             # Without photos the yearly average may show autumn or dry colours. Lean towards summer.
             usual = np.log(default / default[1])
             hue = hue * 0.6 + usual * 0.4
@@ -350,6 +469,11 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
                        "satellite_rgb": [round(float(v), 4) for v in base] if seen else None, "photos": count, "confidence": level,
                        "share": round(float(share[index].mean()), 4)})
     return result
+
+
+def complete(table: list[dict]) -> list[dict]:
+    """A table from before some materials were added, with their usual colours at its end."""
+    return table + [{"key": m.key, "label": m.label, "rgb": list(m.albedo), "satellite_pixels": 0, "satellite_rgb": None, "photos": 0, "confidence": "低", "share": 0.0} for m in MATERIALS[len(table):]]
 
 
 def under_trees(table: list[dict]) -> list[dict]:
@@ -381,20 +505,46 @@ def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.nda
     return np.where(known, expected + (np.nan_to_num(local) - expected) * ramp(reach, 0.5, 1.0), expected).astype(np.float32)
 
 
-def tint(local: np.ndarray, share: np.ndarray, table: list[dict], grid: Grid) -> np.ndarray:
-    """RGBA map that moves the tiled textures towards the local colour. Alpha 128 leaves roughness alone."""
+def dampness(height: np.ndarray, grid: Grid, wet: np.ndarray, level: np.ndarray, falls: list[dict] = ()) -> np.ndarray:
+    """0 for dry ground, 1 where it is soaked: along water, where water gathers, and in the spray of a waterfall. level is that of the water where wet."""
+    around = ndimage.gaussian_filter(height, 14 / grid.spacing)
+    gathers = ramp((around - height) / 1.1, 0.25, 1.0) * (1 - ramp(slope_degrees(ndimage.gaussian_filter(height, 2.0), grid.spacing), 12, 25))
+    damp = 0.45 * gathers
+    if wet.any():
+        away, (row, col) = ndimage.distance_transform_edt(~wet, return_indices=True)
+        above = np.maximum(height - level[row, col], 0)
+        damp = np.maximum(damp, np.exp(-((away * grid.spacing / 7.0) ** 2)) * np.exp(-((above / 0.8) ** 2)))
+    x, y = grid.x(), grid.y()
+    for fall in falls:
+        drop = fall["top"] - fall["foot"]
+        middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
+        damp = np.maximum(damp, 0.9 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
+    return damp.astype(np.float32)
+
+
+def tint(local: np.ndarray, share: np.ndarray, table: list[dict], grid: Grid, damp: np.ndarray | float = 0.0) -> np.ndarray:
+    """RGBA map that moves the tiled textures towards the local colour. Alpha is 128 on dry ground and 2 where it is
+    soaked, for packed pictures forget the colour of what is wholly transparent."""
     chosen = np.array([m["rgb"] for m in table], np.float32)
     ratio = local / np.maximum(np.tensordot(share, chosen, (0, 0)), 1e-3)
     light = (luminance(local) / np.maximum(luminance(np.tensordot(share, chosen, (0, 0))), 1e-3))[..., None]
     ratio = light * np.clip(ratio / np.maximum(light, 1e-3), *HUE_LIMIT)
     ratio = np.stack(smooth([ratio[..., c] for c in range(3)], 6.0 / grid.spacing), 2)
     ratio = np.clip(ratio, *RATIO_LIMIT) / RATIO_LIMIT[1]
-    return np.dstack([encode(ratio), np.full(ratio.shape[:2], 128, np.uint8)])
+    return np.dstack([encode(ratio), np.broadcast_to(np.round(128 - 126 * np.clip(damp, 0, 1)), ratio.shape[:2]).astype(np.uint8)])
 
 
 def albedo_factor(rgb: list[float]) -> list[float]:
     """What the neutral texture must be multiplied with, given the scale of the tint map."""
     return [round(v / NEUTRAL * RATIO_LIMIT[1], 4) for v in rgb]
+
+
+def listing(table: list[dict], lat: float, lon: float) -> list[dict]:
+    """The materials as scene.json tells them to the game."""
+    result = [{**m, "factor": albedo_factor(m["rgb"]), "tile": MATERIALS[i].tile} for i, m in enumerate(table)]
+    if houses_taiwan.covers(lat, lon):  # yards of concrete, not slabs of stone
+        result[INDEX["paving"]] |= {"texture": "concrete", "rgb": YARD, "factor": albedo_factor(YARD)}
+    return result
 
 
 def backdrop(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.ndarray:

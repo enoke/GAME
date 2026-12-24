@@ -5,13 +5,21 @@ Works on the triangles that were added to a mesh since the house was begun, in m
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import pickle
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
 import numpy as np
 from shapely import constrained_delaunay_triangles, intersects, linestrings, polygons, prepare, union_all
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 
-from .house import House
-from .plan import storeys
+from ..config import CACHE_DIR
+from .house import HALF, Door, House, whole
+from .plan import DOOR_HIGH, HEAD, LEAF, ends, lay_out, storeys
 
 
 def _flat(shape) -> np.ndarray:
@@ -111,6 +119,10 @@ def carve(mesh, since: dict, shape, low: float, high: float, skip=()) -> None:
 def open_up(m, house: House, since: dict) -> None:
     """m is a mesh whose scene() turns metres of the house's builder into metres of the scene."""
     turn = lambda ring: m.scene(np.asarray(ring)[:, :2])
+    for key, parts in m.groups.items():  # one long list is carved much faster than many short ones
+        first = since.get(key, 0)
+        if len(parts) > first + 1:
+            parts[first:] = [tuple(np.concatenate([p[i] for p in parts[first:]]) for i in range(3))]
     house.settle()
     levels = storeys(house)
     run: list = []
@@ -124,21 +136,97 @@ def open_up(m, house: House, since: dict) -> None:
             scene = Polygon(turn(house.outside(part.exterior.coords)), [turn(house.outside(h.coords)) for h in part.interiors])
             carve(m, since, scene, low, high)
     for door in house.doors:
-        a = np.radians(door.heading)
-        out, side = np.array([np.sin(a), np.cos(a)]), np.array([-np.cos(a), np.sin(a)])
-        p, w, deep = door.place, door.width / 2, house.depth + 0.02
-        ring = lambda x, y0, y1: [p - side * x + out * y0, p + side * x + out * y0, p + side * x + out * y1, p - side * x + out * y1]
-        carve(m, since, Polygon(turn(ring(w, 0.62, -deep))), door.z + 0.03, door.z + door.high)
-        frame, wall = door.frame, (0.42, 0.415, 0.39)
-        e, z0, z1 = 0.0, door.z, door.z + door.high
-        q = [p - side * w + out * e, p + side * w + out * e, p + side * w - out * deep, p - side * w - out * deep]
-        m.quad((*q[0], z0 + 0.02), (*q[1], z0 + 0.02), (*q[2], z0), (*q[3], z0), "concrete", (0.25, 0.24, 0.225))
-        m.quad((*q[3], z1), (*q[2], z1), (*q[1], z1), (*q[0], z1), "plaster", wall)
-        m.quad((*q[1], z0), (*q[1], z1), (*q[2], z1), (*q[2], z0), "plaster", wall)
-        m.quad((*q[0], z1), (*q[0], z0), (*q[3], z0), (*q[3], z1), "plaster", wall)
-        # The leaves hang here in the game; from far away one dark pane stands for them.
-        s = p - out * 0.12
-        m.quad((*(s - side * w), z0), (*(s + side * w), z0), (*(s + side * w), z1), (*(s - side * w), z1), "doorway", (0.03, 0.036, 0.04), solid=False)
-        for x in (-w, w):
-            m.box((*(p + side * x * (1 + 0.045 / w) + out * 0.03), z0), (0.10, 0.16, door.high + 0.1), "painted_metal", frame, heading=door.heading, solid=False)
-        m.box((*(p + out * 0.03), z1), (door.width, 0.16, 0.10), "painted_metal", frame, heading=door.heading, solid=False)
+        _doorway(m, house, since, door)
+
+
+def _doorway(m, house: House, since: dict, door: Door) -> None:
+    turn = lambda ring: m.scene(np.asarray(ring)[:, :2])
+    a = np.radians(door.heading)
+    out, side = np.array([np.sin(a), np.cos(a)]), np.array([-np.cos(a), np.sin(a)])
+    p, w, deep = door.place, door.width / 2, house.depth + 0.02
+    ring = lambda x, y0, y1: [p - side * x + out * y0, p + side * x + out * y0, p + side * x + out * y1, p - side * x + out * y1]
+    carve(m, since, Polygon(turn(ring(w, 0.62, -deep))), door.z + 0.03, door.z + door.high)
+    frame, wall = door.frame, (0.42, 0.415, 0.39)
+    e, z0, z1 = 0.0, door.z, door.z + door.high
+    q = [p - side * w + out * e, p + side * w + out * e, p + side * w - out * deep, p - side * w - out * deep]
+    m.quad((*q[0], z0 + 0.02), (*q[1], z0 + 0.02), (*q[2], z0), (*q[3], z0), "concrete", (0.25, 0.24, 0.225))
+    m.quad((*q[3], z1), (*q[2], z1), (*q[1], z1), (*q[0], z1), "plaster", wall)
+    m.quad((*q[1], z0), (*q[1], z1), (*q[2], z1), (*q[2], z0), "plaster", wall)
+    m.quad((*q[0], z1), (*q[0], z0), (*q[3], z0), (*q[3], z1), "plaster", wall)
+    # The leaves hang here in the game; from far away one dark pane stands for them.
+    s = p - out * 0.12
+    m.quad((*(s - side * w), z0), (*(s + side * w), z0), (*(s + side * w), z1), (*(s - side * w), z1), "doorway", (0.03, 0.036, 0.04), solid=False)
+    for x in (-w, w):
+        m.box((*(p + side * x * (1 + 0.045 / w) + out * 0.03), z0), (0.10, 0.16, door.high + 0.1), "painted_metal", frame, heading=door.heading, solid=False)
+    m.box((*(p + out * 0.03), z1), (door.width, 0.16, 0.10), "painted_metal", frame, heading=door.heading, solid=False)
+
+
+# ---------------------------------------------------------------- the way out on the roof
+
+def _stairs_up(blob: bytes) -> list[tuple]:
+    """Stairs that reach the highest storey of a house, in metres of its builder: a place in it, its walls, and (place, heading) of the doors it could have."""
+    house = pickle.loads(blob)
+    try:
+        lay_out(house)
+    except Exception:  # noqa: BLE001  the insides tell what is wrong with it
+        return []
+    result = []
+    for s in house.shafts:
+        if s.kind == "stairs" and s.high == house.levels[-1].index and len(house.levels) > 1:
+            around = house.outside(s.shape.buffer(house.depth - HALF + 0.012, join_style="mitre").exterior.coords)
+            doors = []
+            for middle, _, out in ends(s):
+                d = out @ house.axes
+                doors.append(((house.outside(middle + out * (house.depth - HALF + 0.012))).tolist(), float(np.degrees(np.arctan2(*d)))))
+            result.append((house.outside(s.shape.centroid.coords[0]).tolist(), around.tolist(), doors, house.levels[-1].z + house.levels[-1].high))
+    return result
+
+
+def heads(m, workers: int = 6) -> None:
+    """Give houses with a flat roof a stair that goes on to it, where nothing else stands on the roof. Goes over the finished model, before it is written."""
+    jobs = [(house, pickle.dumps(house)) for house in m.houses if house.roofs and max(v.storeys for v in house.volumes) > 1]
+    code = b"".join(p.read_bytes() for p in sorted(Path(__file__).parent.glob("*.py")))
+    keep = CACHE_DIR / "roof_stairs.json"
+    known = json.loads(keep.read_text("utf-8")) if keep.exists() else {}
+    marks = [hashlib.sha1(code + blob).hexdigest()[:20] for _, blob in jobs]
+    fresh = [k for k, mark in enumerate(marks) if mark not in known]
+    if fresh:
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+        with ProcessPoolExecutor(min(workers, len(fresh))) as pool:
+            for k, found in zip(fresh, pool.map(_stairs_up, [jobs[k][1] for k in fresh])):
+                known[marks[k]] = found
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        keep.write_text(json.dumps(known if len(known) < 2000 else {mark: known[mark] for mark in marks}), "utf-8")
+    corners = np.concatenate([p[0].reshape(-1, 3, 3) for parts in m.groups.values() for p in parts])
+    low, high = corners.min(1), corners.max(1)
+    def stands(ring, z0: float, z1: float) -> bool:  # whether something of the model reaches into a prism
+        shape = Polygon(m.scene(np.asarray(ring)[:, :2]))
+        x0, y0, x1, y1 = shape.bounds
+        near = np.flatnonzero((high[:, 0] > x0) & (low[:, 0] < x1) & (high[:, 1] > y0) & (low[:, 1] < y1) & (high[:, 2] > z0) & (low[:, 2] < z1))
+        return any(shape.intersects(LineString(t).buffer(0.01)) for t in corners[near][..., :2])
+    for (house, _), mark in zip(jobs, marks):
+        for place, ring, doors, z in known[mark]:
+            roof = next((r for r in house.roofs if abs(r[1] - z) < 0.15 and r[0].buffer(0.1).contains(Polygon(ring))), None)
+            if roof is None or stands(Polygon(ring).buffer(-0.5, join_style="mitre").exterior.coords, z + 0.15, z + HEAD):
+                continue
+            free = []
+            for k, (spot, heading) in enumerate(doors):
+                out, side = np.array([np.sin(np.radians(heading)), np.cos(np.radians(heading))]), np.array([np.cos(np.radians(heading)), -np.sin(np.radians(heading))])
+                ahead = [np.array(spot) + side * x + out * y for x, y in ((-0.7, 0.1), (0.7, 0.1), (0.7, 2.6), (-0.7, 2.6))]
+                if roof[0].contains(Polygon(ahead)) and not stands(ahead, z + 0.1, z + 2.0):
+                    free.append(k)
+            if free:
+                _head(m, house, place, np.array(ring), doors[free[0]], free[0], z, *roof[2:])
+                break
+
+
+def _head(m, house: House, place, ring: np.ndarray, door, number: int, z: float, surface: str, colour) -> None:
+    """The little house over the end of a stair, with an opening in the roof under it."""
+    inner = Polygon(ring).buffer(-0.024, join_style="mitre")
+    carve(m, {}, Polygon(m.scene(np.asarray(inner.exterior.coords)[:, :2])), z - 0.05, z + HEAD)
+    since = {key: len(parts) for key, parts in m.groups.items()}
+    m.prism(ring, z - 0.05, z + HEAD, surface, colour)
+    m.prism(np.asarray(Polygon(ring).buffer(0.22, join_style="mitre").exterior.coords)[:, :2], z + HEAD, z + HEAD + 0.14, "concrete", (0.36, 0.355, 0.34), bottom=True)
+    house.doors.append(Door(np.array(door[0]), door[1], LEAF, z, DOOR_HIGH, main=False, roof=True))
+    _doorway(m, house, since, house.doors[-1])
+    house.spec["head"] = ((float(place[0]), float(place[1])), number)

@@ -36,7 +36,7 @@ FLOOR_EDGE = 20.9  # the rebuilt arena floor lies east of this line
 STAIRS = (8, 28, 48, 68)
 PAVE = 0.06
 
-TRAVERTINE, PALE, BRICK, TUFA, MORTAR = (0.40, 0.315, 0.21), (0.44, 0.365, 0.26), (0.315, 0.21, 0.135), (0.28, 0.215, 0.15), (0.16, 0.13, 0.097)
+TRAVERTINE, PALE, BRICK, TUFA, MORTAR = (0.42, 0.355, 0.27), (0.46, 0.405, 0.32), (0.27, 0.185, 0.128), (0.27, 0.215, 0.16), (0.16, 0.13, 0.097)
 HOLE, PLASTER, PAVING, SAND, IRON = (0.035, 0.028, 0.022), (0.50, 0.385, 0.24), (0.20, 0.185, 0.165), (0.30, 0.25, 0.18), (0.10, 0.035, 0.022)
 
 # Walls below the arena in decimetres along and across the long axis; rings split by "/", the first is the outline.
@@ -322,7 +322,7 @@ def facade(b: Builder) -> None:
             if i > reach[s]:
                 continue
             modern = i > LAST
-            surface, base = ("brick", BRICK) if modern else ("stone_blocks", TRAVERTINE)
+            surface, base = ("brick", BRICK) if modern else ("stone", TRAVERTINE)
             colour, low = b.shade(base), STOREYS[s]
             inside = ("stone_blocks", b.shade(TUFA))
             b.wall(at, -half, half, low, top, 2.3, surface, colour, hole=(w, sill, spring, steps), back=inside, inner=(surface, b.shade(base, 0.05)), ends=(i == FIRST, i == reach[s]))
@@ -356,7 +356,7 @@ def facade(b: Builder) -> None:
                         b.box(at, x + side * 0.72 - 0.17, x + side * 0.72 + 0.17, -0.98, 0.0, head - 0.5, head, "stone", tone, solid=False)
             b.moulding(at, -half, half, entablature(head + 0.32, top), "stone", trim, ends=(i == FIRST, i == reach[s]), steps=2)
             if b.detail and not modern:
-                pits(b, at, half, w, low if s == 0 else foot, spring, 7 if s == 0 else 4)
+                pits(b, at, half, w, low if s == 0 else foot, spring, 18 if s == 0 else 11)
     attic(b, half)
     at = o.ring(LAST + 1, 0.0)
     b.wall(at, -half, half, STOREYS[3], lambda x: STOREYS[3] + (STOREYS[4] - STOREYS[3]) * np.clip(1 - (np.asarray(x) + half) / 3.4, 0, 1) ** 0.8, 2.4, "brick", b.shade(BRICK), cap=True, ends=(True, False))
@@ -383,9 +383,9 @@ def attic(b: Builder, half: float) -> None:
         head = broken.get(i, top)
         inside = ("brick", b.shade(BRICK))
         if i % 2:  # a window high up in every second bay, a small one low down in the others
-            b.wall(at, -half, half, low, head, 1.7, "stone_blocks", colour, hole=(0.85, 39.9, 42.0, 0), back=inside, cap=True, ends=(i == FIRST, i == LAST))
+            b.wall(at, -half, half, low, head, 1.7, "stone", colour, hole=(0.85, 39.9, 42.0, 0), back=inside, cap=True, ends=(i == FIRST, i == LAST))
         else:
-            b.wall(at, -half, half, low, head, 1.7, "stone_blocks", colour, hole=(0.45, 36.0, 36.9, 0), back=inside, cap=True, ends=(i == FIRST, i == LAST))
+            b.wall(at, -half, half, low, head, 1.7, "stone", colour, hole=(0.45, 36.0, 36.9, 0), back=inside, cap=True, ends=(i == FIRST, i == LAST))
         b.moulding(at, -half, half, [(0, low), (0.35, low), (0.35, low + 1.5), (0.5, low + 1.6), (0.5, low + 1.8), (0, low + 1.9)] if i % 2 else [(0, low), (0.35, low), (0.35, low + 1.0), (0, low + 1.1)], "stone", trim, steps=1)
         for x in [-half] + ([half] if i == LAST else []):
             b.box(at, x - 0.55, x + 0.55, -0.28, 0.1, low + 1.0, 45.0, "stone", trim, solid=False)
@@ -415,7 +415,7 @@ def corridors(b: Builder) -> None:
         levels = [(0.0, FLOOR_2)] + ([(FLOOR_2, FLOOR_3)] if i <= LAST + 2 else [])
         for low, top in levels:
             at, w = o.ring(i, 6.2), float(o.width(i, 6.2)) / 2
-            b.wall(at, -w, w, low, top - 0.02, 1.7, "stone_blocks", stone, hole=(1.75, low, low + 4.4, 8 if b.detail else 4), ends=(i == FIRST, False))
+            b.wall(at, -w, w, low, top - 0.02, 1.7, "stone", stone, hole=(1.75, low, low + 4.4, 8 if b.detail else 4), ends=(i == FIRST, False))
             b.corridor(u0, u1, 2.2, 6.3, top - 4.6, 2.3, b.shade(MORTAR))
             b.corridor(u0, u1, 7.8, RING_B + 0.1, top - 4.7, 2.4, b.shade(MORTAR))
             b.floor(u0, u1, 0.4 if top > 20 else 2.0, RING_B + (2.0 if top < 20 else 0.3), top, "stone", b.shade(MORTAR, 0.05), steps=2)
@@ -448,19 +448,19 @@ def second_ring(b: Builder) -> None:
         outside = not FIRST <= i <= LAST + 2
         steps = 10 if b.detail else 5
         colour = b.shade(TRAVERTINE if outside else TUFA)
-        inside, inner = ("brick", b.shade(TUFA)), ("stone_blocks", b.shade(TRAVERTINE))
+        inside, inner = ("brick", b.shade(TUFA)), ("stone", b.shade(TRAVERTINE))
         wide = min(half - 0.75, GATE if axis else 2.0)
         ends = (False, False)
-        b.wall(at, -half, half, 0.0, 10.8, 1.8, "stone_blocks", colour, hole=(wide, 0.0, 7.1 - wide, steps), back=inside, inner=inner)
+        b.wall(at, -half, half, 0.0, 10.8, 1.8, "stone" if outside else "stone_blocks", colour, hole=(wide, 0.0, 7.1 - wide, steps), back=inside, inner=inner)
         sill = FLOOR_2 + (1.0 if outside else 0.0)
-        b.wall(at, -half, half, 10.8, 21.6, 1.8, "stone_blocks", b.shade(TRAVERTINE if outside else TUFA), hole=(wide, sill, 19.2 - wide, steps), back=inside, inner=inner)
+        b.wall(at, -half, half, 10.8, 21.6, 1.8, "stone" if outside else "stone_blocks", b.shade(TRAVERTINE if outside else TUFA), hole=(wide, sill, 19.2 - wide, steps), back=inside, inner=inner)
         top = ring_b_top(i)
         ragged = lambda x, top=top, i=i: top + (0.0 if top > 30 else 0.9 * np.sin(np.asarray(x) * 2.1 + i * 1.7) + 0.5 * np.sin(np.asarray(x) * 5.3 + i))
         middle = min(top, 28.2)
         upper = (1.6, 23.0, 25.2, steps) if (outside and i % 3 == 1) or (not outside and top > 30) else None
         rough = b.shade(TRAVERTINE if outside and r.random() < 0.35 else BRICK)
         final = middle == top
-        b.wall(at, -half, half, 21.6, ragged if final else middle, 1.7, "stone_blocks" if rough[2] > 0.18 else "brick", rough, hole=upper if not final or top > 28 else None, back=inside, cap=final, ends=(ring_b_top(i - 1) != top, ring_b_top(i + 1) != top))
+        b.wall(at, -half, half, 21.6, ragged if final else middle, 1.7, "stone" if rough[2] > 0.20 else "brick", rough, hole=upper if not final or top > 28 else None, back=inside, cap=final, ends=(ring_b_top(i - 1) != top, ring_b_top(i + 1) != top))
         if not final:
             window = (0.75, 30.2, 32.9, 0) if top > 34 and i % 2 else (0.6, 29.4, 31.0, 0) if top < 34 else None
             b.wall(at, -half, half, middle, top, 1.6, "brick", b.shade(BRICK, 0.06), hole=window, cap=True, ends=(ring_b_top(i - 1) != top, ring_b_top(i + 1) != top))
@@ -469,8 +469,8 @@ def second_ring(b: Builder) -> None:
         # Bare stone piers in front of the brick
         for x in (-half,):
             stone, high = b.shade(PALE, 0.08), r.uniform(23.0, 27.5) if top > 34 else r.uniform(20.0, 23.0)
-            b.box(at, x - 0.85, x + 0.85, -0.32, 0.1, 0.0, 10.3, "stone_blocks", stone)
-            b.box(at, x - 0.75, x + 0.75, -0.25, 0.1, 10.9, high, "stone_blocks", stone, solid=False)
+            b.box(at, x - 0.85, x + 0.85, -0.32, 0.1, 0.0, 10.3, "stone", stone)
+            b.box(at, x - 0.75, x + 0.75, -0.25, 0.1, 10.9, high, "stone", stone, solid=False)
         if b.detail:
             for x0, x1 in ((-half, 0), (0, half)):
                 if r.random() < 0.75:

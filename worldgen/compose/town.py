@@ -6,6 +6,8 @@ works on all of them together, and one shader paints shop fronts, windows, balco
 
 from __future__ import annotations
 
+import zlib
+
 import numpy as np
 import shapely
 from PIL import Image, ImageDraw
@@ -13,16 +15,17 @@ from scipy import ndimage
 
 from ..colour import to_linear
 from ..geo import Grid
+from .buildings import LEVELS, STOREY, number
 from .ground import ROAD_WIDTH, road_width
 from .terrain import sample
 
-STOREY = 3.3
 # Kinds of surfaces for town.gdshader.
 TILED, PAINTED, SHEET, BRICK, GLASS, ROOF, ROOF_SHEET, ROOF_TILES, STEEL, SHED, SIGN = range(11)
 FRONT = 16  # added when the wall faces a street
 SHOPS = 32  # added when that street is one with shops
 PLAIN = {"yes", "house", "residential", "apartments", "terrace", "detached", "semidetached_house", "commercial", "retail", "industrial", "warehouse", "garage", "garages", "shed", "roof", "farm", "farm_auxiliary", "barn", "hut", "office", "service", "greenhouse", "construction",
          "school", "university", "college", "kindergarten", "hospital", "hotel", "dormitory", "public", "civic", "government", "supermarket", "mall", "parking", "fire_station", "police", "manufacture", "factory", "hangar", "storage_tank", "carport", "kiosk", "transformer_tower", "bungalow", "static_caravan", "semi", "clinic", "library"}
+OPEN = {"roof", "greenhouse", "carport", "storage_tank", "static_caravan"}  # no houses of storeys
 
 _shades = lambda names: np.array([to_linear(np.array([int(n[i:i + 2], 16) for i in (1, 3, 5)]) / 255) for n in names.split()], np.float32)
 TONES = {
@@ -40,8 +43,9 @@ TONES = {
 def merge(mapped: list[dict], surveyed: list[dict], replaced=lambda f: False) -> tuple[list[dict], list[dict]]:
     """Every building once: (those with a character of their own from the map, all others).
 
-    The survey knows every roof and its height, the map knows names, colours and uses. A mapped building
+    The survey knows every roof and its height, the map knows names and uses. A mapped building
     without anything special gives way to the survey, which often splits it into single houses.
+    Where the survey has none, it joins the others, so that a street looks like one street.
     """
     homes = [f for f in mapped if f["kind"] == "building" and f["shape"] == "area"]
     if not surveyed:
@@ -49,7 +53,7 @@ def merge(mapped: list[dict], surveyed: list[dict], replaced=lambda f: False) ->
     shapes = _polygons(surveyed)
     areas = shapely.area(shapes)
     tree = shapely.STRtree(shapes)
-    gone, kept = np.zeros(len(surveyed), bool), []
+    gone, kept, joined = np.zeros(len(surveyed), bool), [], []
     outlines = _polygons(homes)
     where, which = tree.query(outlines, predicate="intersects")
     share = shapely.area(shapely.intersection(outlines[where], shapes[which]))
@@ -61,7 +65,7 @@ def merge(mapped: list[dict], surveyed: list[dict], replaced=lambda f: False) ->
         found, over = which[part], share[part]
         area = max(float(shapely.area(outlines[i])), 1.0)
         tags = item["tags"]
-        special = replaced(item) or item["type"] not in PLAIN or any(k in tags for k in ("building:colour", "roof:colour", "building:part", "religion", "historic", "building:material")) or tags.get("amenity") == "place_of_worship"
+        special = replaced(item) or item["type"] not in PLAIN or any(k in tags for k in ("building:part", "religion", "historic", "min_height")) or tags.get("amenity") == "place_of_worship" or tags.get("roof:shape", "flat") not in ("flat", "gabled")
         known = float(over.sum()) / area > 0.5
         if known and not special:
             for k in found[over > 0.5 * areas[found]]:
@@ -70,9 +74,13 @@ def merge(mapped: list[dict], surveyed: list[dict], replaced=lambda f: False) ->
         if known and not any(k in tags for k in ("height", "building:levels", "building:part")):
             tall = np.array([surveyed[k]["tags"]["height"] for k in found])
             tags["height"] = round(float(np.average(tall, weights=over)), 1)
-        kept.append(item)
+        if known or special or item["type"] in OPEN:
+            kept.append(item)
+        else:
+            levels = number(tags.get("building:levels")) or min(LEVELS.get(item["type"], 3), 1 if area < 45 else 2 + zlib.crc32(repr(item["points"][0]).encode()) % 3)
+            joined.append({**item, "tags": {**tags, "height": number(tags.get("height")) or levels * STOREY, "survey": "B" if tags.get("building:material") == "brick" else "R"}})
         gone[found[over > 0.4 * areas[found]]] = True
-    return kept + [f for f in mapped if f["kind"] == "building:part"], [h for h, away in zip(surveyed, gone) if not away]
+    return kept + [f for f in mapped if f["kind"] == "building:part"], [h for h, away in zip(surveyed, gone) if not away] + joined
 
 
 def _polygons(items: list[dict]) -> np.ndarray:

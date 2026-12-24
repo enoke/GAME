@@ -13,9 +13,9 @@ from scipy import ndimage
 
 from .. import landmarks
 from ..colour import encode
-from ..compose import bridges, buildings, falls, ground, planting, roads, street, terrain, town, water
+from ..compose import bridges, buildings, falls, ground, planting, roads, street, terrain, town, walks, water
 from ..mesh import Mesh
-from ..sources import houses_taiwan, landcover, osm, osm_extract
+from ..sources import canopy, houses_taiwan, landcover, osm, osm_extract
 from . import CELLS, CORE, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
 from .sources import heights, use, wide_grid
 
@@ -82,7 +82,7 @@ class Builder:
             near = terrain.level_sites(near, grid, [s for s in sites if (np.abs(s["ring"]).min(0) < grid.half + s.get("fade", 0.0)).all()])
         dry = wet & (near > level + 0.05)  # filled in for a landmark
         wet, level = wet & ~dry, np.where(dry, water.DRY, level)
-        return {"frame": frame, "grid": grid, "near": near, "level": level, "wet": wet, "sea": sea, "cover": cover, "reflect": reflect, "famous": famous, "places": places, "features": features, "water": local}
+        return {"frame": frame, "grid": grid, "near": near, "level": level, "wet": wet, "sea": sea, "cover": cover, "reflect": reflect, "canopy": canopy.heights(frame, grid, self.region.work / "sources"), "famous": famous, "places": places, "features": features, "water": local}
 
     def place(self, landmark) -> dict | None:
         """Where a landmark needs level ground and trees, worked out beforehand by prepare() in its own frame."""
@@ -135,7 +135,7 @@ class Builder:
 
     # ------------------------------------------------------------ what lies on it
 
-    def look(self, land: dict, usual: dict | None) -> tuple[np.ndarray, np.ndarray, list, list, np.ndarray]:
+    def look(self, land: dict, usual: dict | None, laid: set = frozenset()) -> tuple[np.ndarray, np.ndarray, list, list, np.ndarray]:
         """Shares of the materials and the cleaned satellite picture, plus the buildings of the map and of the survey, and how much of a town this is."""
         frame, grid, features = land["frame"], land["grid"], land["features"]
         landmarks.settle(land["famous"], frame, lambda x, y: terrain.sample(land["near"], grid, x, y), features)
@@ -146,9 +146,12 @@ class Builder:
         reflect = np.where(ndimage.binary_dilation(cover == landcover.WATER, iterations=6)[..., None], np.nan, reflect)
         gx, gy = np.meshgrid(grid.x() + grid.origin[0], grid.y() + grid.origin[1])
         urban = terrain.sample(self.plan["town"], self.wide, gx, gy)
-        share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban)
+        ponds = [p for s in land["water"].still for p in shapely.get_parts(s["shape"]) if p.geom_type == "Polygon" and not p.is_empty]
+        lakes = land["wet"] & buildings.cover(ponds, grid) if ponds else np.zeros_like(land["wet"])
+        share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban, rice=ground.rice_grows(frame.lat, frame.lon), laid=laid, leaves=land["canopy"], lakes=lakes)
         falls.bare(share, land["near"], grid, land["water"].falls)
-        ground.bed(share, land["wet"] & ~land["sea"])
+        ground.bed(share, land["wet"] & ~land["sea"] & ~lakes)
+        ground.bed(share, lakes, "soil")
         if land["sea"].any():  # what the tide covers is wet sand and mud, without grass
             shore = ndimage.binary_dilation(land["sea"][::8, ::8], iterations=100)
             shore = np.repeat(np.repeat(shore, 8, 0), 8, 1)[:grid.size, :grid.size]
@@ -171,11 +174,13 @@ class Builder:
         standing: (mask, column, row) of the solid parts of every landmark, counted in cells of the region from its centre.
         """
         frame, grid, near, features = land["frame"], land["grid"], land["near"], land["features"]
-        share, reflect, mapped, others, urban = self.look(land, colours["usual"])
+        replaced = lambda f: any(_safely(m.replaces, f) for m in land["famous"])
+        laid = walks.plan(features, near, grid, land["wet"], walks.settled(land["cover"], grid), replaced, HALF, ground.open_green(land["reflect"], land["canopy"]), not ground.rice_grows(land["frame"].lat, land["frame"].lon))
+        share, reflect, mapped, others, urban = self.look(land, colours["usual"], laid.done)
         table = colours["table"]
         below = ground.under_trees(table)
         local, crowns = ground.colours(share, reflect, below), ground.colours(share, reflect, table)
-        local = local * water.moisten(land["water"], land["wet"], grid)[..., None]
+        damp = ground.dampness(near, grid, land["wet"], land["level"], land["water"].falls)
         move = np.array(grid.origin)
         solid = np.zeros(near.shape, bool)
         if standing:
@@ -186,13 +191,13 @@ class Builder:
                 if a.stop > a.start and b.stop > b.start:
                     solid[a, b] |= mask[a.start - r:a.stop - r, b.start - c:b.stop - c]
             others = [h for h, free in zip(others, _outside(others, solid, grid)) if free]
-        replaced = lambda f: any(_safely(m.replaces, f) for m in land["famous"])
 
         folder, name = self.region.folder, f"{column}_{row}"
         about = {"column": column, "row": row}
         sections = {"height": (np.round(near[CORE] * 32) / 32).astype("<f4"), "control": _coarse(ground.control_map(share))[CORE].astype("<u4")}
-        picture = Image.fromarray(ground.tint(local, share, below, grid)[..., :3][CORE], "RGB").resize((CELLS // 2, CELLS // 2), Image.BOX)
-        picture.putalpha(128)  # the terrain shader reads this as: neither smoother nor rougher
+        # Halved channel by channel: with transparency, Pillow would weigh the colours by it.
+        halves = [Image.fromarray(v).resize((CELLS // 2, CELLS // 2), Image.BOX) for v in np.moveaxis(ground.tint(local, share, below, grid, damp)[CORE], 2, 0)]
+        picture = Image.merge("RGBA", halves)
         sections["tint"] = _packed(picture, 88)
 
         sheet = water.surface(land["water"], land["level"], land["wet"], land["sea"], grid, CORE, near)
@@ -209,6 +214,12 @@ class Builder:
         strips = roads.build(lines, near, grid, HALF, land["wet"], urban)
         if strips:
             sections |= {f"road.{k}": v for k, v in strips.items()}
+        sheets, ramps = walks.build(laid, near, grid, land["wet"])
+        if sheets:
+            sections |= {f"walk.{tile}.{k}": v for tile, parts in sheets.items() for k, v in parts.items()}
+            about["walks"] = list(sheets)
+        if ramps is not None:
+            sections["ramps"] = ramps
 
         houses = [h for h in buildings.outlines(mapped, grid.half, replaced) if (lambda m: -HALF <= m.x < HALF and -HALF <= m.y < HALF)(h.shape.centroid)]
         models = Mesh()
@@ -226,7 +237,7 @@ class Builder:
             target = folder / "squares" / f"{name}_{key}.glb"
             if mesh.triangles:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                mesh.write(target, 512.0)
+                mesh.write(target, 512.0, lambda x, y: terrain.sample(near, grid, x, y))
                 about[key] = target.name
             else:
                 target.unlink(missing_ok=True)
@@ -243,15 +254,17 @@ class Builder:
             about["buildings"] = crowd["count"]
 
         walled = solid | land["wet"] | buildings.mask(houses, grid, 1.0) | town.outlines_mask(others, grid, 0)
-        furniture = street.place(lines, near, grid, HALF, walled, town.streets(features, grid)[0], urban, (column + 64) * 1000 + row + 64)
-        sections |= {f"street.{kind}": rows.astype("<f4") for kind, rows in furniture.items()}
+        seed, kerb = (column + 64) * 1000 + row + 64, town.streets(features, grid)[0]
+        furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed)]
+        sections |= {f"street.{kind}": np.concatenate([f[kind] for f in furniture if kind in f]).astype("<f4") for kind in sorted({k for f in furniture for k in f})}
+        if sheets or strips or houses or others:
+            sections["borders"] = _packed(walks.borders(laid, features + others, HALF), 85)
         size = files.write(folder / "squares" / f"{name}.land", sections, about)
 
-        walled = solid | land["wet"] | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
+        built_up = solid | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
         chosen = [t | {"x": t["x"] + p["x"] - move[0], "y": t["y"] + p["y"] - move[1]} for p in land["places"] for t in p["trees"]]
         chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
-        seed = (column + 64) * 1000 + row + 64
-        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, walled, frame.lat, chosen, seed)
+        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up)
         inside = (np.abs(trees["x"]) < HALF - 0.01) & (np.abs(trees["y"]) < HALF - 0.01)
         trees = {k: v[inside] for k, v in trees.items()}
         listing = planting.write(folder / "squares" / f"{name}.wood", planting.tiles(trees, HALF, seed))

@@ -18,8 +18,8 @@ from scipy.spatial import cKDTree
 from .. import landmarks
 from ..compose import buildings, ground, package, terrain, town, water
 from ..geo import Grid
-from ..materials import MATERIALS
-from ..sources import elevation_taiwan, houses_taiwan, landcover, osm
+from ..indoors import store as indoors
+from ..sources import canopy, elevation_taiwan, houses_taiwan, landcover, osm
 from . import CELLS, CORE, SIDE, SPACING, WIDE_HALF, WIDE_SIZE, WIDE_SPACING, FAR_SIZE, FAR_SPACING, Region, plan as planning, sources
 from .square import REACH, Builder
 
@@ -90,6 +90,11 @@ def _stamp(module) -> int:
     """Changes whenever the source of a landmark does."""
     path = Path(module.__file__)
     files = sorted(path.parent.glob("*.py")) if path.name == "__init__.py" else [path]
+    files += [p for part in getattr(module, "NEEDS", ()) for p in sorted((Path(landmarks.__file__).parent.parent / part).glob("*.py"))]
+    shared = sorted(Path(landmarks.__file__).parent.glob("_[a-z]*.py"))
+    for file in files:  # grows on the way: what several landmarks share, and what that needs in turn
+        text = file.read_text("utf-8")
+        files += [p for p in shared if p not in files and p.stem in text]
     return zlib.crc32(b"".join(p.read_bytes() for p in files))
 
 
@@ -110,13 +115,17 @@ def _landmark(name: str) -> dict | None:
     folder.mkdir(parents=True, exist_ok=True)
     try:
         model = module.build(frame, at, features)
-        model.write(folder / f"{name}.glb")
+        middle = np.mean(model.bounds(), 0)
+        model.write(folder / f"{name}.glb", ground=at, middle=middle)
         entry = {"name": module.NAME, "key": name, "stamp": _stamp(module), "file": f"landmarks/{name}.glb", "x": x, "y": y, "triangles": model.triangles, "floodlight": getattr(module, "FLOODLIGHT", 0.0)}
         low, high = model.bounds()
         entry["reach"] = round(float(np.abs(np.concatenate([low[:2], high[:2]])).max()), 1)
         if hasattr(module, "build_far"):
-            module.build_far(frame, at, features).write(folder / f"{name}_far.glb")
+            module.build_far(frame, at, features).write(folder / f"{name}_far.glb", ground=at, coarse=True, middle=middle)
             entry |= {"far": f"landmarks/{name}_far.glb", "switch": getattr(module, "SWITCH", 900.0)}
+        if getattr(model, "houses", None):
+            indoors.write(region.folder / "indoors" / name, model, messages.append, workers=3)
+            entry["indoors"] = f"indoors/{name}"
         size = int(np.ceil((entry["reach"] + 8) / SPACING)) * 2
         grid = Grid(size, SPACING)
         gx, gy = np.meshgrid(grid.x(), grid.y())
@@ -189,8 +198,7 @@ def _dress(square: tuple) -> dict:
     global _colours
     region = _builder.region
     if _colours is None:
-        with open(region.work / "colours.pkl", "rb") as handle:
-            _colours = pickle.load(handle)
+        _colours = _known_colours(region)
     messages = []
     land = _builder.shape(*square, log=messages.append)
     standing = []
@@ -204,6 +212,12 @@ def _dress(square: tuple) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(entry | {"messages": messages}, ensure_ascii=False), "utf-8")
     return entry | {"messages": messages}
+
+
+def _known_colours(region: Region) -> dict:
+    with open(region.work / "colours.pkl", "rb") as handle:
+        colours = pickle.load(handle)
+    return colours | {"table": ground.complete(colours["table"])}
 
 
 def _spread(squares: list, count: int) -> list:
@@ -338,8 +352,7 @@ def distance(region: Region, log=print) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     if not base.exists():
         sources.use(region)
-        with open(region.work / "colours.pkl", "rb") as handle:
-            colours = pickle.load(handle)
+        colours = _known_colours(region)
         plan = planning.load(region)
         grid = sources.wide_grid()
         from .. import cache
@@ -409,21 +422,13 @@ def _blocks(picture: np.ndarray) -> bytes:
     return b"".join(parts)
 
 
-YARD = [0.118, 0.114, 0.106]  # old concrete, grey from dust and rain
-
-
 def describe(region: Region, famous: list[dict]) -> None:
     """scene.json, which the game reads first, and the list of sources."""
-    with open(region.work / "colours.pkl", "rb") as handle:
-        colours = pickle.load(handle)
+    colours = _known_colours(region)
     entries = [json.loads(p.read_text("utf-8")) for p in sorted((region.work / "squares").glob("*.json"))]
     squares = [{k: v for k, v in e.items() if k != "messages"} for e in entries]
     table = ground.under_trees(colours["table"])
-    materials = [{**m, "factor": ground.albedo_factor(m["rgb"]), "tile": MATERIALS[i].tile} for i, m in enumerate(table)]
-    if houses_taiwan.covers(region.lat, region.lon):  # yards of concrete
-        for m in materials:
-            if m["key"] == "paving":
-                m |= {"texture": "concrete", "tile": 4.0, "rgb": YARD, "factor": ground.albedo_factor(YARD)}
+    materials = ground.listing(table, region.lat, region.lon)
     places = [{"name": e["name"], "x": e["view"][0], "y": e["view"][1], "heading": float(np.degrees(np.arctan2(e["view"][2] - e["view"][0], e["view"][3] - e["view"][1])) % 360)} for e in famous if "view" in e]
     built = {(e["column"], e["row"]) for e in entries}
     places = [p for p in places if (int(np.floor(p["x"] / SIDE)), int(np.floor(-p["y"] / SIDE))) in built]
@@ -437,7 +442,7 @@ def describe(region: Region, famous: list[dict]) -> None:
         "ground": {"materials": materials}, "photos": {"used": colours.get("photos", {}).get("used", 0)},
         "totals": {"squares": len(squares), "buildings": sum(e["buildings"] for e in entries), "trees": sum(e["trees"] for e in entries)},
     }
-    rows = [{"source": "Copernicus DEM GLO-30", "license": "Copernicus DEM licence (free)", "credit": "© DLR, © Airbus Defence and Space GmbH, provided under COPERNICUS by the European Union and ESA", "url": "https://registry.opendata.aws/copernicus-dem/"}, *landcover.CREDITS, osm.CREDIT]
+    rows = [{"source": "Copernicus DEM GLO-30", "license": "Copernicus DEM licence (free)", "credit": "© DLR, © Airbus Defence and Space GmbH, provided under COPERNICUS by the European Union and ESA", "url": "https://registry.opendata.aws/copernicus-dem/"}, *landcover.CREDITS, canopy.CREDIT, osm.CREDIT]
     if houses_taiwan.covers(region.lat, region.lon):
         rows += [elevation_taiwan.CREDIT, houses_taiwan.CREDIT]
     rows += [source for e in famous for source in e.get("sources", [])]

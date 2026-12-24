@@ -1,53 +1,77 @@
 shader_type spatial;
-// Loose stones on scree and gravel. VERTEX: place on a stone of one metre, UV2.x: number of the stone, UV2.y: its shape.
+// Loose stones, half sunk in the soil. VERTEX: place on a stone of one metre, UV2.x: number of the stone, UV2.y: its shape.
 
 #include "land.gdshaderinc"
+#include "shade.gdshaderinc"
+#include "rock_skin.gdshaderinc"
 
-uniform sampler2D grain : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float side = 16.0;
 uniform float stones = 256.0;
 uniform float reach = 70.0;
+uniform int rock = 0;
+uniform int moss = 0;
 
-varying vec3 tint;
-varying vec3 local;
-
+varying flat vec3 tint;
+varying flat vec3 plants;
+varying flat float wet;
+varying vec3 local;  // metres on the stone, elsewhere in the picture for every stone
+varying float above;  // how far out of the soil, 1 for the height of the stone
 varying vec3 skyward;  // the direction for the light in the world
 
 void vertex() {
 	vec2 corner = MODEL_MATRIX[3].xz;
 	float number = UV2.x;
 	vec2 spot = land_place(corner + 1.5, number, side);
-	float dice = hash(spot * 97.0), more = hash(spot.yx * 131.0);
+	float dice = hash(spot * 97.0), more = hash(spot.yx * 131.0), third = hash(spot * 61.0);
 	float away = distance(spot, viewer.xz);
 	float left = smoothstep(reach, reach * 0.8, away);
 	int material = left > 0.0 ? land_material(spot, dice) : -1;
 	float size = 0.0;
 	if (material >= 0 && material < 16 && grows[material].w > more * (0.4 + 1.2 * noise(spot / 5.0))) {
 		// Many small ones and a few large ones.
-		size = 0.07 + 0.55 * pow(hash(spot * 13.0), 5.0) + 0.12 * hash(spot * 17.0);
-		size *= mix(1.0, smoothstep(0.0, 0.1, size * 30.0 / max(away, 1.0) - 0.05), step(15.0, away));
-		tint = land_colour(spot, material) * (0.75 + 0.6 * hash(spot * 19.0));
+		size = 0.06 + 0.60 * pow(hash(spot * 13.0), 6.0) + 0.12 * hash(spot * 17.0);
+		size *= mix(1.0, smoothstep(0.0, 0.1, size * 30.0 / max(away, 1.0) - 0.05), step(15.0, away)) * left;
 	}
 	vec4 land = size > 0.0 ? land_surface(spot) : vec4(0.0, 1.0, 0.0, -1e5);
 	if (land.w < -9e4) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
-		float turn = dice * TAU, c = cos(turn), s = sin(turn);
-		mat3 spin = mat3(vec3(c, 0.0, s), vec3(0.0, 1.0, 0.0), vec3(-s, 0.0, c));
-		vec3 squash = vec3(1.0, mix(0.45, 0.85, more), mix(0.65, 1.0, dice));
-		local = VERTEX * size * 2.0;
-		VERTEX = vec3(spot.x, land.w, spot.y) + spin * (VERTEX * squash) * size * left + vec3(0.0, size * 0.12, 0.0);
+		vec4 local_tint = land_tint(spot);
+		// Among plants lie pieces of the rock below them.
+		tint = paint[grows[material].y > 0.12 ? rock : material].rgb * local_tint.rgb * (0.70 + 0.65 * hash(spot * 19.0)) * mix(vec3(1.06, 0.99, 0.90), vec3(0.95, 1.0, 1.07), hash(spot * 43.0));
+		plants = paint[moss].rgb * local_tint.rgb;
+		wet = clamp(1.0 - local_tint.a * 1.992, 0.0, 1.0);
+		float c = cos(dice * TAU), s = sin(dice * TAU);
+		// It lies on its flat side along the slope.
+		vec3 up = normalize(land.xyz + vec3(third - 0.5, 0.0, more - 0.5) * 0.5), along = normalize(cross(up, vec3(-s, 0.0, c)));
+		mat3 spin = mat3(along, up, cross(along, up));
+		vec3 squash = vec3(1.0, mix(0.35, 0.85, third), mix(0.6, 1.0, more));
+		vec3 body = spin * (VERTEX * squash) * size + vec3(0.0, size * squash.y * mix(-0.06, 0.24, more), 0.0);
+		above = dot(body, land.xyz) / size;
+		local = VERTEX * size + spot.xyx * vec3(0.37, 0.71, 0.13);
+		VERTEX = vec3(spot.x, land.w, spot.y) + body;
 		skyward = normalize(spin * (NORMAL / squash));
+		NORMAL = skyward;
 	}
 	MODELVIEW_MATRIX = VIEW_MATRIX;
 }
 
 void fragment() {
-	vec3 w = pow(abs(skyward), vec3(4.0));
-	w /= w.x + w.y + w.z;
-	vec3 skin = texture(grain, local.zy).rgb * w.x + texture(grain, local.xz).rgb * w.y + texture(grain, local.xy).rgb * w.z;
-	ALBEDO = tint * skin / 0.30;
-	ROUGHNESS = 0.9;
-	SPECULAR = 0.25;
-	NORMAL = normalize((VIEW_MATRIX * vec4(skyward, 0.0)).xyz);
+	vec3 n = normalize(skyward);
+	Skin skin = rock_skin(wall.x, local / 1.3, n);
+	float grown = smoothstep(0.55, 0.80, n.y * 0.55 + noise(local.xz * 9.0) * 0.45 + (skin.colour.a - 0.5) * 0.3) * cushions * 0.8;
+	ALBEDO = tint * skin.colour.rgb / 0.30;
+	ALBEDO = mix(ALBEDO, plants * (0.5 + skin.colour.a), grown) * mix(1.0, 0.5, wet * (1.0 - 0.5 * grown));
+	float foot = smoothstep(-0.02, 0.13, above + (skin.colour.a - 0.5) * 0.06);
+	ALBEDO *= mix(0.55, 1.0, foot);  // soil sticks to it
+	n = normalize(n + skin.lean * 0.8);
+	ROUGHNESS = mix(0.88, 0.45, wet);
+	SPECULAR = mix(0.25, 0.42, wet);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	AO = mix(0.35, 1.0, foot) * mix(1.0, skin.open, 0.6);
+	AO_LIGHT_AFFECT = 0.5;
+	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, vec3(0.0));
+	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
+	AO *= sky_seen;
+	SPECULAR *= sky_seen;
 }

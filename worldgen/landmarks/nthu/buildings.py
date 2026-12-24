@@ -1,42 +1,51 @@
 """The ordinary buildings of the campus: outline from the map, storeys and look from photographs.
 
 Storeys, floor heights and colours are read from photographs unless the map gives them. What has a shape of its own
-is in specials.py.
+is in north.py and south.py. The small houses without a name take their height from the national 3D map; those that
+only this survey shows are kept in surveyed.json, without the ones that are gone on the aerial photograph of 2024.
 """
 
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+from shapely import union_all
 from shapely.geometry import Polygon
 
 from . import kit as K
 
 GRID = dict(wall=K.WHITE, bay=3.1, pier=1.15, sill=1.15, head=0.75, depth=0.5)
 RIBBON = dict(wall=K.WHITE, bay=7.2, pier=0.55, sill=1.05, head=0.6, depth=0.35)
-WARD = dict(bay=3.4, pier=1.5, sill=1.0, head=0.7, depth=0.35, parapet=1.1)
+WARD = dict(surface="tiles", bay=3.4, pier=1.1, sill=1.0, head=0.7, depth=0.35, parapet=1.1, split=2, units=0.3)
 OLD_WHITE, WARM, SAND, ASH = (0.50, 0.49, 0.45), (0.46, 0.41, 0.34), (0.40, 0.33, 0.25), (0.24, 0.235, 0.225)
 GREEN_ROOF, SHEET, RED_ROOF = (0.085, 0.115, 0.050), (0.42, 0.42, 0.41), (0.26, 0.085, 0.055)
 
-# name: storeys, metres per storey, look; door: a point in front of the entrance; letters: words beside it; up: the storey it leads to.
+# name: storeys, metres per storey, look; door: a point in front of the entrance; letters: words beside it; up: the storey it leads to; porch: other options of its entrance.
 TABLE: dict[str, dict] = {
-    "第一綜合大樓: 行政大樓": dict(storeys=3, sh=3.7, look=dict(RIBBON, bay=5.4, sill=1.2, head=0.9), door=(14, 455), wide=7.0),
-    "第四綜合大樓": dict(storeys=2, sh=3.8, look=dict(wall=OLD_WHITE, bay=4.0, pier=0.5, sill=1.1, head=0.7, depth=0.55, band=K.CREAM), door=(192, 566), wide=6.0),
+    "第一綜合大樓: 行政大樓": dict(storeys=3, sh=3.7, look=dict(RIBBON, surface="mosaic", bay=5.4, split=3, mullion=0.12, sill=1.2, head=0.9, units=0.12), door=(14, 455), wide=7.0),
+    "第四綜合大樓": dict(storeys=2, sh=3.8, look=dict(wall=OLD_WHITE, surface="mosaic", bay=4.0, split=2, pier=0.5, sill=1.1, head=0.7, depth=0.55, band=K.CREAM, units=0.2), door=(192, 566), wide=6.0),
     "創新育成中心": dict(storeys=2, sh=3.6, look=dict(RIBBON, wall=WARM), roof=(0.42, 0.38, 0.27), door=(188, 520)),
-    "科儀中心": dict(storeys=2, sh=3.9, look=dict(WARD, wall=K.BRICK, surface="brick", bay=5.5, pier=2.6, depth=0.3), roof=K.TERRACOTTA, door=(158, 425)),
-    "工程三館": dict(storeys=6, sh=3.6, look=dict(RIBBON, bay=4.2, pier=0.9), roof=SHEET, door=(-195, 630)),
-    "材料科技館: 工程四館": dict(storeys=4, sh=3.8, look=dict(RIBBON, bay=5.0, pier=0.8), door=(-275, 636), wide=8.0),
-    "材料實驗館": dict(storeys=5, sh=3.0, look=dict(RIBBON, bay=4.4, pier=1.0), roof=SHEET, door=(-350, 670)),
+    "科儀中心": dict(storeys=2, sh=3.9, look=dict(WARD, wall=(0.27, 0.095, 0.062), bay=5.5, pier=2.6, depth=0.3, units=0.2), roof=K.TERRACOTTA, door=(158, 425)),
+    "工程三館": dict(storeys=6, sh=3.6, look=dict(RIBBON, surface="mosaic", bay=4.2, split=2, pier=0.9, units=0.3), roof=SHEET, door=(-195, 630)),
+    "材料科技館: 工程四館": dict(storeys=4, sh=3.8, look=dict(wall=(0.50, 0.49, 0.45), bay=3.7, split=2, mullion=0.24, pier=0.62, sill=1.15, head=0.75, depth=0.4, fins=0.42, fin_wide=0.5, units=0.5), door=(-275, 636), wide=10.0, deep=4.0,
+                         porch=dict(sign="材料系", ink=(0.10, 0.17, 0.34), fascia=0.95, colour=(0.33, 0.34, 0.36), surface="painted_metal")),
+    "材料實驗館": dict(storeys=5, sh=3.0, look=dict(RIBBON, bay=3.7, split=2, pier=0.7, fins=0.35, units=0.4), roof=SHEET, door=(-350, 670)),
     "合金實驗館": dict(storeys=1, sh=5.0, look=dict(wall=(0.36, 0.38, 0.38), surface="painted_metal", bay=6.0, pier=2.2, sill=2.6, head=0.8), roof=(0.20, 0.20, 0.20), door=(-440, 665)),
-    "動機化學實驗室": dict(storeys=2, sh=3.4, look=dict(RIBBON, wall=OLD_WHITE, bay=5.0, pier=1.0), roof=(0.30, 0.29, 0.28), door=(75, 670)),
-    "醫輔中心": dict(storeys=2, sh=3.2, look=dict(RIBBON, bay=4.5, pier=1.2), roof=SHEET, door=(12, 622)),
-    "加速器館": dict(storeys=2, sh=4.2, look=dict(RIBBON, bay=6.0, pier=2.2, sill=1.6), roof=SHEET, door=(-212, -190)),
-    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, bay=6.0, pier=2.0, sill=1.6), door=(-262, -206)),
-    "生物科技館": dict(storeys=6, sh=3.7, look=dict(RIBBON, wall=WARM, bay=4.4, pier=0.9), door=(-340, -55), wide=7.0),
-    "生醫工程與環境科學館": dict(storeys=4, sh=3.7, look=dict(RIBBON, bay=4.4, pier=0.9), door=(-325, -132)),
-    "同位素館": dict(storeys=2, sh=4.2, look=dict(GRID, bay=4.4, pier=2.0, sill=2.0, head=0.6), door=(-233, -160), wide=8.0, deep=4.0, letters=("原科中心同位素館", 0.42)),
-    "社團辦公室": dict(storeys=2, sh=3.0, look=dict(RIBBON, wall=OLD_WHITE, bay=4.2, pier=0.8), door=(-3, 300)),
+    "動機化學實驗室": dict(storeys=2, sh=3.4, look=dict(RIBBON, wall=OLD_WHITE, bay=5.0, split=2, pier=1.0, units=0.3), roof=(0.30, 0.29, 0.28), door=(75, 670)),
+    "醫輔中心": dict(storeys=2, sh=3.6, look=dict(wall=(0.45, 0.27, 0.215), surface="tiles", band=K.WHITE, pier_colour=(0.45, 0.27, 0.215), bay=4.6, pier=2.9, sill=1.0, head=0.7, depth=0.25, units=0.5), door=(12, 622), wide=3.0, deep=2.2,
+                 porch=dict(gable=1.1, sign="", colour=K.PALE, surface="concrete", stone=None)),
+    "加速器館": dict(storeys=2, sh=4.2, look=dict(RIBBON, bay=6.0, split=2, pier=2.2, sill=1.6, units=0.2), roof=SHEET, door=(-212, -190)),
+    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-262, -206)),
+    "生物科技館": dict(storeys=6, sh=3.7, look=dict(RIBBON, wall=(0.55, 0.55, 0.52), band=(0.46, 0.46, 0.43), bay=4.4, split=2, pier=0.7, fins=0.32, fin_wide=0.45, units=0.3), door=(-340, -55), wide=7.0),
+    "生醫工程與環境科學館": dict(storeys=4, sh=3.7, look=dict(RIBBON, surface="mosaic", bay=4.4, split=2, pier=0.9, units=0.25), door=(-325, -132)),
+    "同位素館": dict(storeys=2, sh=4.2, look=dict(GRID, surface="mosaic", bay=4.4, pier=2.0, sill=2.0, head=0.6), door=(-233, -160), wide=8.0, deep=4.0, letters=("原科中心同位素館", 0.42)),
+    "社團辦公室": dict(storeys=2, sh=3.0, look=dict(RIBBON, wall=OLD_WHITE, bay=4.2, split=2, pier=0.8, units=0.4), door=(-3, 300)),
     "莊敬樓": dict(storeys=4, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
     "自強樓": dict(storeys=4, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
-    "駐衛警察隊": dict(storeys=2, sh=3.3, look=dict(WARD, wall=K.TERRACOTTA, surface="brick"), door=(-260, 122), wide=2.6),
+    "駐衛警察隊": dict(storeys=2, sh=3.3, look=dict(WARD, wall=(0.30, 0.078, 0.045), bay=4.2, pier=1.4, units=0.3), door=(-260, 122), wide=2.6, porch=dict(sign="駐衛警察隊", ink=K.GOLD)),
     "電工房": dict(storeys=2, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
     "藝術工坊": dict(storeys=1, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
     "陶藝教室": dict(storeys=1, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
@@ -45,9 +54,9 @@ TABLE: dict[str, dict] = {
     "學齋": dict(storeys=8, sh=3.2, look=dict(WARD, wall=(0.42, 0.39, 0.35)), door=(-108, -48), wide=5.0),
     "鴻齋": dict(storeys=9, sh=3.2, look=dict(WARD, wall=(0.42, 0.36, 0.32)), door=(-50, 24), wide=3.0),
     "碩齋": dict(storeys=7, sh=3.2, look=dict(WARD, wall=K.WHITE), door=(230, 95), wide=5.0),
-    "新齋": dict(storeys=5, sh=3.3, look=dict(WARD, wall=(0.36, 0.26, 0.21), surface="brick"), door=(-155, 112), wide=5.0),
-    "仁齋": dict(storeys=4, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0, pier=1.0), door=(150, 116), wide=4.0),
-    "實齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0, pier=1.0), door=(70, 118), wide=4.0),
+    "新齋": dict(storeys=5, sh=3.3, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-155, 112), wide=5.0),
+    "仁齋": dict(storeys=4, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(150, 116), wide=4.0),
+    "實齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(70, 118), wide=4.0),
     "實齋交誼廳": dict(storeys=2, sh=3.4, look=dict(WARD, wall=OLD_WHITE, bay=4.0, pier=0.8), door=(18, 104), wide=4.0, up=1),
     "信齋A": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 60), wide=3.4),
     "信齋B": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 50), wide=3.4),
@@ -59,26 +68,77 @@ TABLE: dict[str, dict] = {
     "善齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-80, 170), wide=3.0),
     "明齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-100, 244), wide=3.4),
     "平齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4),
-    "雅齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.36, 0.26, 0.21), surface="brick"), door=(-262, 220), wide=4.0),
+    "雅齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-262, 220), wide=4.0),
     "靜齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 236), wide=4.0),
     "慧齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 150), wide=4.0),
     "文齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.42, 0.38)), door=(-350, 170), wide=4.0),
 }
 
 
+PLAIN = "worldgen:plain"  # marks the houses that ordinary() dresses
+
+
+@lru_cache(4)
+def surveyed(folder: Path) -> dict:
+    return json.loads((folder / "surveyed.json").read_text("utf-8"))
+
+
+def storeys_of(height: float) -> int:
+    return max(1, round((height - 0.7) / 3.2))
+
+
+def height_of(folder: Path, spot) -> float | None:
+    """Height that the survey gives for the house around a place in campus metres."""
+    known = np.array(surveyed(folder)["heights"])
+    away = np.hypot(*(known[:, :2] - spot).T)
+    return float(known[away.argmin(), 2]) if away.min() < 6 else None
+
+
+def ordinary(shape: Polygon, height: float, walls: str = "R") -> dict:
+    """Storeys and look of a house that nobody has described. walls is the code of the topographic map: R concrete, B brick, M sheet metal."""
+    x, y = shape.centroid.coords[0]
+    dice = np.random.default_rng([int(abs(x) * 10), int(abs(y) * 10)])
+    pick = lambda options: options[int(dice.integers(len(options)))]
+    levels = storeys_of(height)
+    small = dict(corner=0.5, bay=2.7) if shape.area < 60 else {}
+    if walls in "MT":
+        look = dict(wall=pick([(0.36, 0.38, 0.38), (0.20, 0.29, 0.26), (0.42, 0.42, 0.40)]), surface="painted_metal", bay=5.0, pier=2.6, sill=1.3, head=0.9, depth=0.15, parapet=0.15)
+        roof = pick([SHEET, (0.10, 0.17, 0.14), (0.20, 0.20, 0.20)])
+    elif walls == "B" and levels == 1:
+        look, roof = dict(WARD, wall=pick([K.BRICK, OLD_WHITE, (0.40, 0.31, 0.24)]), bay=3.2, parapet=0.3, split=1), pick([RED_ROOF, (0.16, 0.155, 0.15)])
+        look["surface"] = "brick" if look["wall"] == K.BRICK else "plaster"
+    elif shape.area > 450:
+        look, roof = dict(RIBBON, wall=pick([OLD_WHITE, WARM, K.WHITE]), surface=pick(["plaster", "mosaic", "tiles"]), bay=4.6, split=2, pier=0.9, units=0.25), K.ROOF
+    else:
+        look, roof = dict(WARD, wall=pick([OLD_WHITE, (0.44, 0.40, 0.34), (0.40, 0.31, 0.24), WARM, K.WHITE]), surface=pick(["plaster", "mosaic", "tiles"]), bay=3.0 if shape.area < 160 else 3.4, split=1 if shape.area < 160 else 2), pick([K.ROOF, (0.30, 0.29, 0.28), (0.33, 0.27, 0.23)])
+    return dict(storeys=levels, sh=float(np.clip((height - 0.7) / levels, 2.9, 4.8)), look=look | small, roof=roof)
+
+
+def others(m: K.Campus, features: list[dict], owned, use, folder: Path) -> None:
+    """The houses without a name, and those that only the survey shows. use(name, tags, shape, storeys, walls) tells what they are for."""
+    walls = [m.shape(f) for f in features if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 3 and np.abs(m.points(f)).max() < 1500]
+    houses = [(f["tags"], m.shape(f), height_of(folder, m.shape(f).centroid.coords[0]), "R") for f in features if owned(f) and f["tags"].get(PLAIN)]
+    known = union_all(walls)
+    for entry in surveyed(folder)["houses"]:
+        shape = Polygon(entry["ring"])
+        if known.intersection(shape).area < 0.25 * shape.area:  # else the map has learned of it
+            houses.append(({}, shape, entry["height"], entry["walls"]))
+    for tags, shape, height, code in houses:
+        given = str(tags.get("building:levels", ""))
+        spec = ordinary(shape, height or 0.7 + 3.3 * (int(given) if given.isdigit() else 1), code)
+        name = tags.get("name", "")
+        label, kind, own = use(name, tags, shape, spec["storeys"], code)
+        with m.house(label, shape, kind, **own):
+            raise_block(m, shape, spec, name)
+
+
 def raise_block(m: K.Campus, shape: Polygon, spec: dict, name: str) -> tuple[float, float]:
-    """A building from the table, with a stair head on its roof and its entrance."""
+    """A building from the table with its entrance."""
     base, top = K.block(m, shape, spec["storeys"], spec["sh"], roof=spec.get("roof", K.ROOF), **spec["look"])
     wall, surface = spec["look"].get("wall", K.WHITE), spec["look"].get("surface", "plaster")
-    inner = shape.buffer(-3.0)
-    if not inner.is_empty and shape.area > 300 and spec["storeys"] > 2:
-        part = max(getattr(inner, "geoms", [inner]), key=lambda p: p.area)
-        x, y = part.representative_point().coords[0]
-        box = Polygon(K.rect(x, y, 6.5, 5.0, 0)).intersection(inner)
-        if box.geom_type == "Polygon" and box.area > 8:
-            K.slab(m, box, top, top + 3.4, surface, wall)
     if "door" in spec:
-        place, heading, z = K.entrance(m, shape, *spec["door"], base, spec["sh"], spec.get("wide", 4.0), spec.get("deep", 2.6), min(3.2, spec["sh"] - 0.2), wall, surface, up=spec.get("up", 0))
+        options = dict(colour=wall, surface=surface, up=spec.get("up", 0)) | spec.get("porch", {})
+        place, heading, z = K.entrance(m, shape, *spec["door"], base, spec["sh"], spec.get("wide", 4.0), spec.get("deep", 2.6), min(3.2, spec["sh"] - 0.2), **options)
         words, size = spec.get("letters", (name, 0.0))
         if size:
             K.write(m, words, (*(place + 0.08 * K.outward(heading) + 0.62 * spec.get("wide", 4.0) * K.rightward(heading)), z + 5.6), heading, size, surface="gold", colour=K.GOLD, font="kai", vertical=True)

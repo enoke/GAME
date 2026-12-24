@@ -27,16 +27,17 @@ def outlines(text: str, font: str = "hei") -> tuple:
     ink = (np.asarray(sheet) > 127).astype(np.uint8)
     height = sheet.size[1]
     place = (1 / PIXELS, 0, -4 / PIXELS, 0, -1 / PIXELS, (height - 4) / PIXELS)
-    parts = [shape(s).simplify(0.7 / PIXELS) for s, _ in features.shapes(ink, mask=ink > 0, connectivity=4, transform=place)]
+    parts = [shape(s).simplify(1.2 / PIXELS) for s, _ in features.shapes(ink, mask=ink > 0, connectivity=4, transform=place)]  # with less every step of the pixels stays a corner
     return tuple(p for p in parts if p.is_valid and p.area > 1e-5), (right - left) / PIXELS
 
 
 def write(mesh: Mesh, text: str, foot, heading: float, size: float, depth: float = 0.05, surface: str = "painted_metal", colour=(0.8, 0.8, 0.8),
-          font: str = "hei", align: str = "centre", vertical: bool = False, lean: float = 0.0) -> None:
+          font: str = "hei", align: str = "centre", vertical: bool = False, lean: float = 0.0, climb: bool = False) -> None:
     """Letters on an upright wall.
 
     foot is (x, y, z) of the lower edge at the alignment point, heading the compass direction the letters face,
     size the height of a letter in metres. vertical stacks the letters downwards from foot. lean tips them back, in degrees.
+    climb turns the whole line on its side, so that it reads upwards.
     """
     from shapely import constrained_delaunay_triangles
     from shapely.geometry.polygon import orient
@@ -51,6 +52,8 @@ def write(mesh: Mesh, text: str, foot, heading: float, size: float, depth: float
     out = np.array([np.sin(a) * np.cos(tip), np.cos(a) * np.cos(tip), np.sin(tip)])
     right = np.array([-np.cos(a), np.sin(a), 0.0])  # as seen by somebody who reads the sign
     up = np.array([-np.sin(a) * np.sin(tip), -np.cos(a) * np.sin(tip), np.cos(tip)])
+    if climb:
+        right, up = up, -right
     base = np.asarray(foot, float)
     lift = lambda p, d: base + ((p[:, :1] + start) * right + p[:, 1:2] * up) * size + out * d
     for part in parts:

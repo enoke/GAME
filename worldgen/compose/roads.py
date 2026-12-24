@@ -14,11 +14,12 @@ from .ground import ROAD_WIDTH, road_width
 from .terrain import _along, sample
 
 # What the shader draws on a strip.
-LANE, STREET, AVENUE, ONEWAY, TRACK, SIDEWALK = range(6)
+LANE, STREET, AVENUE, ONEWAY, TRACK, SIDEWALK, CAMPUS = range(7)
 WIDE_ENOUGH = 3.5
 STEP = 4.0
 LIFT = 0.05
 PAVEMENT, KERB = 2.4, 0.13  # width and height of a pavement for walkers
+STONE = 0.18  # width of a kerb without a pavement
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
 CROSSED = {"trunk", "primary", "secondary", "tertiary", "residential", "unclassified"}
 
@@ -28,6 +29,8 @@ def _style(item: dict, width: float) -> int:
         return TRACK
     if item["tags"].get("oneway") == "yes" or item["type"] in ("motorway", "trunk"):
         return ONEWAY if width >= 6 else LANE
+    if item["type"] == "service" and width >= 5.5 and "name" in item["tags"]:
+        return CAMPUS  # wide enough for two cars and with a name: the roads inside of universities, parks and works
     if width >= 11:
         return AVENUE
     return STREET if width >= 6 and item["type"] not in ("service", "track") else LANE
@@ -104,6 +107,7 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
     halves = np.array([r["width"] / 2 for r in roads])
     for number, road in enumerate(roads):
         item, line, run, side, width, away = (road[k] for k in ("item", "line", "run", "side", "width", "away"))
+        kind = _style(item, width)
         middle = (line[1:] + line[:-1]) / 2
         i = np.nonzero((np.abs(middle) < limit).all(1))[0]
         if wet is not None and len(i):
@@ -116,22 +120,23 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
         edges = np.maximum(left, z[1]) + LIFT, np.maximum(crown, (z[1] + z[3]) / 2) + LIFT + 0.02, np.maximum(right, z[3]) + LIFT
         n = len(line)
         strip([np.column_stack([line + side * s, e]) for s, e in zip((width / 2, 0, -width / 2), edges)], (-width / 2, 0.0, width / 2), run,
-              np.column_stack([np.full(n, width), np.clip(away, -9, 99), np.full(n, _style(item, width)), np.full(n, float(item["type"] in CROSSED))]), i)
-        if item["kind"] == "railway" or width < 9 or item["type"] not in CROSSED or urban is None:
+              np.column_stack([np.full(n, width), np.clip(away, -9, 99), np.full(n, kind), np.full(n, float(item["type"] in CROSSED or kind == CAMPUS))]), i)
+        if urban is None or not (kind == CAMPUS or width >= 9 and item["type"] in CROSSED):
             continue
+        broad = STONE if kind == CAMPUS else PAVEMENT
         for hand, edge in ((1, edges[0]), (-1, edges[2])):
-            walk = line + side * hand * (width / 2 + PAVEMENT / 2)
-            free = (away > 0.5) & (urban[cell(walk)] > 0.2)
+            walk = line + side * hand * (width / 2 + broad / 2)
+            free = (away > 0.5) & (urban[cell(walk)] > (-1.0 if kind == CAMPUS else 0.2))
             spot, other = paved.query(shapely.points(walk), predicate="dwithin", distance=12.0)
-            gap = shapely.distance(shapely.points(walk[spot]), paved.geometries[other]) - halves[other] - PAVEMENT / 2
+            gap = shapely.distance(shapely.points(walk[spot]), paved.geometries[other]) - halves[other] - broad / 2
             free[spot[(gap < -0.1) & (other != number)]] = False
             j = i[free[i] & free[i + 1]]
             if not len(j):
                 continue
-            outer = line + side * hand * (width / 2 + PAVEMENT)
+            outer = line + side * hand * (width / 2 + broad)
             low = np.maximum(sample(height, grid, outer[:, 0], outer[:, 1]), edge - 0.4) + LIFT
-            rows = [(0.0, edge - 0.02), (0.02, edge + KERB), (PAVEMENT, np.maximum(low, edge) + KERB), (PAVEMENT + 0.05, low - 0.3)]
-            strip([np.column_stack([line + side * hand * (width / 2 + s), e]) for s, e in rows], [s for s, _ in rows], run, np.column_stack([np.full(n, PAVEMENT), np.clip(away, -9, 99), np.full(n, SIDEWALK), np.zeros(n)]), j)
+            rows = [(0.0, edge - 0.02), (0.02, edge + KERB), (broad, (edge if kind == CAMPUS else np.maximum(low, edge)) + KERB), (broad + 0.02 if kind == CAMPUS else broad + 0.05, low - 0.3)]
+            strip([np.column_stack([line + side * hand * (width / 2 + s), e]) for s, e in rows], [s for s, _ in rows], run, np.column_stack([np.full(n, broad), np.clip(away, -9, 99), np.full(n, SIDEWALK), np.zeros(n)]), j)
     if not count:
         return None
     data = {k: np.concatenate(v) for k, v in parts.items()}

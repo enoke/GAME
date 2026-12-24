@@ -8,11 +8,13 @@ from shapely.geometry import Polygon
 
 from worldgen.geo import LocalFrame
 from worldgen.landmarks import TREES, nycu
+from worldgen.landmarks.nthu import kit as K
 from worldgen.landmarks.nycu import blocks, gates, grounds, library, office, sports
 from worldgen.landmarks.nycu import parts as P
 from worldgen.mesh import Mesh
 
 GROUND = 80.0
+FLOOR = GROUND + K.CUT  # On a graded site the terrain stops below the finished floor.
 
 
 def level(x, y):
@@ -21,6 +23,11 @@ def level(x, y):
 
 def slope(x, y):
     return GROUND + 0.05 * np.asarray(x, float)
+
+
+def campus(ground):
+    """An empty campus whose metres are those of the scene."""
+    return K.Campus(LocalFrame(*K.ORIGIN), ground)
 
 
 def item(kind, type_, ring, shape="area", **tags):
@@ -65,7 +72,7 @@ def named(world, name):
 
 
 def test_replaces_only_what_stands_on_this_campus(world):
-    assert {f["tags"]["name"] for f in world if nycu.replaces(f)} == {"浩然圖書資訊中心", "體育館", "綜合球館", "北大門", "科學三館"}
+    assert {f["tags"]["name"] for f in world if nycu.replaces(f)} == {"浩然圖書資訊中心", "體育館", "綜合球館", "北大門", "科學三館", "奈米電子研究大樓"}
     here, elsewhere = named(world, "體育館")
     assert nycu.replaces(here) and not nycu.replaces(elsewhere)
 
@@ -75,26 +82,25 @@ def test_amend_twice_changes_nothing(world):
     nycu.amend(again)
     assert again == world
     assert named(world, "科學三館")[0]["tags"]["building:levels"] == "9"  # what the map knows stays
-    assert named(world, "奈米電子研究大樓")[0]["tags"]["building:levels"] == "5"
 
 
 def test_library_has_eight_storeys_over_the_map_outline():
-    shape, m = Polygon(rect(0, 0, 54, 105)), Mesh()
+    shape, m = Polygon(rect(0, 0, 54, 105)), campus(level)
     top = library.build(m, shape, level)
-    assert top - GROUND == pytest.approx(8 * 3.9)
+    assert top - FLOOR == pytest.approx(8 * 3.9)
     low, high = m.bounds()
     assert high[2] < top + 6 and high[0] - low[0] < 54 + 25
 
 
 def test_heights_of_the_sports_halls():
     shape = Polygon(rect(0, 0, 59, 48))
-    assert 11 < sports.gymnasium(Mesh(), shape, level) - GROUND < 15
-    assert 13 < sports.arena(Mesh(), shape, level) - GROUND < 17
+    assert 11 < sports.gymnasium(campus(level), shape, level) - GROUND < 15
+    assert 13 < sports.arena(campus(level), shape, level) - GROUND < 17
 
 
 @pytest.mark.parametrize("model", [library.build, sports.gymnasium, sports.arena])
 def test_foundations_reach_below_a_slope(model):
-    m = Mesh()
+    m = campus(slope)
     shape = Polygon(rect(0, 0, 54, 105))
     model(m, shape, slope)
     points = np.concatenate([v for parts in m.groups.values() for v, _, _ in parts])
@@ -121,9 +127,9 @@ def test_budget(whole):
 
 
 def test_clock_tower_rises_above_the_low_office():
-    m = Mesh()
+    m = campus(level)
     top = office.build(m, Polygon(rect(0, 0, 53, 25)), level)
-    assert top - GROUND == pytest.approx(21) and m.bounds()[1][2] == pytest.approx(top, abs=0.2)
+    assert top - FLOOR == pytest.approx(21) and m.bounds()[1][2] == pytest.approx(top, abs=0.2)
 
 
 def test_name_wall_stands_in_the_ground_and_carries_letters():
@@ -144,7 +150,7 @@ def test_infield_lies_on_the_grass():
 
 
 def test_courts_lie_on_a_hard_floor_added_once(world):
-    floors = [f for f in world if grounds.FLOOR in f["tags"]]
+    floors = [f for f in world if f["tags"].get(grounds.FLOOR, nycu.NAME) != nycu.NAME]  # without those under the houses
     assert {f["tags"][grounds.FLOOR] for f in floors} == {"籃球場A  &  排球場", "操場"}
     pitch = Polygon(rect(-289, -262, 71, 101)).buffer(-1)
     assert all(not f["holes"] and Polygon(f["points"]).intersection(pitch).area < 1 for f in floors)  # the football pitch stays grass
@@ -155,5 +161,5 @@ def test_courts_lie_on_a_hard_floor_added_once(world):
 
 
 def test_teaching_blocks_have_the_storeys_of_the_map():
-    m = Mesh()
-    assert blocks.builder("科學三館")(m, Polygon(rect(0, 0, 60, 40)), level) - GROUND == pytest.approx(9 * blocks.STOREY)
+    m = campus(level)
+    assert blocks.builder("科學三館")(m, Polygon(rect(0, 0, 60, 40)), level) - FLOOR == pytest.approx(9 * blocks.STOREY)

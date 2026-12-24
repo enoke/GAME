@@ -1,4 +1,4 @@
-"""Sports grounds: running track with its stands, baseball, basketball, volleyball and tennis courts, and lamps along the main road.
+"""Sports grounds: running track with its stands, baseball, basketball, volleyball and tennis courts, and the outdoor stairs.
 
 Outlines were read from the aerial photograph of 2024. Courts have their official sizes; heights are estimated.
 """
@@ -20,8 +20,6 @@ TENNIS, TENNIS_TURN = [(-487.8, 630.1), (-473.1, 633.2), (-458.5, 636.8), (-443.
 TENNIS_FLOOR = [(-499.5, 648.0), (-440.0, 660.5), (-435.0, 630.0), (-446.0, 621.0), (-494.0, 612.5)]
 VOLLEY, VOLLEY_FLOOR = [(-363.9, 350.0), (-363.9, 365.0), (-363.9, 380.0)], (-378.5, 339.0, -350.7, 390.8)
 STANDS = [(-388.0, 430.0, 489.0), (-385.2, 333.0, 387.0)]  # x of the middle, first and last y
-STREETS = {"清華大道", "載物路", "厚德路", "齋群一路", "齋群二路", "自強路", "環南路", "學思路", "行勝路", "風雲路", "西院路"}
-GATE = (243.0, 658.0)  # the lanes there are wider than the map tells, so no lamps
 TRIBUNE = (-387.0, 408.0, 24.0, 10.0)
 
 
@@ -286,35 +284,7 @@ def flights(m: K.Campus, features: list[dict], campus: Polygon) -> None:
             K.posts(m, rail, z[::8], 2.2, 0.05, 0.95, "painted_metal", K.STEEL, sink=0.4)
 
 
-def road_lamps(m: K.Campus, features: list[dict]) -> None:
-    """Lamps on both sides of the main roads of the campus. Their places are not on the map; the spacing is estimated."""
-    built = [m.shape(f) for f in features if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 3 and np.hypot(*(m.points(f).mean(axis=0) - (-170, 130))) < 900]
-    roads = [LineString(m.points(f)) for f in features if f["kind"] == "highway" and f["shape"] == "line" and f["type"] in ("service", "residential", "tertiary", "unclassified") and np.hypot(*(m.points(f).mean(axis=0) - (-170, 130))) < 900]
-    from shapely import STRtree
-    houses, ways = STRtree(built), STRtree(roads)
-    places, headings = [], []
-    for f in features:
-        if f["kind"] != "highway" or f["shape"] != "line" or f["type"] != "service" or f["tags"].get("name") not in STREETS:
-            continue
-        line = K.along(m.points(f), 1.0)
-        side = K.sideways(line)
-        for n, i in enumerate(range(12, len(line) - 6, 28)):
-            s = 1 if n % 2 else -1
-            p = line[i] + side[i] * s * 3.4
-            spot = Point(p)
-            if len(houses.query(spot.buffer(1.5), predicate="intersects")) or any(roads[k].distance(spot) < 2.9 for k in ways.query(spot.buffer(3))):
-                continue
-            if any(np.hypot(*(p - q[:2])) < 15 for q in places) or np.hypot(*(p - GATE)) < 32:
-                continue
-            to = -side[i] * s
-            places.append((*p, m.at(*p) - 0.1))
-            headings.append(np.degrees(np.arctan2(to[0], to[1])))
-    if places:
-        m.stamp(K.lamp_post(6.0, 1.4), places, headings)
-
-
 def build(m: K.Campus, features: list[dict], campus: Polygon) -> None:
     flights(m, features, campus)
     for make in (track, stands, basketball, tennis, volleyball, baseball):
         make(m)
-    road_lamps(m, features)

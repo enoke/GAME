@@ -3,7 +3,7 @@ extends Node3D
 const KEYS := {
 	"forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT],
 	"run": [KEY_SHIFT], "jump": [KEY_SPACE], "sink": [KEY_CTRL], "fly": [KEY_F], "places": [KEY_TAB], "release": [KEY_ESCAPE],
-	"earlier": [KEY_Q], "later": [KEY_E], "month_back": [KEY_Z], "month_on": [KEY_X], "darker": [KEY_MINUS, KEY_KP_SUBTRACT], "brighter": [KEY_EQUAL, KEY_KP_ADD], "daylight_reset": [KEY_R], "weather": [KEY_C], "quality": [KEY_V],
+	"earlier": [KEY_Q], "later": [KEY_E], "month_back": [KEY_Z], "month_on": [KEY_X], "darker": [KEY_MINUS, KEY_KP_SUBTRACT], "brighter": [KEY_EQUAL, KEY_KP_ADD], "daylight_reset": [KEY_R], "weather": [KEY_C], "quality": [KEY_V], "photograph": [KEY_P],
 }
 
 var world: World
@@ -13,6 +13,10 @@ var title := Label.new()
 var status := Label.new()
 var places := ItemList.new()
 var air := AudioStreamPlayer.new()
+var lens := Lens.new()
+var photograph := Photograph.new()
+var note := Label.new()  ## a short line at the lower edge
+var album := OS.get_system_dir(OS.SYSTEM_DIR_PICTURES).path_join("世界風景")
 var _heading := ["", ""]
 
 
@@ -20,7 +24,12 @@ func _ready() -> void:
 	_add_keys()
 	add_child(daylight)
 	Quality.apply(get_viewport(), daylight)
+	Lens.scatter(daylight.look)
 	add_child(player)
+	add_child(lens)
+	photograph.player = player
+	photograph.daylight = daylight
+	add_child(photograph)
 	air.stream = Murmur.loop("wind")
 	air.volume_db = -60.0
 	add_child(air)
@@ -67,6 +76,7 @@ func travel(scene: String, place := "") -> bool:
 			spawn = entry
 	world.follow(Vector3(spawn.x, 0, -spawn.y), true)
 	player.world = world
+	daylight.shade.ground = world.ground
 	daylight.arrive(package.info.lat)
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	world.follow(player.position, true)
@@ -100,12 +110,15 @@ func _add_keys() -> void:
 func _add_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	for label: Label in [title, status]:
+	for label: Label in [title, status, note]:
 		label.add_theme_font_size_override("font_size", 20)
 		label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
 		layer.add_child(label)
 	title.position = Vector2(24, 18)
 	status.position = Vector2(24, 82)
+	note.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 24)
+	note.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	places.position = Vector2(24, 230)
 	places.custom_minimum_size = Vector2(460, 320)
 	places.visible = false
@@ -145,6 +158,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		daylight.change_weather()
 	elif event.is_action_pressed("quality"):
 		Quality.next(get_viewport(), daylight)
+	elif event.is_action_pressed("photograph"):
+		_take_photograph()
 	elif event.is_action_pressed("release"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -161,7 +176,39 @@ func _physics_process(_delta: float) -> void:
 		var spot := player.camera.global_position
 		var level := world.ground(spot.x, spot.z)
 		daylight.seen_from(spot.y, level)
+		daylight.indoors = not world.indoors.here.is_empty()
 		_blow(spot, level)
+
+
+## Twice as fine as the screen, saved with place, date and time in its name.
+func _take_photograph() -> void:
+	if photograph.busy or world == null or player.world == null:
+		return
+	_say("拍照中，請稍候…", 60.0)
+	var picture := await photograph.take(get_viewport().size * 2)
+	DirAccess.make_dir_recursive_absolute(album)
+	var now := Time.get_datetime_string_from_system(false, true).replace(":", ".")
+	var file := album.path_join("%s %s.jpg" % [_whereabouts().validate_filename(), now])
+	_say("已存到 " + file if picture.save_jpg(file, 0.95) == OK else "照片存不進 " + album, 5.0)
+
+
+func _whereabouts() -> String:
+	var name: String = world.package.info.name
+	var nearest := 1000.0
+	var found := ""
+	for entry: Dictionary in world.package.info.get("places", []):
+		var away := Vector2(entry.x, -entry.y).distance_to(Vector2(player.position.x, player.position.z))
+		if away < nearest:
+			nearest = away
+			found = " " + str(entry.name)
+	return name + found
+
+
+func _say(text: String, seconds: float) -> void:
+	note.text = text
+	await get_tree().create_timer(seconds, true, false, true).timeout
+	if note.text == text:
+		note.text = ""
 
 
 ## The wind grows with the height above the ground and above the sea, and with the speed of the flight.
@@ -184,5 +231,5 @@ func _process(delta: float) -> void:
 		var mode := ("快速飛行" if player.running else "飛行") if player.flying else ("跑步" if player.running else "步行")
 		var inside := world.indoors.where()
 		title.text = "%s\n%s" % [_heading[0], inside if inside != "" else _heading[1]]
-		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   C 天氣   －、＝ 亮度   R 還原光線   V 畫質：%s\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
-			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe(), Quality.NAMES[Quality.level]]
+		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   C 天氣   －、＝ 亮度   R 還原光線   V 畫質：%s\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開\nP 拍照   按住滑鼠右鍵轉滾輪 換焦距：%d mm" % [
+			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe(), Quality.NAMES[Quality.level], roundi(player.focal_length())]

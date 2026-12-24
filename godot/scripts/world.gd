@@ -9,11 +9,14 @@ var terrain: Terrain3D
 var models: Models
 var lakes: Lakes
 var streams: Streams
+var streets: Streets
 var trees: Trees
 var cover: GroundCover
+var rock_look := {}  # what stones need to look like the walls, see rock_skin.gdshaderinc
 var indoors: Indoors
 var backdrop: ShaderMaterial
 var _far: Image
+var _borders: ImageTexture
 
 
 func build(source: ScenePackage) -> bool:
@@ -35,6 +38,11 @@ func build(source: ScenePackage) -> bool:
 		var picture := package.picture(package.info.ground.far_colour)
 		picture.generate_mipmaps()
 		streams.build(package, ImageTexture.create_from_image(far), ImageTexture.create_from_image(picture))
+	if package.info.has("streets"):
+		streets = Streets.new()
+		add_child(streets)
+		streets.put(streets.read(LandFile.open(package.folder.path_join(package.info.streets.file))), streets)
+		_draw_borders(package.picture(package.info.streets.borders))
 	models = Models.new()
 	add_child(models)
 	models.build(package)
@@ -56,7 +64,7 @@ func build(source: ScenePackage) -> bool:
 	if package.info.has("ground"):
 		cover = GroundCover.new()
 		add_child(cover)
-		cover.build(terrain, package.info.ground.materials, absf(package.info.lat) < 38.0)
+		cover.build(terrain, package.info.ground.materials, package.info.lat, package.info.lon, rock_look)
 	return true
 
 
@@ -68,6 +76,8 @@ func follow(spot: Vector3, at_once := false) -> void:
 	trees.solidify(spot)
 	if streams != null:
 		streams.follow(spot)
+	if streets != null:
+		streets.follow(spot)
 	if cover != null:
 		cover.follow(spot, ground(spot.x, spot.z))
 
@@ -121,6 +131,7 @@ func _build_terrain(near: Image) -> void:
 
 
 func _make_terrain(ground: Dictionary, spacing: float) -> void:
+	RenderingServer.global_shader_parameter_set("land_borders_half", 0.0)
 	terrain = Terrain3D.new()
 	terrain.name = "Terrain"
 	terrain.free_editor_textures = false
@@ -131,35 +142,97 @@ func _make_terrain(ground: Dictionary, spacing: float) -> void:
 	terrain.region_size = Terrain3D.SIZE_1024  # once more: before it is in the tree, it only takes this for maps that are imported
 	terrain.material.world_background = Terrain3DMaterial.NONE
 	terrain.material.auto_shader_enabled = ground.is_empty()
-	# Project from the side on cliffs, otherwise the pattern stretches.
-	terrain.material.projection_enabled = true
-	terrain.material.dual_scaling_enabled = true
-	terrain.material.macro_variation_enabled = true
-	terrain.material.set_shader_param("auto_slope", 1.6)
-	terrain.material.set_shader_param("blend_sharpness", 0.9)
 	if ground.is_empty():
 		# A package from before the ground analysis: grass on flat land, rock on slopes.
-		terrain.assets.set_texture_asset(0, _texture("Rock", "rock", 0.11))
-		terrain.assets.set_texture_asset(1, _texture("Grass", "grass", 0.25))
+		terrain.material.projection_enabled = true
+		terrain.material.set_shader_param("auto_slope", 1.6)
+		terrain.assets.set_texture_asset(0, _texture("rock"))
+		terrain.assets.set_texture_asset(1, _texture("grass"))
 		return
-	for i in ground.materials.size():
-		var material: Dictionary = ground.materials[i]
-		var asset := _texture(material.key, material.get("texture", material.key), 1.0 / float(material.tile))
-		var factor: Array = material.factor
-		# The plugin takes this for a screen colour and makes it linear. The factor is linear already.
-		asset.albedo_color = Color(factor[0], factor[1], factor[2]).linear_to_srgb()
-		terrain.assets.set_texture_asset(i, asset)
+	_lay_materials(ground.materials)
 
 
-func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureAsset:
+## Tells the shader of the ground which picture each material has and how it lies. Its mate takes the place 16 further on.
+func _lay_materials(materials: Array) -> void:
+	var known := {}
+	for entry: Dictionary in JSON.parse_string(FileAccess.get_file_as_string("res://assets/terrain/materials.json")):
+		if entry.folder == "terrain":
+			known[entry.key] = entry
+	var pictures: Array[String] = []
+	var number := func(entry: Dictionary) -> int:
+		var file: String = entry.texture if entry.texture != "" else entry.key
+		if not pictures.has(file):
+			pictures.append(file)
+		return pictures.find(file)
+	var paint := []
+	var skin := []
+	var habit := []
+	for i in 32:
+		paint.append(Vector4.ZERO)
+		skin.append(Vector4(0, 1, 0, 0))
+		habit.append(Vector4(-1, 0, 0, 0))
+	var factors := {}
+	for material: Dictionary in materials:
+		factors[material.key] = material.factor
+	var keys := factors.keys()
+	for i in materials.size():
+		var about: Dictionary = known[materials[i].get("texture", materials[i].key)]
+		var factor: Array = materials[i].factor
+		# The neutral pictures have this average brightness.
+		paint[i] = Vector4(factor[0] * 0.30, factor[1] * 0.30, factor[2] * 0.30, about.alive)
+		skin[i] = Vector4(number.call(about), 1.0 / about.tile, about.relief, about.gaps)
+		if about.mate != "":
+			var mate: Dictionary = known[about.mate]
+			factor = factors.get(about.mate, factor)
+			paint[i + 16] = Vector4(factor[0] * 0.30, factor[1] * 0.30, factor[2] * 0.30, mate.alive)
+			skin[i + 16] = Vector4(number.call(mate), 1.0 / mate.tile, mate.relief, mate.gaps)
+		habit[i] = Vector4(i + 16 if about.mate != "" else -1, about.share, about.damp, about.laid)
+	var air := PackedInt32Array()
+	for key: String in ["hill", "meadow", "cliff"]:
+		air.append(number.call(known[key]))
+	for i in pictures.size():
+		terrain.assets.set_texture_asset(i, _texture(pictures[i]))
+	var shader := Shader.new()  # the plugin hands on the bare text, so what it includes has to be put in by hand
+	var code := FileAccess.get_file_as_string("res://shaders/ground.gdshader")
+	for part: String in ["ground_look", "shade", "fallen"]:
+		code = code.replace("#include \"%s.gdshaderinc\"" % part, FileAccess.get_file_as_string("res://shaders/%s.gdshaderinc" % part))
+	shader.code = code
+	terrain.material.shader_override = shader
+	terrain.material.shader_override_enabled = true
+	terrain.material.set_shader_param("paint", paint)
+	terrain.material.set_shader_param("skin", skin)
+	terrain.material.set_shader_param("habit", habit)
+	terrain.material.set_shader_param("aerial", air)
+	terrain.material.set_shader_param("rock", keys.find("rock"))
+	terrain.material.set_shader_param("moss", keys.find("moss"))
+	terrain.material.set_shader_param("soil", keys.find("soil"))
+	terrain.material.set_shader_param("litter", keys.find("forest"))
+	terrain.material.set_shader_param("litter_pictures", load("res://assets/terrain/turf.png"))
+	var green: Vector4 = paint[keys.find("moss")]
+	var cushions := smoothstep(0.95, 1.08, green.y / green.x)  # not in dry country
+	terrain.material.set_shader_param("cushions", cushions)
+	var stone: Dictionary = known["rock"]
+	rock_look = {"wall": Vector4(number.call(stone), number.call(known.get(stone.mate, stone)), air[2], stone.tile), "cushions": cushions}
+
+
+## A map of how far every place is from the edges of paths and from walls, for the ground and for what grows on it.
+## One pixel is a metre.
+func _draw_borders(picture: Image, middle := Vector2.ZERO) -> void:
+	picture.convert(Image.FORMAT_RG8)
+	if _borders != null and Vector2i(_borders.get_size()) == picture.get_size():
+		_borders.update(picture)
+	else:
+		_borders = ImageTexture.create_from_image(picture)
+	RenderingServer.global_shader_parameter_set("land_borders", _borders)
+	RenderingServer.global_shader_parameter_set("land_borders_middle", middle)
+	RenderingServer.global_shader_parameter_set("land_borders_half", picture.get_width() / 2.0)
+
+
+func _texture(file: String) -> Terrain3DTextureAsset:
 	var asset := Terrain3DTextureAsset.new()
-	asset.name = label
+	asset.name = file
 	asset.albedo_texture = load("res://assets/terrain/%s_alb_ht.png" % file)
 	asset.normal_texture = load("res://assets/terrain/%s_nrm_rgh.png" % file)
-	asset.uv_scale = uv_scale
-	# Turn and shift the repeats, so the pattern does not show from far away.
-	asset.detiling_rotation = 0.08
-	asset.detiling_shift = 0.25
 	return asset
 
 

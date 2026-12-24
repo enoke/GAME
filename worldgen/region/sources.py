@@ -8,7 +8,7 @@ import numpy as np
 
 from .. import cache
 from ..geo import Grid
-from ..sources import elevation, elevation_taiwan, houses_taiwan, landcover, raster
+from ..sources import canopy, elevation, elevation_taiwan, houses_taiwan, landcover, raster
 from . import SIDE, WIDE_HALF, WIDE_SIZE, WIDE_SPACING, Region
 
 
@@ -23,6 +23,7 @@ def _files(region: Region) -> dict[str, object]:
 def download(region: Region, log=print) -> None:
     bounds = region.frame.bounds(WIDE_HALF + 1000)
     jobs = {f"{path.name[:44]}": lambda u=url, p=path: raster.copy(u, bounds, p) for url, path in _files(region).items()}
+    jobs |= {f"canopy_{name}.tif": lambda n=name: canopy.copy(n, bounds, region.work / "sources" / f"canopy_{n}.tif") for name in canopy.squares(bounds)}
     if elevation_taiwan.covers(region.lat, region.lon):
         jobs["內政部 DTM 20 m"] = lambda: elevation_taiwan.keep(bounds, region.work / "sources" / "dtm.npz")
     with ThreadPoolExecutor(4) as pool:

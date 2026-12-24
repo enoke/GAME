@@ -138,11 +138,10 @@ def test_paths_are_level_across_and_even_along():
     assert np.array_equal(done[:, :100], height[:, :100])
 
 
-def test_only_coarse_steep_ground_gets_extra_relief():
+def test_only_steep_ground_gets_extra_relief():
     from worldgen.compose.terrain import roughen
 
     x = np.tile(np.arange(256, dtype=np.float32) * 2.0, (256, 1))
-    assert roughen(x, GRID, 2.0) is x
     assert np.abs(roughen(x, GRID, 20.0) - x).std() > 0.3 and np.abs(roughen(x * 0, GRID, 20.0)).max() < 0.4
 
 
@@ -181,6 +180,37 @@ def test_every_material_has_a_colour_in_the_report():
     assert len(CHART) == len(MATERIALS)
 
 
+def test_flat_fields_are_paddies_where_rice_grows():
+    height = np.zeros((GRID.size, GRID.size), np.float32)
+    height[:, 128:] = np.arange(128) * 1.0  # 27 degrees
+    cover, light = np.full(height.shape, lc.CROP, np.uint8), flat((0.06, 0.08, 0.04, 0.40))
+    share = ground.weights(height, GRID, cover, light, [], rice=ground.rice_grows(24.8, 121.0))
+    assert share[INDEX["paddy"], 100, 20:100].min() > 0.9 and share[INDEX["paddy"], 100, 160:240].max() < 0.1
+    assert not ground.weights(height, GRID, cover, light, [], rice=ground.rice_grows(46.6, 8.0))[INDEX["paddy"]].any()
+
+
+def test_lanes_and_parking_places_are_hard_where_people_live():
+    ring = lambda x, r: [[x - r, -r], [x + r, -r], [x + r, r], [x - r, r], [x - r, -r]]
+    lot = lambda x, tags: {"kind": "amenity", "type": "parking", "shape": "area", "tags": tags, "points": ring(x, 15)}
+    lane = {"kind": "highway", "type": "service", "shape": "line", "tags": {}, "points": [[-200, 60], [200, 60]]}
+    cover = np.full((GRID.size, GRID.size), lc.GRASS, np.uint8)
+    cover[90:160, 20:90] = lc.BUILT
+    share = ground.weights(np.zeros(cover.shape, np.float32), GRID, cover, flat((0.06, 0.08, 0.04, 0.40)), [lot(-140, {}), lot(150, {}), lot(60, {"surface": "asphalt"}), lane])
+    at = lambda key, x, y: share[(INDEX[key], *(int(v) for v in GRID.index(x, y)))]
+    assert at("asphalt", -140, 0) > 0.7 and at("gravel", 150, 0) > 0.7 and at("asphalt", 60, 0) > 0.7
+    assert at("asphalt", -140, 60) > 0.7 and at("path", 150, 60) > 0.7
+
+
+def test_ground_is_wet_beside_water_and_in_hollows():
+    height = np.zeros((GRID.size, GRID.size), np.float32)
+    height[:, 140:] = 3.0
+    height[60:70, 30:40] = -1.5
+    wet = np.zeros(height.shape, bool)
+    wet[:, 120:130] = True
+    damp = ground.dampness(height, GRID, wet, np.where(wet, -0.2, -np.inf))
+    assert damp[200, 118] > 0.6 and damp[200, 141] < 0.1 and damp[200, 20] < 0.05 and damp[65, 35] > 0.2
+
+
 def test_stones_lie_under_water():
     share = np.zeros((ground.COUNT, 32, 32), np.float32)
     share[INDEX["forest"]] = 1
@@ -188,3 +218,35 @@ def test_stones_lie_under_water():
     wet[10:20, 10:20] = True
     ground.bed(share, wet)
     assert np.allclose(share.sum(0), 1) and share[INDEX["gravel"], 15, 15] > 0.95 and share[INDEX["forest"], 2, 2] == 1
+
+
+def test_canopy_opens_meadows_in_woods_and_shades_the_ground_below_single_trees():
+    n = GRID.size
+    height, light = np.zeros((n, n), np.float32), flat((0.04, 0.09, 0.03, 0.45))
+    leaves = np.full((n, n), 9.0, np.float32)
+    leaves[: n // 2] = 0
+    share = ground.weights(height, GRID, np.full((n, n), lc.TREE, np.uint8), light, [], leaves=leaves)
+    assert share[INDEX["forest"], : n // 2 - 8].max() < 0.05 and share[INDEX["grass"], : n // 2 - 8].mean() > 0.6
+    assert share[INDEX["forest"], n // 2 + 8 :].mean() > 0.8
+    share = ground.weights(height, GRID, np.full((n, n), lc.GRASS, np.uint8), light, [], leaves=leaves)
+    assert share[INDEX["forest"], : n // 2 - 8].max() < 0.05 and share[INDEX["forest"], n // 2 + 8 :].mean() > 0.5
+
+
+def test_meadows_reach_down_to_a_lake():
+    n = GRID.size
+    cover = np.full((n, n), lc.GRASS, np.uint8)
+    cover[80:160, 80:160] = lc.WATER
+    lakes = np.zeros((n, n), bool)
+    lakes[88:152, 88:152] = True
+    share = ground.weights(np.zeros((n, n), np.float32), GRID, cover, flat((0.04, 0.09, 0.03, 0.45)), [], lakes=lakes)
+    ground.bed(share, lakes, "soil")
+    assert share[INDEX["gravel"]].max() < 0.05 and share[INDEX["grass"], 84, 120] > 0.8 and share[INDEX["soil"], 120, 120] > 0.95
+
+
+def test_trees_beside_a_road_do_not_stand_in_the_tar():
+    n = GRID.size
+    way = {"kind": "highway", "type": "service", "shape": "line", "tags": {"surface": "asphalt", "width": "8"}, "points": [(-200.0, 0.0), (200.0, 0.0)]}
+    row = {"kind": "natural", "type": "tree_row", "shape": "line", "tags": {}, "points": [(-100.0, 4.0), (100.0, 4.0)]}
+    plain, green = (ground.weights(np.zeros((n, n), np.float32), GRID, np.full((n, n), lc.GRASS, np.uint8), flat((0.04, 0.09, 0.03, 0.45)), items) for items in ([way], [way, row]))
+    r, c = (int(round(float(v))) for v in GRID.index(0.0, 4.0))
+    assert plain[INDEX["asphalt"], r, c] > 0.4 and green[INDEX["asphalt"], r, c] < 0.15 and np.allclose(green.sum(0), 1, atol=1e-5)

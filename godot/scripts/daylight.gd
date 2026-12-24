@@ -1,10 +1,24 @@
 class_name Daylight
 extends Node3D
-## Sun, sky and brightness. The sun stands where it really would for the latitude, month and time.
+## Sun, sky and exposure. The sun stands where it really would for the latitude, month and time.
+## Light is in proportion as in nature: the table of worldgen/sky.py says how much comes from the sun and how much from each part of the sky.
+## The camera then chooses its exposure like a photographer with a light meter, and film.land turns light into the colours of a picture.
 
-const FULL_SUN := 4.2
-## Name, share of the sky with clouds, how much of the sun comes through, haze (per metre).
-const WEATHER := [["晴時多雲", 0.30, 1.0, 0.000035], ["晴朗", 0.08, 1.0, 0.000025], ["多雲", 0.58, 0.75, 0.00005], ["陰天", 1.0, 0.13, 0.00009], ["有霧", 1.0, 0.16, 0.0055]]
+const DAY := 0.27  ## exposure at noon
+const NIGHT := 3.5  ## and after dusk. Lamps and lit windows are tuned to it.
+const MOON := 0.055  ## light of the full moon, much weaker than after the same exposure by day
+## Name, share of the sky with clouds, how much of the sun comes through, how many kilometres one sees at the sea, dust in the air (row of the table).
+const WEATHER := [["晴時多雲", 0.30, 1.0, 55.0, 1], ["晴朗", 0.08, 1.0, 85.0, 0], ["多雲", 0.58, 0.85, 38.0, 1], ["陰天", 1.0, 0.0, 22.0, 1], ["有霧", 1.0, 0.0, 0.7, 2]]
+## Which maps of clouds.land belong to it, and how much ice there is high above.
+const HEAPS := [Vector4(0, 1, 0, 0), Vector4(1, 0, 0, 0), Vector4(0, 0, 1, 0), Vector4(0, 0, 0, 1), Vector4(0, 0, 0, 1)]
+const ICE := [0.28, 0.4, 0.2, 0.0, 0.0]
+const LAND := 1  ## layers: everything that stands there; what only the camera from above sees, see shade.gd; and what it must not see
+const FROM_ABOVE := 2
+const LIGHT := 4
+const SENSITIVITY := 800.0  ## what Godot calls an average brightness of 1
+const ROOM := Vector2(0.03, 0.36)  ## how bright rooms are between which the camera makes up for the difference
+const LAMPLIGHT := 0.15  ## of the lamps in rooms on a floor. Real ones are weaker beside the sun, but no camera shows a lit room and the view from its window at once.
+const DUST_HIGH := 1400.0  ## metres in which the haze gets to a third
 
 var latitude := 45.0
 var month := 7
@@ -12,15 +26,30 @@ var hour := 10.0
 var brightness := 1.0
 var weather := 0
 var clouds := Clouds.new()
+var air := MeshInstance3D.new()  ## the haze over everything, see air.gdshader
+var shade := Shade.new()
 var _above := 0.0  ## 1 when the player stands above the clouds
 var _base := Clouds.BASE  ## height of the clouds above the sea
+var _height := 0.0  ## of the player above the sea
 var _thin := 1.0  ## goes to 0 while the clouds change their height
 var _arrived := false
 var sun := DirectionalLight3D.new()
 var look := Environment.new()
-var sky_material := PhysicalSkyMaterial.new()
+var eye := CameraAttributesPractical.new()  ## opens up in woods and houses
+var indoors := false
+var _inside := 0.0  ## goes to 1 while the eye gets used to a room
+var _settling := 0  ## frames in which it does so at once
+var sky_material := ShaderMaterial.new()
+var shadow_reach := 700.0
 var altitude := 0.0
-var _night_sky: ImageTexture
+var _exposure := DAY
+var _heights: Array  ## of the sun, in the table
+var _table := {}
+var grey := 0.0  ## share of the sky under one closed layer
+var ground_light := Color.BLACK  ## what the land throws back
+var _sky_light := [0.0, Color.BLACK, 0.0, 1.0]  ## strength of the table, colour of the clouds, light of a closed layer, thinness of the air
+var _sky_sheets: Array[Image]
+var _sky_table: ImageTexture3D  ## kept, because the renderer only knows its number
 
 
 func _ready() -> void:
@@ -30,34 +59,88 @@ func _ready() -> void:
 	sun.directional_shadow_split_1 = 0.04
 	sun.directional_shadow_split_2 = 0.13
 	sun.directional_shadow_split_3 = 0.4
-	sun.light_angular_distance = 0.5
+	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	add_child(sun)
-	sky_material.turbidity = 3.0
-	sky_material.ground_color = Color(0.22, 0.24, 0.2)
-	_night_sky = _stars()
+	_read_table()
+	sky_material.shader = load("res://shaders/sky.gdshader")
+	sky_material.set_shader_parameter("stars", _stars())
 	var sky := Sky.new()
 	sky.sky_material = sky_material
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	look.background_mode = Environment.BG_SKY
 	look.sky = sky
 	look.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	look.tonemap_mode = Environment.TONE_MAPPER_AGX
-	# AgX washes out strong light, this gives some of the colour back.
+	look.ambient_light_color = Color.BLACK  # fills up what the sky gives less, see ambient_light_sky_contribution
+	# Reinhard only squeezes all light into the range of the table, which does the rest. See worldgen/film.py.
+	var film := LandFile.open("res://assets/sky/film.land")
+	look.tonemap_mode = Environment.TONE_MAPPER_REINHARDT
+	look.tonemap_white = film.about.white
 	look.adjustment_enabled = true
-	look.adjustment_saturation = 1.22
-	look.adjustment_contrast = 1.06
-	# Ground colours are real reflectance (grass is about 0.08), so the light has to be strong.
-	look.ambient_light_sky_contribution = 1.0
-	look.ssao_enabled = true
-	look.ssao_radius = 2.0
-	look.fog_enabled = true
-	look.fog_density = 0.000035
-	look.fog_aerial_perspective = 0.75
-	look.fog_sky_affect = 0.0
+	look.adjustment_color_correction = _block(_sheets(film.raw("film"), Vector3i.ONE * int(film.about.size)))
 	var holder := WorldEnvironment.new()
 	holder.environment = look
+	eye.auto_exposure_enabled = true
+	holder.camera_attributes = eye
 	add_child(holder)
+	Clouds.cover_screen(air, load("res://shaders/air.gdshader"), -101)
+	add_child(air)
+	clouds.mirror = sky_material
 	add_child(clouds)
+	add_child(shade)
+	for thing: VisualInstance3D in [sun, air, clouds]:
+		thing.layers = LIGHT
 	update()
+
+
+func _read_table() -> void:
+	var file := LandFile.open("res://assets/sky/sky.land")
+	_heights = file.about.altitude
+	for name: String in ["sun", "fill", "rim"]:
+		_table[name] = file.raw(name).to_float32_array()
+	_sky_sheets = _sheets(file.raw("sky"), Vector3i(file.about.columns, file.about.rows, _heights.size() * file.about.dust.size()))
+	_sky_table = _block(_sky_sheets)
+	RenderingServer.global_shader_parameter_set("sky_table", _sky_table)
+
+
+static func _sheets(bytes: PackedByteArray, size: Vector3i) -> Array[Image]:
+	var sheet := size.x * size.y * 8
+	var layers: Array[Image] = []
+	for i in size.z:
+		layers.append(Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBAH, bytes.slice(i * sheet, (i + 1) * sheet)))
+	return layers
+
+
+static func _block(sheets: Array[Image]) -> ImageTexture3D:
+	var block := ImageTexture3D.new()
+	block.create(sheets[0].get_format(), sheets[0].get_width(), sheets[0].get_height(), sheets.size(), false, sheets)
+	return block
+
+
+## Place of a height of the sun in the table, as a row with a fraction.
+func _row(up: float) -> float:
+	var i := clampi(_heights.bsearch(up), 1, _heights.size() - 1)
+	return i - 1 + clampf(inverse_lerp(_heights[i - 1], _heights[i], up), 0.0, 1.0)
+
+
+## Dust in the air, as a row of the table with a fraction. High mountains stand above most of it.
+func _dust() -> float:
+	return WEATHER[weather][4] * smoothstep(2600.0, 500.0, _height)
+
+
+func _depth(up: float) -> float:
+	return (floorf(_dust()) * _heights.size() + _row(up) + 0.5) / (_heights.size() * 3.0)
+
+
+func _light(name: String, up: float) -> Color:
+	var row := _row(up)
+	var i := mini(int(row), _heights.size() - 2)
+	var list: PackedFloat32Array = _table[name]
+	var at := func(k: int) -> Color:
+		return Color(list[k * 3], list[k * 3 + 1], list[k * 3 + 2])
+	var dust := _dust()
+	var clean := int(dust) * _heights.size() + i
+	var dusty := mini(ceili(dust), 2) * _heights.size() + i
+	return at.call(clean).lerp(at.call(clean + 1), row - i).lerp(at.call(dusty).lerp(at.call(dusty + 1), row - i), fposmod(dust, 1.0))
 
 
 ## Start of a visit: morning in the green season of that half of the world.
@@ -86,23 +169,30 @@ func seen_from(height: float, ground: float, at_once := false) -> void:
 		_base = goal
 		_thin = 1.0
 		_arrived = false
+		_settling = 40
+		shade.hurry()
+		clouds.shape("base", _base)
+		clouds.hurry()
 	elif absf(goal - _base) > (30.0 if _thin < 1.0 else 260.0):
 		_thin = maxf(_thin - 0.012, 0.0)
 		if _thin == 0.0:
 			_base = goal
+			clouds.shape("base", _base)
+			clouds.hurry()
 	else:
 		_thin = minf(_thin + 0.012, 1.0)
 	var above := smoothstep(_base + 500.0, _base + Clouds.THICK, height)
-	clouds.material.set_shader_parameter("base", _base)
 	clouds.material.set_shader_parameter("fading", _thin)
-	if absf(above - _above) > 0.02 or above != _above and (above == 0.0 or above == 1.0):
+	if absf(above - _above) > 0.02 or above != _above and (above == 0.0 or above == 1.0) or absf(height - _height) > 50.0:
 		_above = above
+		_height = height
 		update()
 
 
 func change_weather() -> void:
 	weather = (weather + 1) % WEATHER.size()
 	update()
+	clouds.hurry()
 
 
 ## Direction to the sun in Godot axes (x east, -z north). Hours are solar time, noon is when the sun stands highest.
@@ -117,71 +207,130 @@ func sun_direction() -> Vector3:
 	return Vector3(east, up, -north).normalized()
 
 
+func _process(delta: float) -> void:
+	_inside = move_toward(_inside, float(indoors), 1.0 if _settling > 0 else delta * 1.5)
+	_settling = maxi(_settling - 1, 0)
+	eye.auto_exposure_speed = 18.0 if _settling > 0 else 1.0
+	# In the open the exposure is fixed. Where the picture would come out dark, under trees, the camera opens up, by night a little.
+	# In rooms it follows what is there, so that windows are brighter than the room by day and black by night.
+	var most := 0.19 / _exposure
+	eye.auto_exposure_scale = most * lerpf(1.0, 1.6, _inside)  # white walls shall come out white
+	eye.auto_exposure_max_sensitivity = lerpf(most, ROOM.y, _inside) * SENSITIVITY
+	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, 1.6, night()), ROOM.x, _inside) * SENSITIVITY
+	sun.directional_shadow_max_distance = lerpf(shadow_reach, 220.0, _inside)  # finer edges of the sun on the floor
+	sun.directional_shadow_pancake_size = lerpf(20.0, 0.0, _inside)  # with it the sun shines through the large walls of a house
+	darken_corners()
+
+
+## Corners get dark from the depth of the picture alone, see air.gdshader, unless Godot does it, which is too slow for walking.
+func darken_corners() -> void:
+	air.material_override.set_shader_parameter("corners", 0.0 if look.ssao_enabled else lerpf(0.9, 1.5, _inside))
+	air.material_override.set_shader_parameter("reach", lerpf(1.8, 1.1, _inside))
+
+
 func update() -> void:
+	var now: Array = WEATHER[weather]
 	var to_sun := sun_direction()
 	altitude = rad_to_deg(asin(to_sun.y))
 	var dark := night()
-	if altitude > -3.0:
-		# Low sun shines through more air: weaker and redder.
-		var air := 1.0 / maxf(to_sun.y, 0.12) - 1.0
-		sun.light_color = Color(exp(-0.03 * air), 0.95 * exp(-0.09 * air), 0.88 * exp(-0.20 * air))
-		sun.light_energy = FULL_SUN * smoothstep(-2.5, 3.0, altitude)
-		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
-	else:
-		# The full moon stands opposite the sun. It lights the ground but must not draw a sun in the sky.
-		to_sun = Vector3(-to_sun.x, maxf(-to_sun.y, 0.35), -to_sun.z).normalized()
-		sun.light_color = Color(0.74, 0.82, 1.0)
-		sun.light_energy = 0.32 * smoothstep(-3.0, -8.0, altitude)
-		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-	RenderingServer.global_shader_parameter_set("sunward", to_sun)
-	sun.basis = Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
-	sky_material.energy_multiplier = 3.2
-	sky_material.night_sky = _night_sky if altitude < -3.0 else null
-	# Eyes open up when it gets dark, though not enough to turn night into day.
-	var adapted := lerpf(3.4, 1.0, smoothstep(-4.0, 22.0, altitude)) * lerpf(1.0, 0.82, smoothstep(35.0, 65.0, altitude))
-	look.tonemap_exposure = 1.05 * brightness * adapted
-	look.ambient_light_color = Color(0.40, 0.47, 0.64)
-	look.ambient_light_sky_contribution = lerpf(1.0, 0.0, dark)
-	look.ambient_light_energy = lerpf(1.0, 0.22, dark)
-	look.background_energy_multiplier = 1.0
-	_apply_weather(to_sun, dark)
-	# Lamps in a house look the same by day and by night, because eyes get used to them. What falls in through windows follows the sky.
-	RenderingServer.global_shader_parameter_set("lamplight", 0.62 * brightness / look.tonemap_exposure)
-	RenderingServer.global_shader_parameter_set("skylight", Vector3(0.86, 0.94, 1.0) * smoothstep(-7.0, 25.0, altitude) * lerpf(1.35, 0.8, WEATHER[weather][1]))
+	var cover: float = now[1]
+	grey = smoothstep(0.6, 1.0, cover) * (1.0 - _above)
+	var direct := _light("sun", altitude) * smoothstep(-0.8, 0.8, altitude)
+	var thin_air := exp(-maxf(_height, 0.0) / 9000.0)
+	var fill := _light("fill", altitude) * thin_air
+	var whole := direct.get_luminance() * maxf(to_sun.y, 0.0) + fill.get_luminance()
+	# The meter sees half sky and half land, which throws back an eighth of its light. Upright things count, which a low sun lights fully.
+	var land := direct.get_luminance() * lerpf(0.45, 1.0, maxf(to_sun.y, 0.0)) + fill.get_luminance()
+	var metered := lerpf(sqrt((_light("rim", altitude).get_luminance() * 0.9 + land * 0.12) * 3.0 * land), whole, grey)
+	# From noon to night the light falls to a millionth. Exposure makes up for most of it, but not all: dusk may look like dusk.
+	var exposure := DAY * pow(NIGHT / DAY, smoothstep(12.0, -4.0, altitude))
+	# A grey card in the sun comes out half a stop brighter than the middle, as on most photographs of a fine day.
+	var goal := lerpf(2.35, 1.35, smoothstep(12.0, 0.0, altitude)) * lerpf(1.0, 0.06, smoothstep(0.0, -11.0, altitude))
+	var strength := goal / (exposure * metered) if altitude > -14.0 else 0.0
+	var through := lerpf(now[2], 1.0, _above)
+	var layer := whole * strength * lerpf(1.0, 0.9, grey)
+	direct *= strength
+	fill *= strength
+	# The full moon stands opposite the sun and its light goes through the same air.
+	var moon := smoothstep(-5.0, -10.0, altitude)
+	var to_moon := Vector3(-to_sun.x, maxf(-to_sun.y, 0.35), -to_sun.z).normalized()
+	var moon_up := rad_to_deg(asin(to_moon.y))
+	var moonlight := MOON / _light("sun", moon_up).get_luminance() * moon
+	if altitude < -5.0:
+		direct = _light("sun", moon_up) * moonlight
+		fill += _light("fill", moon_up) * moonlight
+		layer += direct.get_luminance() * to_moon.y * 0.5
+	var lamp_way := to_moon if altitude < -5.0 else to_sun
+	RenderingServer.global_shader_parameter_set("sunward", lamp_way)
+	RenderingServer.global_shader_parameter_set("sky_sun", to_sun)
+	RenderingServer.global_shader_parameter_set("sky_high", Vector2(fposmod(_dust(), 1.0), thin_air))
+	RenderingServer.global_shader_parameter_set("sky_state", Vector4(_depth(altitude), strength * _light("fill", altitude).g, grey, layer))
+	RenderingServer.global_shader_parameter_set("sky_night", Vector4(_depth(moon_up), moonlight * _light("fill", moon_up).g, 0.004 * dark, 0.0012 * dark))
+	var glare := direct * lerpf(through, 0.0, grey)
+	# Under a closed layer half of the light still comes from above and not from all sides: soft shade under trees and eaves.
+	sun.light_angular_distance = lerpf(0.5, 14.0, grey)
+	var from := lamp_way.slerp(Vector3.UP, 0.75 * grey).normalized()
+	sun.basis = Basis.looking_at(-from, Vector3.UP if absf(from.y) < 0.99 else Vector3.FORWARD)
+	_shine(glare + Color(0.96, 1.0, 1.05) * layer * 0.5 * grey)
+	fill = fill.lerp(Color(0.96, 1.0, 1.05) * layer, grey)
+	sky_material.set_shader_parameter("star_light", smoothstep(-6.0, -14.0, altitude) * 0.10 * (1.0 - grey))
+	sky_material.set_shader_parameter("disc", _vector(glare) * (900.0 if altitude > -5.0 else 14.0))
+	var open := _vector(glare * maxf(lamp_way.y, 0.0) + fill)
+	ground_light = Color(open.x * 0.10, open.y * 0.10, open.z * 0.075)
+	_sky_light = [strength * _light("fill", altitude).g, (direct * 0.45 + fill * 0.5) if altitude > -5.0 else fill, layer, thin_air]
+	sky_material.set_shader_parameter("ground", _vector(ground_light))
+	look.ambient_light_sky_contribution = lerpf(1.0, 0.55, grey)
+	look.tonemap_exposure = exposure * brightness
+	_exposure = exposure
+	# At the far end 2 % of the contrast are left. Clean air alone takes 0.012 per kilometre.
+	var dust := maxf(3.9 / now[3] - 0.012, 0.001) / 1000.0
+	RenderingServer.global_shader_parameter_set("air_state", Vector4(dust, DUST_HIGH, layer * 0.8, smoothstep(5.0, 1.0, now[3])))
+	RenderingServer.global_shader_parameter_set("open_light", open)
+	clouds.painting = grey < 1.0 and _above < 1.0
+	clouds.shape("kind", HEAPS[weather])
+	clouds.shape("to_sun", lamp_way)
+	clouds.put("icy", ICE[weather])
+	clouds.put("sight", float(now[3]) * 700.0)
+	clouds.put("sunlight", _vector(direct))
+	clouds.put("skylight", _vector(fill))
+	clouds.put("groundlight", open * 0.12)
+	# Windows see the sky, which is brighter low down than on the average, and the sunny land.
+	RenderingServer.global_shader_parameter_set("lamplight", LAMPLIGHT)
+	var white := _vector(fill) * 1.2 + open * 0.12
+	RenderingServer.global_shader_parameter_set("skylight", white.lerp(Vector3.ONE * white.dot(Vector3(0.21, 0.72, 0.07)), 0.55))  # a camera takes the light of a room for nearly white
+	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))
 	if is_inside_tree():
 		get_tree().call_group("night", "set_night", dark)
 
 
-func _apply_weather(to_sun: Vector3, dark: float) -> void:
-	var now: Array = WEATHER[weather]
-	var cover: float = now[1]
-	var grey := smoothstep(0.6, 1.0, cover) * (1.0 - _above)
-	var sunlight := sun.light_color * sun.light_energy
-	sun.light_energy *= lerpf(now[2], 1.0, _above)
-	sun.shadow_opacity = lerpf(1.0, 0.75, grey)
-	sky_material.turbidity = lerpf(3.0, 9.0, grey)
-	look.fog_density = lerpf(now[3], minf(now[3], 0.00004), _above)
-	look.adjustment_saturation = lerpf(1.22, 1.10, grey)
-	look.ambient_light_energy *= lerpf(1.0, 1.9, grey * (1.0 - dark))
-	look.tonemap_exposure *= lerpf(1.0, 1.35, grey * (1.0 - dark))
-	# What the clouds are lit with: sun from one side, blue sky from above.
-	var day := smoothstep(-6.0, 25.0, altitude)
-	var sky := Color(0.50, 0.60, 0.78) * lerpf(0.02, 1.05, day)
-	var haze := Color(0.70, 0.79, 0.92) * lerpf(0.03, 1.7, day)
-	var warm := smoothstep(14.0, 0.0, altitude) * smoothstep(-6.0, 0.0, altitude)
-	haze = haze.lerp(Color(1.0, 0.62, 0.38) * 0.9, warm * 0.6)
-	clouds.material.set_shader_parameter("cover", cover)
-	clouds.material.set_shader_parameter("to_sun", to_sun)
-	clouds.material.set_shader_parameter("sunlight", Vector3(sunlight.r, sunlight.g, sunlight.b) * 0.62)
-	clouds.material.set_shader_parameter("skylight", Vector3(sky.r, sky.g, sky.b))
-	clouds.material.set_shader_parameter("haze", Vector3(haze.r, haze.g, haze.b))
-	clouds.material.set_shader_parameter("density", lerpf(1.0, 0.55, grey))
+## Light from one direction of the sky, for pictures that ask for every part of it in turn. The same as sky_light() in the shaders, with clouds as an average.
+func sky_towards(way: Vector3) -> Color:
+	var rise := asin(clampf(way.y, 0.0, 1.0)) / (0.5 * PI)
+	var clear: Color = _sky_light[1]
+	if altitude > -5.0:
+		var to_sun := sun_direction()
+		var turn := absf(Vector2(way.x, way.z).angle_to(Vector2(to_sun.x, to_sun.z))) / PI
+		var sheet: Image = _sky_sheets[roundi(_depth(altitude) * _sky_sheets.size() - 0.5)]
+		clear = sheet.get_pixel(roundi(sqrt(turn) * (sheet.get_width() - 1)), roundi(sqrt(rise) * (sheet.get_height() - 1))) * _sky_light[0] * lerpf(1.0, _sky_light[3], sqrt(rise))
+		clear = clear.lerp(_sky_light[1], WEATHER[weather][1] * 0.7 * (1.0 - _above))
+	return clear.lerp(Color(0.96, 1.0, 1.05) * _sky_light[2] * (1.0 + 2.0 * way.y) / 2.334, grey)
 
 
-## A dark blue sky with stars, for the hours without sun.
+## Light and colour apart, because Godot keeps colours of lamps between 0 and 1.
+func _shine(light: Color) -> void:
+	var most := maxf(maxf(light.r, light.g), maxf(light.b, 1e-6))
+	sun.light_color = (light / most).linear_to_srgb()
+	sun.light_energy = most
+	sun.visible = most > 1e-4
+
+
+static func _vector(light: Color) -> Vector3:
+	return Vector3(light.r, light.g, light.b)
+
+
+## Stars on a black sky.
 static func _stars() -> ImageTexture:
 	var picture := Image.create(4096, 2048, false, Image.FORMAT_RGB8)
-	picture.fill(Color(0.05, 0.065, 0.11))
 	var dice := RandomNumberGenerator.new()
 	dice.seed = 7
 	for i in 4500:

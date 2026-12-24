@@ -45,6 +45,7 @@ class Door:
     high: float
     main: bool = True
     frame: tuple = (0.035, 0.036, 0.040)
+    roof: bool = False  # it leads out on the roof
 
 
 @dataclass
@@ -57,6 +58,7 @@ class House:
     sides: list[Side] = field(default_factory=list)
     doors: list[Door] = field(default_factory=list)
     grounds: list = field(default_factory=list)  # (outline, height of the terrain that the builder counted from)
+    roofs: list = field(default_factory=list)  # flat ones with a parapet: (outline, height, surface and colour of the walls)
     levels: list = field(default_factory=list)  # filled in by plan.lay_out
     shafts: list = field(default_factory=list)
 

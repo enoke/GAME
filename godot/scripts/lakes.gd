@@ -2,12 +2,14 @@ class_name Lakes
 extends Node3D
 ## Draws the lakes of a scene package, and gives a floor on which a walker wades instead of sinking.
 
-static var _ripples: ImageTexture
+## What the mirror has to know about the clouds, see clouds.gdshaderinc.
+const SKY := ["ice", "map_a", "map_b", "kind", "base", "thick", "icy", "to_sun", "sunlight", "skylight", "groundlight", "moved", "eye_a", "eye_b", "moved_a", "moved_b", "newer", "sight"]
+
+static var _patterns := {}
 
 var _entries: Array[Dictionary] = []
 var _maps: Array[Image] = []
 var _materials: Array[ShaderMaterial] = []
-var _sun: DirectionalLight3D
 
 
 func build(package: ScenePackage) -> void:
@@ -34,17 +36,7 @@ func build(package: ScenePackage) -> void:
 
 
 func _process(_delta: float) -> void:
-	if _materials.is_empty():
-		return
-	if not is_instance_valid(_sun):
-		var lights := get_tree().root.find_children("*", "DirectionalLight3D", true, false)
-		if lights.is_empty():
-			return
-		_sun = lights[0]
-	# Mirrored land is drawn by the water, so it has to follow the sun by hand.
-	var strength := _sun.light_energy * clampf(_sun.global_basis.z.y, 0.0, 1.0) if _sun.visible else 0.0
-	for material in _materials:
-		material.set_shader_parameter("land_light", strength * 0.5 + 0.08)
+	follow_sky(self, _materials)
 
 
 ## Height of the water surface at a place, or NAN where it is dry.
@@ -74,20 +66,13 @@ func _depth(index: int, x: float, z: float) -> float:
 
 func _add_surface(lake: Dictionary, map: Image, heights: Texture2D, colours: Texture2D, far: Dictionary) -> void:
 	var size := Vector2(lake.width, lake.length) * float(lake.cell)
-	var water := ShaderMaterial.new()
-	water.shader = load("res://shaders/lake.gdshader")
+	var water := material("lake", heights, colours, float(far.size), float(far.spacing), lake.colour)
 	water.set_shader_parameter("depth_map", ImageTexture.create_from_image(map))
-	water.set_shader_parameter("ripples", _ripple_texture())
-	water.set_shader_parameter("heights", heights)
-	water.set_shader_parameter("has_colours", colours != null)
-	if colours != null:
-		water.set_shader_parameter("colours", colours)
 	water.set_shader_parameter("origin", Vector2(lake.x, lake.z))
 	water.set_shader_parameter("cell", float(lake.cell))
 	water.set_shader_parameter("deepest", float(lake.deepest))
-	water.set_shader_parameter("water_colour", Vector3(lake.colour[0], lake.colour[1], lake.colour[2]))
-	water.set_shader_parameter("grid_size", float(far.size))
-	water.set_shader_parameter("grid_spacing", float(far.spacing))
+	if float(lake.area) < 60000.0:  # algae and mud: the bed of a pond is lost within half a metre
+		water.set_shader_parameter("murk", 3.0 * float(water.get_shader_parameter("murk")))
 	var plane := PlaneMesh.new()
 	plane.size = size
 	plane.material = water
@@ -122,15 +107,56 @@ func _add_floor(lake: Dictionary) -> void:
 	add_child(body)
 
 
-static func _ripple_texture() -> ImageTexture:
-	if _ripples == null:
-		var noise := FastNoiseLite.new()
-		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-		noise.frequency = 0.022
-		noise.fractal_octaves = 4
-		var image := noise.get_seamless_image(256, 256)
-		image.convert(Image.FORMAT_RGBA8)
-		image.bump_map_to_normal_map(6.0)
-		image.generate_mipmaps(true)
-		_ripples = ImageTexture.create_from_image(image)
-	return _ripples
+## The look of water, for lakes and for rivers. heights and colours show the land around, in case it is mirrored.
+static func material(kind: String, heights: Texture2D, colours: Texture2D, size: float, spacing: float, tone: Array) -> ShaderMaterial:
+	var water := ShaderMaterial.new()
+	water.shader = load("res://shaders/%s.gdshader" % kind)
+	water.set_shader_parameter("wind_waves", pattern("wind"))
+	water.set_shader_parameter("stirred", pattern("stir"))
+	water.set_shader_parameter("patches", pattern("patches"))
+	water.set_shader_parameter("heights", heights)
+	water.set_shader_parameter("has_colours", colours != null)
+	if colours != null:
+		water.set_shader_parameter("colours", colours)
+	water.set_shader_parameter("grid_size", size)
+	water.set_shader_parameter("grid_spacing", spacing)
+	water.set_shader_parameter("water_colour", Vector3(tone[0], tone[1], tone[2]))
+	water.set_shader_parameter("murk", 0.35 + 14.0 * (tone[0] * 0.2 + tone[1] * 0.7 + tone[2] * 0.1))  # what makes water bright makes it cloudy as well
+	return water
+
+
+## The water of ponds that are part of a model. It has no maps: the bed is seen through it, and trees stand around.
+static func pond() -> ShaderMaterial:
+	var water := material("lake", null, null, 1.0, 60.0, [0.050, 0.066, 0.036])
+	water.set_shader_parameter("mapped", false)
+	water.set_shader_parameter("murk", 3.5)
+	water.set_shader_parameter("fringe", 0.5)
+	return water
+
+
+## Water mirrors the clouds that the sky shows in other mirrors. Mornings and evenings are calm, afternoons windy.
+static func follow_sky(from: Node, materials: Array[ShaderMaterial]) -> void:
+	var lights := from.get_tree().get_nodes_in_group("sun")
+	if lights.is_empty() or not lights[0].get_parent() is Daylight:
+		return
+	var daylight: Daylight = lights[0].get_parent()
+	var wind := (0.35 + 0.65 * smoothstep(6.5, 12.0, daylight.hour) * smoothstep(19.5, 16.5, daylight.hour)) * (0.4 if daylight.weather == 4 else 1.0)
+	for water in materials:
+		water.set_shader_parameter("breeze", wind)
+		water.set_shader_parameter("search", [16, 26, 48][Quality.level])
+		water.set_shader_parameter("taps", [3, 8, 20][Quality.level])
+		for name: String in SKY:
+			var value: Variant = daylight.clouds.mirror.get_shader_parameter(name)
+			if value != null and value != water.get_shader_parameter(name):
+				water.set_shader_parameter(name, value)
+
+
+## A picture of worldgen/waves.py by its name.
+static func pattern(name: String) -> ImageTexture:
+	if not _patterns.has(name):
+		var file := LandFile.open("res://assets/water/water.land")
+		var side := int(file.about.fall if name == "fall" else file.about.size)
+		var picture := Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, file.raw(name))
+		picture.generate_mipmaps()
+		_patterns[name] = ImageTexture.create_from_image(picture)
+	return _patterns[name]

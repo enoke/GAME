@@ -10,6 +10,7 @@ import numpy as np
 from shapely import union_all
 from shapely.geometry import LineString, Point, Polygon, box
 
+from . import themes
 from .house import House, whole
 
 # width: least, usual, largest along the corridor. deep: least depth. door: leaf, double, wide (no leaf), open.
@@ -17,7 +18,7 @@ from .house import House, whole
 ROOMS: dict[str, dict] = {
     "corridor": dict(name="走廊", floor="terrazzo", band=True, ceiling="grid"),
     "stairs": dict(name="樓梯", floor="terrazzo", band=True, ceiling="paint"),
-    "lift": dict(name="電梯"),
+    "lift": dict(name="電梯", floor="rubber"),
     "toilet": dict(name="廁所", width=(2.0, 3.2, 4.0), deep=2.0, floor="tiles", wall="tiles", ceiling="panel", two=False),
     "classroom": dict(name="教室", width=(7.4, 9.2, 12.0), deep=5.8, floor="terrazzo", band=True, ceiling="grid"),
     "lecture": dict(name="階梯教室", width=(11.0, 15.0, 20.0), deep=8.0, floor="vinyl", band=True, ceiling="grid", door="double"),
@@ -57,12 +58,16 @@ ROOMS: dict[str, dict] = {
     "badminton": dict(name="羽球場", floor="wood", ceiling="truss", door="double"),
     "tabletennis": dict(name="桌球室", width=(7.0, 12.0, 24.0), deep=6.0, floor="wood", ceiling="paint", door="double"),
     "tennis": dict(name="網球場", floor="court", ceiling="truss", door="double"),
-    "pool": dict(name="游泳池", floor="tiles", wall="tiles", ceiling="truss", door="double"),
+    "pool": dict(name="游泳池", floor="mosaic", wall="tiles", ceiling="truss", door="double"),
     "fitness": dict(name="健身房", width=(6.0, 10.0, 18.0), deep=5.0, floor="rubber", ceiling="paint"),
     "dance": dict(name="韻律教室", width=(7.0, 11.0, 18.0), deep=5.0, floor="wood", ceiling="paint"),
     "changing": dict(name="更衣室", width=(3.0, 4.6, 8.0), deep=3.0, floor="tiles", wall="tiles", ceiling="panel", two=False),
     "theatre": dict(name="禮堂", floor="wood", ceiling="acoustic", door="double"),
     "auditorium": dict(name="國際會議廳", floor="carpet", ceiling="acoustic", door="double"),
+    "terminals": dict(name="電腦共學區", width=(8.0, 14.0, 30.0), deep=5.0, floor="carpet", ceiling="grid", door="wide"),
+    "media": dict(name="視聽區", width=(8.0, 14.0, 30.0), deep=5.0, floor="carpet", ceiling="grid", door="wide"),
+    "display": dict(name="主題書展", width=(8.0, 14.0, 30.0), deep=5.0, floor="carpet", ceiling="grid", door="wide"),
+    "carrel": dict(name="研究小間", width=(1.9, 2.4, 3.2), deep=1.8, floor="carpet", ceiling="grid", two=False),
     "atrium": dict(name="中庭", floor="terrazzo", ceiling="truss", door="wide"),
     "lobby": dict(name="大廳", floor="terrazzo", ceiling="grid", door="wide"),
     "hallroom": dict(name="實驗大廳", floor="epoxy", ceiling="truss", door="double"),
@@ -75,6 +80,7 @@ ROOMS: dict[str, dict] = {
     "booth": dict(name="小吃攤", floor="tiles", ceiling="paint"),
     "guard": dict(name="警衛室", floor="vinyl", ceiling="paint"),
 }
+VIEWS = {"court", "badminton", "pool", "tennis", "hallroom", "atrium", "games", "practice"}  # halls that upper storeys look into
 CLOSED = {"toilet", "bath", "shower", "lift", "stairs", "changing"}  # nobody walks through these into another room
 
 BASE = dict(corridor=2.4, least=5.4, single=9.6, ring=25.5, room=8.6, alone=70.0, lobby=6.0)
@@ -115,13 +121,13 @@ def alone(house: House, level, spec: dict) -> str:
     return spec.get("single_room") or {"dormitory": "lounge", "house": "living", "flats": "living", "offices": "admin", "clubs": "club", "arts": "art", "clinic": "clinic"}.get(house.kind, "seminar" if level.shape.area > 20 else "storage")
 
 
-def back_room(area: float) -> str:
-    return "storage" if area < 16 else "graduate"
+def back_room(area: float, spec: dict) -> str:
+    return "storage" if area < 16 else spec.get("back", "graduate")
 
 
 def _mix(spec: dict, level, count: int) -> list[str]:
     """The rooms of a storey in the order in which they are handed out."""
-    own = spec.get("floors", {}).get(level.index)
+    own = spec["_floors"].get(level.index)
     rank = level.index - spec["_first"]
     rows = own or (spec["ground"] if rank <= 0 else spec["top"] if count > 2 and rank >= max(2, round(count * 0.55)) else spec["middle"])
     return [kind for kind, times in rows for _ in range(times)]
@@ -135,7 +141,7 @@ def cut(house: House, level, strip, spec: dict, turn: np.random.Generator, count
     mix = _mix(spec, level, count)
     state = spec["_next"]
     key = (level.index,)
-    start = state.get(key, 0)
+    start = state.get(key, 0 if level.index <= spec["_first"] else int(turn.integers(len(mix))))  # the storey with the entrance keeps its order
     result = []
     lo, hi = strip.t0, strip.t1
     first_wall, last_wall = max(lo + 1.6, 1.4), strip.edge - 1.4  # each room needs a piece of the corridor for its door
@@ -186,7 +192,7 @@ def _deep(room, strip, t0: float, t1: float, spec: dict, house: House) -> list:
     before = whole(room.shape.intersection(strip.cell(t0 - 1, t1 + 1, -1.0, front)), 1.0)
     if not behind or not before:
         return [room]
-    kind = {"dorm": "dorm", "guest": "guest", "office": "storage", "bedroom": "bedroom", "bath": "bath", "living": "bedroom", "dining": "storage", "club": "storage"}.get(room.kind, back_room(behind[0].area))
+    kind = {"dorm": "dorm", "guest": "guest", "office": "storage", "bedroom": "bedroom", "bath": "bath", "living": "bedroom", "dining": "storage", "club": "storage"}.get(room.kind, back_room(behind[0].area, spec))
     if room.kind in CLOSED:  # a bath is no way through
         return [Room(whole(room.shape)[0], "bedroom" if house.kind in ("house", "flats") else "storage", beside=room.beside)]
     return [Room(before[0], room.kind, beside=room.beside), Room(behind[0], kind, beside=room.beside)]
@@ -198,15 +204,19 @@ def carve(house: House, levels: list, spec: dict, entries: list) -> None:
     """Take the halls and open floors out of the storeys before corridors are drawn."""
     from .plan import Line, fill
     spec["_halls"], spec["_next"] = {}, {}
+    def take(level, shape, kind: str, tall: int, low: int) -> None:
+        spec["_halls"][(level.index, len(level.halls))] = (kind, tall, low)
+        level.halls.append(shape)
     spec["_first"] = min((e[0] for e in entries), default=levels[0].index)
-    for own in spec.get("rooms", ()):  # places of its own: dict(level, kind, ring in metres of the builder, tall)
+    for own in spec["_rooms"]:  # places of its own: dict(level, kind, ring in metres of the builder, tall). void: nobody gets there
         shape = house.local_shape(Polygon(own["ring"]))
         for level in levels:
             if own["level"] <= level.index < own["level"] + own.get("tall", 1):
-                part = whole(shape.intersection(level.shape), 4.0)
-                if part:
-                    spec["_halls"][(level.index, len(level.halls))] = (own["kind"], own.get("tall", 1), own["level"])
-                    level.halls.append(part[0])
+                part = whole(shape.intersection(level.shape).difference(union_all([h.buffer(0.001) for h in level.halls])), 4.0)
+                if part and own["kind"] == "void":
+                    level.shape = whole(level.shape.difference(shape))[0]
+                elif part:
+                    take(level, part[0], own["kind"], own.get("tall", 1), own["level"])
     if "mode" not in spec:
         return
     base = next((lv for lv in levels if lv.index == spec["_first"]), levels[0])
@@ -232,30 +242,29 @@ def carve(house: House, levels: list, spec: dict, entries: list) -> None:
         return shape.intersection(box(lo, -big, hi, big) if axis == 0 else box(-big, lo, big, hi))
     middle = wall - inward * w / 2
     for level in levels:
-        rows, rest = part_of(level.shape, True), part_of(level.shape, False)
+        free = level.shape.difference(union_all([h.buffer(0.001) for h in level.halls])) if level.halls else level.shape
+        rows, rest = part_of(free, True), part_of(free, False)
         stairs = len(levels) > 1
         if not whole(rows, 14.0) or not whole(rest, 14.0):
             continue
         if spec["mode"] == "hall":
             if level.index > base.index:
-                over = whole(rest.intersection(hall_shape), 1.0)
-                if over:
+                if whole(rest.intersection(hall_shape), 1.0):
                     level.shape = whole(rows)[0]
-                    spec["_halls"][(level.index, 0)] = (spec["hall"], 1, base.index)
-                level.halls = []
             elif level.index == base.index:
                 hall_shape = whole(rest)[0]
                 tall = sum(1 for lv in levels if lv.index >= base.index)
-                spec["_halls"][(level.index, 0)] = (spec["hall"], tall, base.index)
-                level.halls = [hall_shape]
-                level.shape = union_all([whole(rows)[0].buffer(0.001), hall_shape.buffer(0.001)])
+                take(level, hall_shape, spec["hall"], tall, base.index)
+                level.shape = union_all([whole(rows)[0].buffer(0.001), *(h.buffer(0.001) for h in level.halls)])
             else:
                 continue
         else:
             names = spec["open"]
             kind = names[min(max(level.index - base.index, 0), len(names) - 1)]
-            spec["_halls"][(level.index, 0)] = (kind, 1, level.index)
-            level.halls = [whole(rest)[0]]
+            if kind is None:  # a storey of plain rooms
+                continue
+            for part in whole(rest, 14.0):
+                take(level, part, kind, 1, level.index)
         b = rows.bounds
         path = LineString([(middle, b[1]), (middle, b[3])]) if axis == 0 else LineString([(b[0], middle), (b[2], middle)])
         level.lines = [Line(path, w, rows)]
@@ -281,3 +290,4 @@ def name_rooms(house: House, spec: dict) -> None:
                 sexes += 1
             elif room.group in ("stairs", "corridor", "lift"):
                 room.label = ROOMS[room.kind]["name"]
+        themes.name(house, level)

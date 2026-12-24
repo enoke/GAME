@@ -11,6 +11,8 @@ func _ready() -> void:
 	if options.has("quality"):
 		Quality.level = int(options.quality)
 		Quality.apply(get_viewport(), main.daylight)
+	main.photograph.alone = false
+	main.album = str(options.get("out", "user://"))
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var scene: String = options.get("scene", "skogafoss")
 	var started := Time.get_ticks_msec()
@@ -40,7 +42,7 @@ func _save(name: String) -> void:
 	await _frames(24)
 	await RenderingServer.frame_post_draw
 	var path := str(options.get("out", "user://")).path_join(name)
-	var picture := get_viewport().get_texture().get_image()
+	var picture: Image = await main.photograph.take(get_viewport().size * (2 if options.has("large") else 1), int(options.get("frames", 64))) if Quality.level == 2 else get_viewport().get_texture().get_image()
 	_check("saved " + name, (picture.save_jpg(path + ".jpg", 0.93) if options.has("clean") else picture.save_png(path + ".png")) == OK)
 
 
@@ -118,6 +120,67 @@ func _house(name: String) -> Dictionary:
 	return {}
 
 
+## Frame rate on the way through houses, from the street to the top storey. --houses=name,name
+func _visit() -> void:
+	for name in str(options.get("houses", "")).split(",", false):
+		var house := _house(name)
+		if house.is_empty():
+			_check("house " + name, false)
+			continue
+		var tour: Array = LandFile.open(house.path).about.tour
+		var way := Curve3D.new()
+		var first: Vector3 = house.place * Vector3(tour[0][0], tour[0][2], -tour[0][1])
+		var second: Vector3 = house.place * Vector3(tour[1][0], tour[1][2], -tour[1][1])
+		way.add_point(first + (first - second).normalized() * 45.0)
+		for step: Array in tour:
+			way.add_point(house.place * Vector3(step[0], step[2], -step[1]))
+		var long := way.get_baked_length()
+		await _time_way("%s, %d m" % [name, long], long / 3.0, func(t: float) -> Array:
+			var at := way.sample_baked(t * long)
+			var ahead := way.sample_baked(minf(t * long + 0.8, long)) - at
+			return [Vector2(at.x, at.z), atan2(-ahead.x, -ahead.z), at.y])
+
+
+## Takes every lift of a house from its lowest storey to its highest and steps out there. Returns how many did not work.
+func _lifts(house: Dictionary) -> int:
+	var player: Player = main.player
+	var indoors: Indoors = main.world.indoors
+	var about: Dictionary = LandFile.open(house.path).about
+	var bad := 0
+	for lift: Dictionary in about.get("lifts", []):
+		var out := Vector3(cos(lift.face), 0, -sin(lift.face))
+		var door := Vector3(lift.at[0], about.levels[int(lift.stops[0])].z, -lift.at[1])
+		player.position = house.place * (door - out * 1.0 + Vector3.UP * 0.05)
+		player.velocity = Vector3.ZERO
+		main.world.follow(player.position + Vector3.UP * Player.EYE, true)
+		for i in 60:
+			await get_tree().physics_frame
+		indoors.call_lift(int(lift.stops[-1]))
+		if options.has("trace"):
+			print("    lift of %s: %s" % [house.entry.name, "called" if not indoors.ride.lift.is_empty() else "player is not in it: %s in %s, storey %d" % [house.back * player.position, indoors.here.get("entry", {}).get("name", "no house"), indoors.storey]])
+		for i in 480 * 30:
+			await get_tree().physics_frame
+			if indoors.ride.is_empty():
+				break
+		for i in 240:  # the door opens with the next frame
+			await get_tree().physics_frame
+		var goal: Vector3 = house.place.basis * out
+		player.rotation.y = atan2(-goal.x, -goal.z)
+		_press(KEY_W, true)
+		for i in 200:
+			await get_tree().physics_frame
+			if options.has("trace") and i % 12 == 0:
+				var spot: Vector3 = house.back * player.position
+				var touch := player.get_last_slide_collision()
+				print("    out of the lift: (%.2f, %.2f) height %.2f, storeys %s, touching %s" % [spot.x, -spot.z, spot.y, house.storeys.keys(), touch.get_collider().get_path() if touch != null and touch.get_collider() != null else "nothing"])
+		_press(KEY_W, false)
+		var at: Vector3 = house.back * player.position
+		if absf(at.y - float(about.levels[int(lift.stops[-1])].z)) > 0.5 or (at - door).dot(out) < 0.4:
+			bad += 1
+			print("  %s: the lift at (%.1f, %.1f) ends at (%.1f, %.1f) height %.2f instead of %.2f" % [house.entry.name, lift.at[0], lift.at[1], at.x, -at.z, at.y, about.levels[int(lift.stops[-1])].z])
+	return bad
+
+
 ## Walks through houses with the key for forward held down: in at the door, into a room, up all stairs. --houses=name,name or nothing for all.
 func _indoors() -> void:
 	var player: Player = main.player
@@ -127,6 +190,7 @@ func _indoors() -> void:
 	Engine.time_scale = 6.0
 	Engine.physics_ticks_per_second = 480
 	Engine.max_physics_steps_per_frame = 48
+	player.set_physics_process(true)  # the pictures taken before may have stopped it
 	var bad := 0
 	var metres := 0.0
 	for house: Dictionary in chosen:
@@ -155,6 +219,8 @@ func _indoors() -> void:
 					break
 				player.rotation.y = atan2(-way.x, -way.z)
 				await get_tree().physics_frame
+				if options.has("trace") and i % 12 == 0:  # to find out why somebody gets stuck
+					print("    (%.2f, %.2f) height %.2f, to (%.2f, %.2f, %.2f), storeys %s" % [player.position.x, -player.position.z, player.position.y, goal.x, -goal.z, goal.y, house.storeys.keys()])
 			metres += before.distance_to(goal)
 			before = goal
 			if not there:
@@ -165,6 +231,7 @@ func _indoors() -> void:
 				player.position = goal + Vector3.UP * 0.05
 				player.velocity = Vector3.ZERO
 		_press(KEY_W, false)
+		stuck += await _lifts(house)
 		bad += 1 if stuck > 0 else 0
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 120
@@ -435,7 +502,7 @@ func _time_way(what: String, seconds: float, way: Callable) -> void:
 		var t := (last - began) / (seconds * 1e6)
 		var goal: Array = way.call(t)
 		var at: Vector2 = goal[0]
-		player.position = Vector3(at.x, main.world.ground(at.x, at.y), at.y)
+		player.position = Vector3(at.x, goal[2] if goal.size() > 2 else main.world.ground(at.x, at.y), at.y)
 		player.rotation = Vector3(0, goal[1], 0)
 		await get_tree().process_frame
 		var now := Time.get_ticks_usec()

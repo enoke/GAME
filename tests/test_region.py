@@ -170,7 +170,8 @@ class TestStreet:
     def test_models_are_of_the_right_size(self, tmp_path):
         about, parts = files.read(street.models(tmp_path / "props.land"))
         size = lambda kind: np.ptp(np.frombuffer(parts[f"{kind}.vertex"], "<f4").reshape(-1, 3), 0)
-        for kind, (long, tall, wide) in {"scooter": (1.8, 1.25, 0.75), "car": (4.4, 1.45, 1.8), "truck": (4.6, 1.8, 1.7), "lamp": (2.7, 8.2, 0.33)}.items():
+        for kind, (long, tall, wide) in {  # with mirrors
+                "scooter": (1.8, 1.25, 0.75), "car": (4.6, 1.45, 2.05), "truck": (4.7, 1.9, 1.9), "lamp": (2.7, 8.2, 0.33)}.items():
             assert size(kind) == pytest.approx([long, tall, wide], rel=0.12), kind
 
 

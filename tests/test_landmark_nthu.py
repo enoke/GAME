@@ -59,7 +59,7 @@ def small():
 def test_replaces_only_what_stands_on_this_campus(small):
     nthu.amend(small)
     marked = [i for i, f in enumerate(small) if nthu.replaces(f)]
-    assert marked == [1, 3, 5, 7]
+    assert marked == [1, 3, 4, 5, 6, 7]  # all houses of the campus, because one can walk into each; not the namesake 5 km away
 
 
 def test_other_houses_get_storeys_and_colours_and_keep_what_the_map_knows(small):

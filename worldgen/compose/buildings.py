@@ -15,6 +15,7 @@ from shapely.geometry import Polygon
 from ..colour import to_linear
 from ..geo import Grid
 from ..mesh import Mesh
+from . import cottages
 from .terrain import sample
 
 STOREY = 3.3
@@ -25,8 +26,11 @@ PLASTER = ["#d8cbb2", "#cfb98f", "#c98f62", "#b8a894", "#dcd6c8", "#a89f92", "#c
 MODERN = ["#b9bab6", "#8f9496", "#c9c5ba", "#a39a8c", "#6f767a", "#d9d8d2", "#7d6a5c", "#9aa3a8"]
 ROOF_FLAT, ROOF_TILE, ROOF_METAL = "#6d6b66", "#9a5237", "#5a5f61"
 WALLS = {"brick": "brick", "stone": "stone_blocks", "sandstone": "stone_blocks", "limestone": "stone_blocks", "marble": "marble", "wood": "wood", "timber_framing": "plaster", "metal": "painted_metal"}
+ROOFS = {"metal": "roof_metal", "copper": "roof_metal", "tile": "roof_tiles", "roof_tiles": "roof_tiles", "concrete": "concrete", "gold": "gold"}
 TIMBER_FAITHS = {"buddhist", "shinto", "taoist", "confucian", "chinese_folk"}
 SKIP = {"no", "demolished", "construction", "underground"}
+BARNS = {"barn", "farm_auxiliary", "cowshed", "stable", "sty", "shed", "garage", "garages", "industrial", "warehouse", "hangar", "hut", "boathouse"}
+CROWD = 1500  # so many buildings are a town: they get simple shapes
 
 
 def number(text) -> float | None:
@@ -118,7 +122,7 @@ def guess_heights(found: list[Outline]) -> None:
         # In the country a large building is a barn, in a town it is a block.
         country = neighbours < 40
         levels = LEVELS.get(o.kind) or (1 if o.shape.area < (200 if country else 35) else 2 if country or o.shape.area < 160 else 3)
-        levels = min(levels, 2) if country and o.kind not in ("church", "hotel", "apartments") else levels
+        levels = min(levels, 2) if country and o.kind not in ("church", "apartments") else levels
         height = levels * STOREY
         if tree is not None and o.kind not in ("garage", "garages", "shed", "hut", "kiosk", "roof", "greenhouse") and o.shape.area > 40:
             near = [known[i].high for i in tree.query(o.shape.centroid.buffer(180)) if known[i].high < 60]
@@ -182,11 +186,24 @@ def _roof(mesh: Mesh, o: Outline, ring: np.ndarray, eaves: float, top: float, su
         mesh.add([*lower, rb, ra], [[0, 1, 2], [0, 2, 3]], surface, colour, uv=[[0, 0], [run, 0], [run, rise], [0, rise]])
 
 
-def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
+def _cottage(mesh: Mesh, o: Outline, floor: float, foot: float, country: str) -> bool:
+    """Draw it as a house of the country, if it is one: with a gabled roof, not too large, and of angles that are square."""
+    shape = o.tags.get("roof:shape")
+    if o.item["kind"] != "building" or o.low > 0.5 or o.sacred or o.ruin or o.carries or o.high > 14 or shape not in (None, "gabled") or o.kind in ("roof", "greenhouse", "kiosk", "apartments", "stadium") or o.shape.interiors:
+        return False
+    use = "church" if o.kind in ("church", "chapel") else "barn" if o.kind in BARNS or o.kind == "yes" and o.shape.area > 330 and not {"name", "tourism", "amenity"} & o.tags.keys() else "home"
+    known = lambda key, surfaces, fallback: (surfaces.get(o.tags.get(f"{key}:material", "")), linear(o.tags[f"{key}:colour"], fallback) if f"{key}:colour" in o.tags else None)
+    exact = number(o.tags.get("height"))
+    return cottages.build(mesh, o.shape.simplify(0.15), floor, foot, max(1, round(o.high / STOREY)), country, o.seed, use, exact, known("building", WALLS, "#d8cbb2"), known("roof", ROOFS, ROOF_TILE))
+
+
+def build(found: list[Outline], height: np.ndarray, grid: Grid, place: tuple | None = None) -> Mesh:
+    """place: latitude and longitude, for houses in the style of the country."""
     mesh = Mesh()
     guess_heights(found)
     rest_on_something(found)
-    dense = len(found) > 1500
+    dense = len(found) > CROWD
+    country = cottages.look_of(*place) if place and not dense else None
     for o in found:
         ring = np.array(o.shape.simplify(0.15).exterior.coords)[:-1, :2]
         if len(ring) < 3:
@@ -202,6 +219,8 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
             holes = [r.exterior.coords for r in getattr(inner, "geoms", [inner]) if not r.is_empty and r.area > 4]
             mesh.prism(o.shape.simplify(0.15).exterior.coords, foot, top, WALLS.get(o.tags.get("building:material", ""), "stone_blocks"), linear("", "#a08c72"), holes=holes)
             continue
+        if country and _cottage(mesh, o, floor, foot, country):
+            continue
         sacred = o.sacred
         old = sacred or o.kind in ("house", "detached", "farm", "church", "chapel", "cabin", "barn") or not dense
         tall = o.high - o.low > 22
@@ -215,7 +234,7 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
             shape = o.tags["roof:shape"] = "gabled"
         pitched = shape not in (None, "flat", "skillion") and len(ring) >= 3
         roof_colour = linear(o.tags.get("roof:colour"), ROOF_FLAT if sacred else ROOF_TILE if pitched and not dense else ROOF_METAL if pitched else ROOF_FLAT)
-        roof_surface = {"metal": "roof_metal", "copper": "roof_metal", "tile": "roof_tiles", "roof_tiles": "roof_tiles", "concrete": "concrete", "gold": "gold"}.get(o.tags.get("roof:material", ""), "roof_tiles" if pitched else "concrete")
+        roof_surface = ROOFS.get(o.tags.get("roof:material", ""), "roof_tiles" if pitched else "concrete")
         eaves = top
         if pitched:
             width = np.sqrt(o.shape.minimum_rotated_rectangle.area)
@@ -265,6 +284,9 @@ def obstacles(mesh: Mesh, height: np.ndarray, grid: Grid, margin: float = 3.0) -
     rows, cols = grid.index(corner[..., 0], corner[..., 1])
     for r, c in zip(rows.tolist(), cols.tolist()):
         pen.polygon(list(zip(c, r)), fill=1, outline=1)
+    for ring in getattr(mesh, "footprints", ()):  # houses that one can walk into
+        rows, cols = grid.index(*np.asarray(ring).T)
+        pen.polygon(list(zip(cols.tolist(), rows.tolist())), fill=1)
     return ndimage.binary_dilation(np.asarray(sheet), iterations=max(1, round(margin / grid.spacing)))
 
 

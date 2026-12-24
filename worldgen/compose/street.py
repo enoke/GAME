@@ -1,4 +1,4 @@
-"""What stands along streets: lamps, poles with wires, traffic lights, parked scooters and cars.
+"""What stands along streets: lamps, poles with wires, traffic lights, hydrants, mirrors at corners, parked bicycles, scooters and cars.
 
 models() builds one simple model of each once for all scenes. place() decides where they stand in a square and
 returns matrices, so the game can draw thousands of them as copies.
@@ -6,6 +6,7 @@ returns matrices, so the game can draw thousands of them as copies.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -13,113 +14,21 @@ import numpy as np
 from ..config import ROOT
 from ..geo import Grid
 from ..mesh import Mesh
+from . import vehicles
 from .terrain import sample
 
 TARGET = ROOT / "godot" / "assets" / "town" / "props.land"
-KINDS = ("lamp", "pole", "wire", "signal", "scooter", "car", "van", "truck")
-# How a vertex is shown, kept in the alpha of its colour: plain, painted in the colour of the copy, glass, shining.
-PLAIN, PAINT, PANE, SHINE = 0.0, 0.25, 0.5, 0.75
-MARKER = (0.901, 0.0, 0.902)  # stands for the colour of the copy while a model is built
+VEHICLES = {"scooter": vehicles.scooter, "car": vehicles.sedan, "hatch": vehicles.hatch, "suv": vehicles.suv, "van": vehicles.van, "truck": vehicles.truck, "bicycle": vehicles.bicycle, "rental": vehicles.rental, "dock": vehicles.dock, "hoop": vehicles.hoop}
+KINDS = ("lamp", "pole", "wire", "signal", "hydrant", "mirror", "cone", *VEHICLES)
+# How a vertex is shown, kept in the alpha of its colour: plain, painted in the colour of the copy, glass, shining, bare metal.
+PLAIN, PAINT, PANE, SHINE, METAL = 0.0, 0.25, 0.5, 0.75, 1.0
 BLACK, GREY, STEEL = (0.025, 0.025, 0.027), (0.30, 0.30, 0.29), (0.42, 0.43, 0.43)
-PAINTS = np.array([[0.62, 0.62, 0.60], [0.62, 0.62, 0.60], [0.33, 0.34, 0.35], [0.33, 0.34, 0.35], [0.03, 0.03, 0.035], [0.05, 0.055, 0.065], [0.03, 0.06, 0.20], [0.35, 0.02, 0.02], [0.17, 0.15, 0.12], [0.10, 0.20, 0.30]], np.float32)
-SCOOTERS = np.array([[0.60, 0.60, 0.58], [0.60, 0.60, 0.58], [0.03, 0.03, 0.035], [0.03, 0.03, 0.035], [0.42, 0.03, 0.03], [0.05, 0.14, 0.38], [0.28, 0.29, 0.30], [0.55, 0.35, 0.05], [0.10, 0.26, 0.24], [0.45, 0.30, 0.30]], np.float32)
+PAINTS = np.array([[0.62, 0.62, 0.60], [0.62, 0.62, 0.60], [0.33, 0.34, 0.35], [0.33, 0.34, 0.35], [0.03, 0.03, 0.035], [0.05, 0.055, 0.065], [0.55, 0.55, 0.53], [0.20, 0.21, 0.22], [0.025, 0.04, 0.10], [0.24, 0.02, 0.02], [0.17, 0.15, 0.12], [0.10, 0.15, 0.20]], np.float32)
+TAXI = np.array([0.55, 0.30, 0.015])
+CARS = ((0.08, "van"), (0.30, "hatch"), (0.62, "suv"), (1.0, "car"))  # what stands on parking lots, as rising shares
+SCOOTERS = np.array([[0.60, 0.60, 0.58], [0.60, 0.60, 0.58], [0.03, 0.03, 0.035], [0.03, 0.03, 0.035], [0.50, 0.50, 0.48], [0.10, 0.10, 0.11], [0.28, 0.02, 0.02], [0.04, 0.08, 0.20], [0.28, 0.29, 0.30], [0.20, 0.21, 0.22], [0.42, 0.30, 0.10], [0.12, 0.22, 0.21], [0.36, 0.25, 0.25]], np.float32)
 
-
-def _profile(mesh: Mesh, outline, half: float, surface="painted_metal", colour=MARKER, taper: float = 1.0) -> None:
-    """A side view (x along, z up), drawn out to both sides. taper narrows what is higher than the lowest point."""
-    from shapely import constrained_delaunay_triangles
-    from shapely.geometry import Polygon
-    from shapely.geometry.polygon import orient
-
-    shape = orient(Polygon(outline))
-    p = np.asarray(shape.exterior.coords)[:-1]
-    low, high = p[:, 1].min(), p[:, 1].max()
-    wide = lambda z: half * (1 - (1 - taper) * (z - low) / max(high - low, 1e-6))
-    n = len(p)
-    v = np.concatenate([np.column_stack([p[:, 0], -wide(p[:, 1]), p[:, 1]]), np.column_stack([p[:, 0], wide(p[:, 1]), p[:, 1]])])
-    i, j = np.arange(n), np.roll(np.arange(n), -1)
-    mesh.add(v, np.concatenate([np.column_stack([i, i + n, j + n]), np.column_stack([i, j + n, j])]), surface, colour)
-    for triangle in constrained_delaunay_triangles(shape).geoms:
-        t = np.asarray(orient(triangle).exterior.coords)[:3]
-        mesh.add(np.column_stack([t[:, 0], -wide(t[:, 1]), t[:, 1]]), [[0, 1, 2]], surface, colour)
-        mesh.add(np.column_stack([t[:, 0], wide(t[:, 1]), t[:, 1]]), [[0, 2, 1]], surface, colour)
-
-
-def _wheel(mesh: Mesh, x: float, y: float, radius: float, width: float) -> None:
-    turn = np.linspace(0, 2 * np.pi, 13)[:-1]
-    ring = np.column_stack([x + radius * np.cos(turn), radius + radius * np.sin(turn)])
-    n = len(ring)
-    v = np.concatenate([np.column_stack([ring[:, 0], np.full(n, y - width / 2), ring[:, 1]]), np.column_stack([ring[:, 0], np.full(n, y + width / 2), ring[:, 1]]), [[x, y - width / 2, radius], [x, y + width / 2, radius]]])
-    i, j = np.arange(n), np.roll(np.arange(n), -1)
-    mesh.add(v, np.concatenate([np.column_stack([i, i + n, j + n]), np.column_stack([i, j + n, j])]), "painted_metal", BLACK)
-    mesh.add(v, np.concatenate([np.column_stack([i, j, np.full(n, 2 * n)]), np.column_stack([j + n, i + n, np.full(n, 2 * n + 1)])]), "painted_metal", (0.10, 0.10, 0.10))
-
-
-def _scooter() -> Mesh:
-    m = Mesh()
-    for x in (-0.62, 0.62):
-        _wheel(m, x, 0, 0.23, 0.09)
-    _profile(m, [(-0.88, 0.42), (-0.30, 0.27), (0.25, 0.25), (0.38, 0.30), (0.52, 0.88), (0.44, 0.92), (0.26, 0.40), (-0.18, 0.42), (-0.22, 0.66), (-0.86, 0.72)], 0.17, taper=0.85)
-    _profile(m, [(-0.84, 0.73), (-0.20, 0.67), (-0.14, 0.76), (-0.80, 0.83)], 0.14, colour=BLACK)
-    _profile(m, [(0.44, 0.40), (0.86, 0.42), (0.70, 0.52), (0.50, 0.52)], 0.09)
-    m.beam((0.60, -0.02, 0.25), (0.45, 0, 0.95), 0.05, 0.05, "painted_metal", STEEL)
-    m.beam((0.40, -0.31, 1.02), (0.40, 0.31, 1.02), 0.05, 0.05, "painted_metal", BLACK)
-    m.box((0.46, 0, 0.88), (0.18, 0.30, 0.17), "painted_metal", MARKER)
-    m.box((0.565, 0, 0.92), (0.03, 0.17, 0.09), "glass", (0.35, 0.35, 0.35))
-    for side in (-1, 1):
-        m.beam((0.42, side * 0.22, 1.03), (0.36, side * 0.30, 1.20), 0.015, 0.015, "painted_metal", BLACK)
-        m.box((0.36, side * 0.32, 1.17), (0.02, 0.11, 0.08), "painted_metal", BLACK)
-    m.box((-0.895, 0, 0.60), (0.03, 0.15, 0.07), "lamp", (0.25, 0.01, 0.01))
-    return m
-
-
-def _car() -> Mesh:
-    m = Mesh()
-    _profile(m, [(-2.2, 0.28), (2.15, 0.26), (2.2, 0.55), (2.0, 0.72), (1.05, 0.90), (-1.75, 0.95), (-2.2, 0.90)], 0.88, taper=0.95)
-    _profile(m, [(1.08, 0.90), (0.35, 1.36), (-1.10, 1.40), (-1.85, 0.95)], 0.79, "glass", (0.02, 0.024, 0.028), taper=0.76)
-    _profile(m, [(0.30, 1.37), (-1.05, 1.41), (-1.02, 1.45), (0.25, 1.42)], 0.61, taper=0.9)
-    for x in (-0.42,):  # the post between the doors
-        for side in (-1, 1):
-            m.beam((x, side * 0.80, 0.92), (x, side * 0.61, 1.40), 0.07, 0.03, "painted_metal", MARKER)
-    _road_gear(m, 1.38, -1.32, 0.80, 0.31, 2.19, -2.2, 0.62)
-    return m
-
-
-def _road_gear(m: Mesh, front: float, rear: float, side: float, radius: float, nose: float, tail: float, light: float) -> None:
-    for x in (front, rear):
-        for s in (-side, side):
-            _wheel(m, x, s, radius, 0.20)
-    for s in (-1, 1):
-        m.box((nose - 0.10, s * 0.66, light), (0.16, 0.34, 0.12), "glass", (0.45, 0.45, 0.44))
-        m.box((tail + 0.02, s * 0.66, light + 0.12), (0.06, 0.28, 0.12), "lamp", (0.22, 0.01, 0.01))
-    for x in (nose + 0.012, tail - 0.012):
-        m.box((x, 0, light - 0.22), (0.02, 0.34, 0.15), "painted_metal", (0.55, 0.55, 0.53))
-
-
-def _van() -> Mesh:
-    m = Mesh()
-    _profile(m, [(-2.15, 0.30), (2.05, 0.28), (2.15, 0.62), (2.0, 0.98), (-2.15, 1.02)], 0.84, taper=0.98)
-    _profile(m, [(2.0, 0.98), (1.35, 1.72), (-2.05, 1.76), (-2.15, 1.02)], 0.815, "glass", (0.02, 0.024, 0.028), taper=0.90)
-    _profile(m, [(1.38, 1.70), (-2.06, 1.74), (-2.04, 1.88), (1.20, 1.84)], 0.745, taper=0.9)
-    _profile(m, [(-0.55, 1.0), (-0.55, 1.74), (-2.13, 1.74), (-2.15, 1.0)], 0.818, taper=0.91)
-    _road_gear(m, 1.35, -1.30, 0.76, 0.30, 2.13, -2.15, 0.62)
-    return m
-
-
-def _truck() -> Mesh:
-    """The small blue lorry of every market and building site."""
-    m = Mesh()
-    _profile(m, [(0.75, 0.42), (2.20, 0.40), (2.28, 0.70), (2.18, 1.10), (0.75, 1.10)], 0.80)
-    _profile(m, [(2.18, 1.10), (1.80, 1.72), (0.85, 1.74), (0.80, 1.10)], 0.78, "glass", (0.02, 0.024, 0.028), taper=0.92)
-    _profile(m, [(1.84, 1.70), (0.82, 1.72), (0.80, 1.10), (0.74, 1.10), (0.76, 1.80), (1.76, 1.79)], 0.73, taper=0.98)
-    m.box((-0.75, 0, 0.60), (2.95, 1.66, 0.10), "painted_metal", MARKER)
-    for s in (-1, 1):
-        m.box((-0.75, s * 0.81, 0.70), (2.95, 0.05, 0.36), "painted_metal", MARKER)
-    for x in (-2.2, 0.70):
-        m.box((x, 0, 0.70), (0.05, 1.6, 0.36 if x < 0 else 0.85), "painted_metal", MARKER)
-    m.box((-0.6, 0, 0.42), (2.8, 0.7, 0.18), "painted_metal", BLACK)
-    _road_gear(m, 1.45, -1.25, 0.70, 0.29, 2.26, -2.22, 0.55)
-    return m
+BICYCLES = np.array([[0.03, 0.03, 0.035], [0.03, 0.03, 0.035], [0.45, 0.45, 0.45], [0.30, 0.31, 0.32], [0.02, 0.05, 0.14], [0.28, 0.02, 0.02], [0.04, 0.14, 0.20], [0.52, 0.52, 0.50], [0.10, 0.16, 0.08], [0.36, 0.30, 0.20], [0.40, 0.18, 0.20]], np.float32)
 
 
 def _lamp() -> Mesh:
@@ -176,24 +85,62 @@ def _signal() -> Mesh:
     return m
 
 
+def _hydrant() -> Mesh:
+    """Red, 80 cm tall, with an outlet to each side and one to the street (x)."""
+    m, red = Mesh(), (0.36, 0.028, 0.018)
+    m.lathe((0, 0, 0), [(0.0, 0.0), (0.16, 0.0), (0.16, 0.05), (0.095, 0.06), (0.09, 0.50), (0.12, 0.52), (0.12, 0.58), (0.10, 0.60), (0.09, 0.68), (0.05, 0.74), (0.03, 0.75), (0.03, 0.80), (0.0, 0.80)], "painted_metal", red, segments=12)
+    for way, r in (((1, 0), 0.055), ((0, 1), 0.042), ((0, -1), 0.042)):
+        w = np.array(way, float)
+        for near, far, thick, colour in ((0.07, 0.15, r, red), (0.15, 0.19, r * 1.25, (0.45, 0.44, 0.42))):
+            m.beam((*w * near, 0.44), (*w * far, 0.44), 2 * thick, 2 * thick, "painted_metal", colour)
+    return m
+
+
+def _mirror() -> Mesh:
+    """The round mirror at blind corners: an orange post, the glass bulges towards x under a small hood."""
+    m, orange = Mesh(), (0.62, 0.17, 0.02)
+    m.lathe((0, 0, 0), [(0.0, 0.0), (0.045, 0.0), (0.045, 2.75), (0.0, 2.75)], "painted_metal", orange, segments=8)
+    a = np.linspace(0, 2 * np.pi, 25)
+    rows = [np.column_stack([np.full(25, 0.05 + x), r * np.cos(a), 2.45 + r * np.sin(a)]) for r, x in ((0.40, 0.03), (0.385, 0.05), (0.30, 0.085), (0.16, 0.115), (0.0, 0.125))]
+    i = np.arange(24)
+    grid = lambda k, n: np.concatenate([np.column_stack([i + k * 25, i + k * 25 + 1, i + k * 25 + 26]), np.column_stack([i + k * 25, i + k * 25 + 26, i + k * 25 + 25])])
+    m.add(np.concatenate(rows[1:]), np.concatenate([grid(k, 25) for k in range(3)]), vehicles.METAL, (0.80, 0.82, 0.84), smooth=True)
+    m.add(np.concatenate(rows[:2]), grid(0, 25), "painted_metal", orange)
+    m.add(rows[0], [[0, k + 1, k] for k in range(1, 23)], "painted_metal", orange)
+    hood = np.concatenate([np.column_stack([np.full(13, x), 0.42 * np.cos(a[:13]), 2.45 + 0.42 * np.sin(a[:13])]) for x in (0.05, 0.24)])
+    k = np.arange(12)
+    m.add(hood, np.concatenate([np.column_stack([k, k + 13, k + 14]), np.column_stack([k, k + 14, k + 1])]), "painted_metal", orange)
+    return m
+
+
+def _cone() -> Mesh:
+    m = Mesh()
+    m.box((0, 0, 0), (0.36, 0.36, 0.035), "painted_metal", (0.40, 0.055, 0.015))
+    for z0, z1, colour in ((0.035, 0.30, (0.52, 0.075, 0.018)), (0.30, 0.44, (0.62, 0.62, 0.60)), (0.44, 0.70, (0.52, 0.075, 0.018))):
+        r = lambda z: 0.145 - 0.165 * z
+        m.lathe((0, 0, 0), [(r(z0), z0), (r(z1), z1)] + ([(0.0, z1)] if z1 > 0.6 else []), "painted_metal", colour, segments=12)
+    return m
+
+
 def models(target: Path = TARGET) -> Path:
-    """Write the model of every kind into one file for the game."""
+    """Write the model of every kind into one file for the game. Vehicles have a second, simple one for further away."""
     from ..region import files
 
     sections = {}
-    for kind in KINDS:
-        mesh = globals()[f"_{kind}"]()
+    makers = {"lamp": _lamp, "pole": _pole, "wire": _wire, "signal": _signal, "hydrant": _hydrant, "mirror": _mirror, "cone": _cone, **VEHICLES, **{f"{kind}_far": partial(make, True) for kind, make in VEHICLES.items()}}
+    for kind, make in makers.items():
+        mesh = make()
         rows = []
         for (surface, colour, _), parts in mesh.groups.items():
-            paint = np.allclose(colour, MARKER, atol=2e-3)
-            how = PAINT if paint else PANE if surface == "glass" else SHINE if surface == "lamp" else PLAIN
+            paint = np.allclose(colour, vehicles.MARKER, atol=2e-3)
+            how = PAINT if paint else PANE if surface == "glass" else SHINE if surface == "lamp" else METAL if surface == vehicles.METAL else PLAIN
             for v, n, _ in parts:
                 rows.append(np.column_stack([v, n, np.broadcast_to([*((1.0, 1.0, 1.0) if paint else colour), how], (len(v), 4))]))
         data = np.concatenate(rows)
         unique, index = np.unique(np.round(data, 4), axis=0, return_inverse=True)
         game = lambda v: np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]).astype("<f4")
         sections |= {f"{kind}.vertex": game(unique[:, :3]), f"{kind}.normal": game(unique[:, 3:6]), f"{kind}.colour": unique[:, 6:].astype("<f4"), f"{kind}.index": index.reshape(-1, 3)[:, ::-1].reshape(-1).astype("<i4")}
-    files.write(target, sections, {"kinds": list(KINDS)})
+    files.write(target, sections, {"kinds": list(makers)})
     return target
 
 
@@ -206,6 +153,81 @@ def _matrix(x, y, z, way, tint, length=1.0) -> np.ndarray:
     dx, dy = way[:, 0], way[:, 1]
     length = np.broadcast_to(length, n)
     return np.column_stack([length * dx, zero, dy, x, zero, zero + 1, zero, z, -length * dy, zero, dx, -y, np.broadcast_to(tint, (n, 3)), zero]).astype(np.float32)
+
+
+def park(cars: list[np.ndarray], scooters: list[np.ndarray], height: np.ndarray, grid: Grid, seed: int, bikes: list[np.ndarray] = ()) -> dict[str, np.ndarray]:
+    """Vehicles on the places of parking lots: rows of x, y and the direction in which a place opens. Some lots are full, others nearly empty."""
+    dice = np.random.default_rng([seed, 6])
+    found: dict[str, list] = {}
+    for kinds, rows in ((CARS, cars), (((1.0, "scooter"),), scooters)):
+        for lot in rows:
+            full = dice.uniform(0.25, 0.9)
+            spot = lot[dice.random(len(lot)) < full]
+            if not len(spot):
+                continue
+            n = len(spot)
+            turn = np.where(dice.random(n) < 0.55, 1.0, -1.0) if kinds is CARS else -np.ones(n)
+            way = spot[:, 2:4] * turn[:, None] + dice.normal(0, 0.02 if kinds is CARS else 0.09, (n, 2))
+            way /= np.hypot(*way.T)[:, None]
+            at = spot[:, :2] + dice.normal(0, 0.09, (n, 2))
+            z = sample(height, grid, *at.T) + 0.045
+            paints = PAINTS if kinds is CARS else SCOOTERS
+            tint, sort, low = paints[dice.integers(0, len(paints), n)], dice.random(n), 0.0
+            for high, name in kinds:
+                chosen = (sort >= low) & (sort < high)
+                low = high
+                if chosen.any():
+                    found.setdefault(name, []).append(_matrix(*at[chosen].T, z[chosen], way[chosen], tint[chosen]))
+    for lot in bikes:
+        if not len(lot):
+            continue
+        n = len(lot)
+        z, way = sample(height, grid, *lot[:, :2].T) + 0.03, lot[:, 2:4]
+        found.setdefault("hoop", []).append(_matrix(*(lot[::2, :2] + 0.27 * np.column_stack([-way[::2, 1], way[::2, 0]])).T, z[::2], way[::2], (1, 1, 1)))
+        # They stand close together in some places and leave gaps in others, a few the other way round.
+        near = np.clip(np.sin(np.arange(n) / 4.5 + dice.uniform(0, 6)) * 0.4 + dice.uniform(0.35, 0.8), 0.05, 0.97)
+        i = np.nonzero(dice.random(n) < near)[0]
+        angle = np.radians(dice.normal(0, 7, len(i))) + np.pi * (dice.random(len(i)) < 0.15)
+        way = np.column_stack([way[i, 0] * np.cos(angle) - way[i, 1] * np.sin(angle), way[i, 0] * np.sin(angle) + way[i, 1] * np.cos(angle)])
+        at = lot[i, :2] + way * dice.normal(0, 0.10, len(i))[:, None]
+        found.setdefault("bicycle", []).append(_matrix(*at.T, z[i], way, BICYCLES[dice.integers(0, len(BICYCLES), len(i))]))
+    return {k: np.concatenate(v) for k, v in found.items()}
+
+
+def rentals(features: list[dict], lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray, seed: int) -> dict[str, np.ndarray]:
+    """Stations of rental bicycles: a row of docks along the closest road, most of them taken."""
+    import shapely
+
+    dice, found = np.random.default_rng([seed, 9]), {"rental": [], "dock": []}
+    roads = [shapely.LineString(road["line"][:, :2]) for road in lines if len(road["line"]) > 1]
+    look = lambda field, p: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(p[:, 0], p[:, 1]))]
+    if not roads:
+        return {}
+    tree = shapely.STRtree(roads)
+    for f in features:
+        if f["type"] != "bicycle_rental":
+            continue
+        spot = np.reshape([p[:2] for p in f["points"]], (-1, 2)).mean(0)
+        if np.abs(spot).max() > limit:
+            continue
+        road = roads[tree.nearest(shapely.Point(spot))]
+        s = road.project(shapely.Point(spot))
+        foot, ahead = (np.asarray(road.interpolate(v).coords[0]) for v in (s, min(s + 1.0, road.length)))
+        along = ahead - foot if s + 0.5 < road.length else foot - np.asarray(road.interpolate(road.length - 1.0).coords[0])
+        along = along / max(np.hypot(*along), 1e-6)
+        out = np.array([-along[1], along[0]])
+        out = out * (1.0 if (spot - foot) @ out > 0 else -1.0)
+        count = int(dice.integers(9, 22))
+        p = spot + along * ((np.arange(count) - (count - 1) / 2) * 0.72)[:, None]
+        p = p[~look(walled, p) & ~look(walled, p + out * 1.0) & (look(kerb, p - out * 0.9) > 0) & (look(kerb, p + out * 1.1) > 0)]
+        if len(p) < 4:
+            continue
+        taken = dice.random(len(p)) < dice.uniform(0.4, 0.95)
+        z, way = sample(height, grid, *p.T) + 0.04, np.broadcast_to(out, p.shape)
+        for name, chosen in (("rental", taken), ("dock", ~taken)):
+            if chosen.any():
+                found[name].append(_matrix(*p[chosen].T, z[chosen], way[chosen], (1, 1, 1)))
+    return {k: np.concatenate(v) for k, v in found.items() if v}
 
 
 def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray, urban: np.ndarray, seed: int) -> dict[str, np.ndarray]:
@@ -241,8 +263,17 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 q = p + left * hand * (width / 2 + 0.7)
                 ok = here(q) & (away > 4) & ~look(walled, q) & (look(kerb, q) > 0) & (look(urban, q) > 0.12)
                 found["lamp"].append(_matrix(*q[ok].T, level(q[ok]), (-left * hand)[ok], (1, 1, 1)))
-        elif width >= 3.5 and kind in ("residential", "unclassified", "tertiary", "service", "living_street"):
-            made = spots(road, 36.0, 6.0) if kind != "service" else None
+        elif width >= 3.5 and kind == "service" and "name" in item["tags"]:  # the roads of a campus or a park
+            made = spots(road, 30.0, 10.0)
+            if made:
+                p, way, away = made
+                left = np.column_stack([-way[:, 1], way[:, 0]])
+                hand = np.where(np.arange(len(p)) % 2, 1.0, -1.0)[:, None]
+                q = p + left * hand * (width / 2 + 0.6)
+                ok = here(q) & (away > 2) & ~look(walled, q) & (look(kerb, q) > 0)
+                found["lamp"].append(_matrix(*q[ok].T, level(q[ok]), (-left * hand)[ok], (1, 1, 1)))
+        elif width >= 3.5 and kind in ("residential", "unclassified", "tertiary", "living_street"):
+            made = spots(road, 36.0, 6.0)
             if made and len(made[0]) > 1:
                 p, way, away = made
                 left = np.column_stack([-way[:, 1], way[:, 0]])
@@ -258,6 +289,28 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                     wires = _matrix(*q[a].T, z[a], run / long[:, None], (1, 1, 1), long)
                     wires[:, 4] = z[a + 1] - z[a]  # the way climbs with the street
                     found["wire"].append(wires)
+        if kind not in ("trunk", "track") and (kind != "service" or "name" in item["tags"]):
+            made = spots(road, 95.0, float(dice.uniform(15, 80)))
+            if made and width >= 5.5:
+                p, way, away = made
+                left = np.column_stack([-way[:, 1], way[:, 0]])
+                q = p - left * (width / 2 + 0.45)
+                ok = here(q) & (away > 6) & ~look(walled, q) & (look(kerb, q) > 0) & ((look(urban, q) > 0.12) | (kind == "service"))
+                found["hydrant"].append(_matrix(*q[ok].T, level(q[ok]), left[ok], (1, 1, 1)))
+            made = spots(road, 1.0, 0.5)
+            if made and width < 9 and len(made[0]) > 2:
+                p, way, away = made
+                left = np.column_stack([-way[:, 1], way[:, 0]])
+                on = np.where(np.gradient(away) < 0, 1.0, -1.0)[:, None]  # towards the junction
+                q = p + way * on * 0.8 + left * on * (width / 2 + 0.5)
+                ok = here(q) & (away >= 1.0) & (away < 2.0) & (dice.random(len(p)) < 0.22) & ~look(walled, q) & (look(kerb, q) > 0)
+                found["mirror"].append(_matrix(*q[ok].T, level(q[ok]), ((way * on - left * on) * 0.7071)[ok], (1, 1, 1)))
+                i = np.nonzero(here(p) & (away > 1.0) & (dice.random(len(p)) < 0.006))[0]
+                for n in i:  # a few cones that somebody left at the edge
+                    q = p[n] + way[n] * np.arange(dice.integers(1, 4))[:, None] * 1.3 + left[n] * dice.choice((-1, 1)) * (width / 2 - 0.35) + dice.normal(0, 0.12, 2)
+                    q = q[here(q) & ~look(walled, q)]
+                    turn = dice.uniform(0, 2 * np.pi, len(q))
+                    found["cone"].append(_matrix(*q.T, level(q) + 0.05, np.column_stack([np.cos(turn), np.sin(turn)]), (1, 1, 1)))
         town = float(look(urban, road["line"][len(road["line"]) // 2][None])[0])
         if town < 0.25 or kind in ("track", "trunk"):
             continue
@@ -297,7 +350,8 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 q, facing, i = q[clear], facing[clear], i[clear]
                 sort = dice.random(len(i))
                 paint = PAINTS[dice.integers(0, len(PAINTS), len(i))]
-                for name, chosen, tint in (("truck", sort < 0.12, np.array([0.035, 0.12, 0.33])), ("van", (sort >= 0.12) & (sort < 0.38), None), ("car", sort >= 0.38, None)):
+                for name, low, high, tint in (("truck", 0, 0.10, np.array([0.035, 0.12, 0.33])), ("van", 0.10, 0.26, None), ("hatch", 0.26, 0.46, None), ("suv", 0.46, 0.70, None), ("car", 0.70, 0.95, None), ("car", 0.95, 1.0, TAXI)):
+                    chosen = (sort >= low) & (sort < high)
                     if chosen.any():
                         found[name].append(_matrix(*q[chosen].T, level(q[chosen]) + 0.05, facing[chosen], paint[chosen] if tint is None else tint))
         # Traffic lights where two larger streets meet.

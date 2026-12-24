@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
@@ -72,29 +74,70 @@ def comb(height: np.ndarray, grid: Grid, resolution: float) -> np.ndarray:
 
 
 def roughen(height: np.ndarray, grid: Grid, resolution: float, bare: np.ndarray | float = 0.5) -> np.ndarray:
-    """Add the relief that coarse height data lacks: ledges and gullies on bare cliffs, little under plants and on flat ground.
+    """Add the relief that the height data lacks: ledges and gullies on bare cliffs, little under plants and none on flat ground.
 
     bare is 1 where nothing grows and 0 under dense plants, whose roots and soil smooth the ground.
     """
-    if resolution <= 5:
-        return height
+    if resolution <= 5:  # the large shapes are known, only what lies between the measured points is missing
+        return (height + _worn(height, grid, bare)).astype(np.float32)
     height = comb(height, grid, resolution)
     steep = ndimage.gaussian_filter(slope_degrees(height, grid.spacing), 3)
     strength = 0.04 + np.clip((steep - 18) / 30, 0, 1) * (0.35 + 0.65 * bare)
     extra, wave, seed = np.zeros_like(height), min(2.0 * resolution, 48.0), 41
     while wave >= 3 * grid.spacing:
         # Folding the noise gives ridges and gullies instead of round bumps.
-        extra += (0.5 - np.abs(noise(grid, wave, seed))) * wave * 0.085
+        extra += (0.5 - np.abs(noise(grid, wave, seed))) * wave * 0.05
         wave, seed = wave / 2, seed + 1
-    # Beds of harder and softer rock, slightly tilted, stand out as ledges on cliffs.
-    x, y = np.meshgrid(grid.x().astype(np.float32), grid.y().astype(np.float32))
-    bed = height * 0.93 + (x + grid.origin[0]) * 0.30 + (y + grid.origin[1]) * 0.18 + noise(grid, 90, 51) * 7
-    layers = np.zeros_like(height)
-    for size, seed in ((26.0, 61), (11.0, 62)):
-        profile = ndimage.gaussian_filter1d(np.random.default_rng(seed).uniform(-1, 1, 4096), 0.6)
-        layers += np.interp(bed / size, np.arange(4096), profile, period=4096).astype(np.float32) * size * 0.22
+    layers = beds(height, grid) * 3.4
     cliff = np.clip((steep - 34) / 10, 0, 1) * np.clip(1.5 * bare, 0, 1) * np.clip(0.8 + noise(grid, 70, 63) * 0.6, 0, 1)
-    return (height + extra * strength + layers * cliff).astype(np.float32)
+    return (height + extra * strength + layers * cliff + _worn(height, grid, bare)).astype(np.float32)
+
+
+def beds(height: np.ndarray, grid: Grid) -> np.ndarray:
+    """Hardness of the rock, -1 to 1: slightly tilted and bent beds, which stand out as ledges. land_beds() in ground_look.gdshaderinc paints the same ones."""
+    x, y = np.meshgrid(grid.x().astype(np.float32) + grid.origin[0], grid.y().astype(np.float32) + grid.origin[1])
+    at = height + 0.20 * x + 0.12 * y + 9 * np.sin(0.011 * x + 1.7 * np.sin(0.007 * y)) + 6 * np.sin(0.017 * y + 1.5 * np.sin(0.009 * x))
+    return np.tanh(1.3 * np.sin(0.19 * at) + np.sin(0.47 * at + 1.3) + 0.7 * np.sin(0.83 * at + 2.1))
+
+
+def _worn(height: np.ndarray, grid: Grid, bare: np.ndarray | float) -> np.ndarray:
+    """What water and creeping soil do to slopes: troughs and ribs that run downhill in groups, and low mounds between them."""
+    steep = ndimage.gaussian_filter(slope_degrees(height, grid.spacing), 4)
+    lines = np.zeros_like(height)
+    for wave, depth, seed in ((42.0, 0.10, 71), (19.0, 0.088, 72), (9.0, 0.077, 73)):
+        run = _downhill(height, grid, wave, seed)
+        some = np.clip(noise(grid, wave * 5, seed + 10) * 1.4 + 0.55, 0, 1)
+        lines += (np.clip((run - 0.7) / 1.6, 0, 1) * 0.55 - np.clip((-run - 0.35) / 1.5, 0, 1.2)) * wave * depth * some
+    mounds = noise(grid, 14, 81) * 0.35 + noise(grid, 7, 82) * 0.22
+    # A wall would grow teeth along its edge.
+    return lines * (0.55 + 0.45 * bare) * np.clip((steep - 8) / 20, 0, 1) * np.clip(1.9 - steep / 38, 0.1, 1) + mounds * np.clip((steep - 2) / 12, 0, 1) * np.clip(1.9 - steep / 38, 0.1, 1)
+
+
+def _downhill(height: np.ndarray, grid: Grid, wave: float, seed: int) -> np.ndarray:
+    """Noise drawn out along the way that water takes. Its patches are wave metres wide and several times as long."""
+    step = max(1, int(wave / 4.5 / grid.spacing))
+    part, field, reach = height[::step, ::step], noise(grid, wave, seed)[::step, ::step], 0.55 * wave / grid.spacing / step
+    dy, dx = np.gradient(ndimage.gaussian_filter(part, 0.6 * wave / grid.spacing / step))
+    size = np.hypot(dx, dy) + 1e-3 * grid.spacing * step
+    down, right = (dy / size).astype(np.float32), (dx / size).astype(np.float32)
+    shares = [1 - k / 5.5 for k in range(1, 5)]
+
+    def trace(way: float) -> np.ndarray:
+        (row, col), total = np.indices(part.shape, dtype=np.float32), 0.0
+        for share in shares:
+            here = [row, col]
+            row = row + way * ndimage.map_coordinates(down, here, order=1, mode="nearest")
+            col = col + way * ndimage.map_coordinates(right, here, order=1, mode="nearest")
+            total = total + share * ndimage.map_coordinates(field, [row, col], order=1, mode="nearest")
+        return total
+
+    with ThreadPoolExecutor(2) as pool:
+        total = (field + sum(pool.map(trace, (-reach, reach)))) / (0.5 * np.sqrt(1 + 2 * np.sum(np.square(shares))))
+    if step == 1:
+        return total.astype(np.float32)
+    # Every kept point lies in the corner of its block, not in the middle.
+    row, col = np.indices(height.shape, dtype=np.float32) / step
+    return ndimage.map_coordinates(total, [row, col], order=1, mode="nearest").astype(np.float32)
 
 
 def noise(grid: Grid, wavelength: float, seed: int) -> np.ndarray:

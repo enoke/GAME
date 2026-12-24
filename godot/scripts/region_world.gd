@@ -12,10 +12,7 @@ const SOLID_REACH := 70.0
 const FAMOUS_LOAD := 1600.0
 const SKYLINE := [[2600.0, 0.0], [4500.0, 8.0], [7500.0, 14.0], [12000.0, 24.0], [20000.0, 40.0], [1e9, 70.0]]
 const WADE := 1.15
-## What stands along the streets: how far it is seen, how strongly its lamps shine after dark.
-const STREET := {"lamp": [900.0, 9.0], "pole": [700.0, 9.0], "wire": [420.0, 0.0], "signal": [700.0, 6.0], "scooter": [170.0, 0.6], "car": [380.0, 0.8], "van": [380.0, 0.8], "truck": [380.0, 0.8]}
-const LAMPS := 20
-const HEADS := {"lamp": Vector3(2.15, 7.9, 0), "pole": Vector3(1.35, 5.8, 0)}
+const EDGES := 1024  # pixels and metres of the map of edges around the player
 
 var side: float
 var squares := {}  # Vector2i -> entry of scene.json
@@ -30,14 +27,8 @@ var _mutex := Mutex.new()
 var _jobs: Array[int] = []
 var _town: ShaderMaterial
 var _boxes: ShaderMaterial
-var _road: ShaderMaterial
 var _river: ShaderMaterial
 var _spare: Array[Vector2i] = []  ## regions of the terrain that wait to be removed
-var _furniture := {}
-var _paints := {}
-var _lamps: Array[SpotLight3D] = []
-var _dark := 0.0
-var _lit_at := Vector3.INF
 var _box: BoxMesh
 var _raised: ArrayMesh
 var _skyline: Array[Dictionary] = []
@@ -45,6 +36,7 @@ var _skyline_at := 0
 var _solids := {}  # Vector3i(cell x, cell z, 0) -> StaticBody3D, or null while it is being made
 var _famous: Array = []
 var _last := Vector3.INF
+var _edges_at := Vector2.INF
 var _far_size: int
 var _far_spacing: float
 
@@ -74,7 +66,7 @@ func build(source: ScenePackage) -> bool:
 	add_child(murmur)
 	cover = GroundCover.new()
 	add_child(cover)
-	cover.build(terrain, package.info.ground.materials, absf(package.info.lat) < 38.0)
+	cover.build(terrain, package.info.ground.materials, package.info.lat, package.info.lon, rock_look)
 	terrain.data.maps_changed.connect(func() -> void: cover.refresh())
 	_famous = package.info.landmarks.duplicate(true)
 	indoors = Indoors.new()
@@ -154,45 +146,20 @@ func _away(key: Vector2i, flat: Vector2) -> float:
 func set_night(amount: float) -> void:
 	_town.set_shader_parameter("night", amount)
 	_boxes.set_shader_parameter("night", amount)
-	for paint: ShaderMaterial in _paints.values():
-		paint.set_shader_parameter("night", amount)
-	_dark = amount
-	_lit_at = Vector3.INF
 
 
 func _make_materials() -> void:
 	_town = ShaderMaterial.new()
 	_town.shader = load("res://shaders/town.gdshader")
-	for entry: Array in [["plaster", "walls/plaster_alb_ht"], ["plaster_bump", "walls/plaster_nrm_rgh"], ["brick", "walls/brick_alb_ht"], ["brick_bump", "walls/brick_nrm_rgh"], ["signs", "town/signs"], ["signs_upright", "town/signs_upright"]]:
+	for entry: Array in [["plaster", "walls/plaster_alb_ht"], ["plaster_bump", "walls/plaster_nrm_rgh"], ["brick", "walls/brick_alb_ht"], ["brick_bump", "walls/brick_nrm_rgh"], ["signs", "town/signs"], ["signs_upright", "town/signs_upright"], ["weather", "walls/weather"]]:
 		_town.set_shader_parameter(entry[0], load("res://assets/%s.png" % entry[1]))
 	_boxes = ShaderMaterial.new()
 	_boxes.shader = load("res://shaders/box.gdshader")
 	_box = BoxMesh.new()
 	_box.size = Vector3.ONE
-	_road = ShaderMaterial.new()
-	_road.shader = load("res://shaders/road.gdshader")
-	_road.set_shader_parameter("albedo_height", load("res://assets/terrain/asphalt_alb_ht.png"))
-	_road.set_shader_parameter("normal_rough", load("res://assets/terrain/asphalt_nrm_rgh.png"))
-	_road.set_shader_parameter("slabs", load("res://assets/terrain/sidewalk_alb_ht.png"))
-	_road.set_shader_parameter("slabs_bump", load("res://assets/terrain/sidewalk_nrm_rgh.png"))
-	_road.set_shader_parameter("stones", load("res://assets/terrain/gravel_alb_ht.png"))
-	var furniture := LandFile.open("res://assets/town/props.land")
-	for kind: String in STREET:
-		_furniture[kind] = furniture.sheet(kind, {Mesh.ARRAY_NORMAL: "normal", Mesh.ARRAY_COLOR: "colour"})
-		var paint := ShaderMaterial.new()
-		paint.shader = load("res://shaders/prop.gdshader")
-		paint.set_shader_parameter("shine", STREET[kind][1])
-		_paints[kind] = paint
-	_river = ShaderMaterial.new()
-	_river.shader = load("res://shaders/river.gdshader")
-	_river.set_shader_parameter("ripples", Lakes._ripple_texture())
-	_river.set_shader_parameter("heights", distance.height_map)
-	_river.set_shader_parameter("colours", distance.colours)
-	_river.set_shader_parameter("has_colours", true)
-	_river.set_shader_parameter("grid_size", float(distance.size))
-	_river.set_shader_parameter("grid_spacing", distance.spacing)
-	var tone: Array = package.info.region.get("water_colour", [0.015, 0.04, 0.04])
-	_river.set_shader_parameter("water_colour", Vector3(tone[0], tone[1], tone[2]))
+	streets = Streets.new()
+	add_child(streets)
+	_river = Lakes.material("river", distance.height_map, distance.colours, float(distance.size), distance.spacing, package.info.region.get("water_colour", [0.015, 0.04, 0.04]))
 
 
 # ---------------------------------------------------------------- work beside the game
@@ -237,12 +204,14 @@ func _read_square(key: Vector2i) -> Dictionary:
 		result.water = file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
 		result.course = Murmur.along(file.raw("water.vertex").to_vector3_array(), file.raw("water.flow").to_vector2_array(), Vector3((key.x + 0.5) * side, 0, (key.y + 0.5) * side))
 	result.curtain = Waterfalls.curtain(file)
-	if file.has("road.vertex"):
-		result.road = file.sheet("road", {Mesh.ARRAY_TEX_UV: "place", Mesh.ARRAY_CUSTOM0: "look"})
 	if file.has("solid"):
 		result.starts = file.raw("solid.starts").to_int32_array()
 		result.faces = file.raw("solid").to_vector3_array()
-	result.street = _read_street(file)
+	result.street = streets.read(file)
+	if file.has("borders"):
+		result.borders = Image.new()
+		result.borders.load_webp_from_buffer(file.raw("borders"))
+		result.borders.convert(Image.FORMAT_RG8)
 	var woods := FileAccess.open(folder.path_join(name + ".wood"), FileAccess.READ)
 	result.woods = []
 	for tile: Dictionary in entry.woods:
@@ -251,30 +220,6 @@ func _read_square(key: Vector2i) -> Dictionary:
 	for kind: String in ["houses", "bridges"]:
 		if entry.has(kind):
 			result.models.append(Models.read(folder.path_join(entry[kind])))
-	return result
-
-
-## Copies of street furniture, by cells of 256 m so that most of them can be left out of the picture.
-func _read_street(file: LandFile) -> Array:
-	var result := []
-	for kind: String in STREET:
-		if not file.has("street." + kind):
-			continue
-		var rows := file.raw("street." + kind).to_float32_array()
-		var cells := {}
-		for i in range(0, rows.size(), 16):
-			var cell := Vector2i(floori(rows[i + 3] / 256.0), floori(rows[i + 11] / 256.0))
-			if not cells.has(cell):
-				cells[cell] = PackedFloat32Array()
-			cells[cell].append_array(rows.slice(i, i + 16))
-		for cell: Vector2i in cells:
-			var many := MultiMesh.new()
-			many.transform_format = MultiMesh.TRANSFORM_3D
-			many.use_custom_data = true
-			many.mesh = _furniture[kind]
-			many.instance_count = cells[cell].size() / 16
-			many.buffer = cells[cell]
-			result.append([kind, many, Vector2(cell) * 256.0 + Vector2.ONE * 128.0])
 	return result
 
 
@@ -346,46 +291,10 @@ func follow(spot: Vector3, at_once := false) -> void:
 	indoors.follow(spot, at_once)
 	trees.follow(spot, at_once)
 	trees.solidify(spot)
+	_show_edges(Vector2(spot.x, spot.z))
 	cover.follow(spot, ground(spot.x, spot.z))
-	_light_street(spot)
+	streets.follow(spot)
 	murmur.follow(spot)
-
-
-## Real light only comes from the street lamps next to the player.
-func _light_street(spot: Vector3) -> void:
-	if spot.distance_squared_to(_lit_at) < 64.0:
-		return
-	_lit_at = spot
-	if _lamps.is_empty() and _dark > 0.0:
-		for i in LAMPS:
-			var lamp := SpotLight3D.new()
-			lamp.spot_range = 17.0
-			lamp.spot_angle = 68.0
-			lamp.spot_attenuation = 0.9
-			lamp.light_color = Color(1.0, 0.80, 0.56)
-			lamp.rotation.x = -PI / 2.0
-			lamp.shadow_enabled = false
-			add_child(lamp)
-			_lamps.append(lamp)
-	var found := []
-	if _dark > 0.0:
-		for key: Vector2i in _loaded:
-			if _away(key, Vector2(spot.x, spot.z)) > 150.0:
-				continue
-			var holder: Vector3 = _loaded[key].holder.position
-			for entry: Array in _loaded[key].street:
-				if not HEADS.has(entry[0]) or (entry[2] + Vector2(holder.x, holder.z)).distance_to(Vector2(spot.x, spot.z)) > 330.0:
-					continue
-				for i: int in entry[1].instance_count:
-					var place: Transform3D = entry[1].get_instance_transform(i)
-					var head: Vector3 = holder + place * HEADS[entry[0]]
-					found.append([head.distance_squared_to(spot), head])
-		found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	for i in _lamps.size():
-		_lamps[i].visible = i < found.size()
-		if _lamps[i].visible:
-			_lamps[i].position = found[i][1]
-			_lamps[i].light_energy = 5.0 * _dark
 
 
 ## Load everything around a place while the player waits.
@@ -500,23 +409,15 @@ func _add_square(key: Vector2i, square: Dictionary) -> void:
 	add_child(holder)
 	square.holder = holder
 	holder.position = Vector3((key.x + 0.5) * side, 0, (key.y + 0.5) * side)
-	for kind: String in ["road", "water"]:
-		if square.has(kind):
-			var sheet := MeshInstance3D.new()
-			sheet.mesh = square[kind]
-			sheet.material_override = _road if kind == "road" else _river
-			sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			holder.add_child(sheet)
+	if square.has("water"):
+		var sheet := MeshInstance3D.new()
+		sheet.mesh = square.water
+		sheet.material_override = _river
+		sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(sheet)
 	if square.curtain != null:
 		holder.add_child(Waterfalls.new(square.curtain, square.file.about.falls))
-	for entry: Array in square.street:
-		var copies := MultiMeshInstance3D.new()
-		copies.multimesh = entry[1]
-		copies.material_override = _paints[entry[0]]
-		copies.visibility_range_end = STREET[entry[0]][0] + 130.0
-		if entry[0] == "wire":
-			copies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(copies)
+	streets.put(square.street, holder)
 	for i in square.models.size():
 		if square.models[i] != null:
 			square.models[i] = models.put(square.models[i], holder.position, 0.0, 0.0, 0.0)
@@ -526,6 +427,7 @@ func _add_square(key: Vector2i, square: Dictionary) -> void:
 	if square.has("course"):
 		murmur.add(key, square.course)
 		square.erase("course")
+	_edges_at = Vector2.INF
 	square.tiles = square.woods.size()
 	square.erase("woods")
 	_loaded[key] = square
@@ -533,6 +435,20 @@ func _add_square(key: Vector2i, square: Dictionary) -> void:
 
 static func _tile(key: Vector2i, i: int) -> int:
 	return ((key.x + 64) * 128 + key.y + 64) * 4 + i
+
+
+## The edges of paths and houses around the player, put together from the maps of the squares.
+func _show_edges(flat: Vector2) -> void:
+	if flat.distance_to(_edges_at) < EDGES / 5.0:
+		return
+	_edges_at = flat.round()
+	var picture := Image.create(EDGES, EDGES, false, Image.FORMAT_RG8)
+	var corner := Vector2i(_edges_at) - Vector2i.ONE * (EDGES / 2)
+	for square: Dictionary in _loaded.values():
+		if square.has("borders"):
+			var from := corner - Vector2i(square.corner)
+			picture.blit_rect(square.borders, Rect2i(from.max(Vector2i.ZERO), Vector2i.ONE * EDGES - (from.max(Vector2i.ZERO) - from)), from.max(Vector2i.ZERO) - from)
+	_draw_borders(picture, _edges_at)
 
 
 func _drop_square(key: Vector2i) -> void:
@@ -546,6 +462,7 @@ func _drop_square(key: Vector2i) -> void:
 	for node: Variant in square.models:
 		if node != null:
 			models.take_away(node)
+	streets.forget(square.holder)
 	square.holder.queue_free()
 	murmur.drop(key)
 	_show_gaps()
@@ -650,8 +567,4 @@ func _update_skyline(flat: Vector2, limit: int) -> void:
 
 
 func _process(_delta: float) -> void:
-	# Mirrored land is drawn by the water, so it has to follow the sun by hand.
-	var lights := get_tree().get_nodes_in_group("sun")
-	if not lights.is_empty():
-		var sun: DirectionalLight3D = lights[0]
-		_river.set_shader_parameter("land_light", sun.light_energy * clampf(sun.global_basis.z.y, 0.0, 1.0) * 0.5 + 0.08)
+	Lakes.follow_sky(self, [_river])

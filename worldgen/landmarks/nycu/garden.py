@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 from shapely.geometry import Point
 
@@ -41,7 +43,23 @@ def marker_stone(m: Mesh, x: float, y: float, ground, seed: int) -> None:
     m.add(np.concatenate([low, high]), np.concatenate([np.c_[i, j, j + 7], np.c_[i, j + 7, i + 7], [[7, 7 + k, 8 + k] for k in range(1, 6)]]), "stone", P.GREY)
 
 
-def shore(m: Mesh, lake, ground, water: float, gaps=()) -> None:
+@lru_cache(1)
+def picnic() -> Mesh:
+    """A table of planks with a bench on both sides, all on the same slanting legs."""
+    m, oak = Mesh(), (0.40, 0.235, 0.095)
+    for y in np.linspace(-0.30, 0.30, 5):
+        m.box((0, y, 0.70), (1.8, 0.135, 0.04), "wood", oak, solid=False)
+    for y in (-0.80, -0.66, 0.66, 0.80):
+        m.box((0, y, 0.42), (1.8, 0.125, 0.04), "wood", oak, solid=False)
+    for x in (-0.6, 0.6):
+        m.beam((x, -0.88, 0.38), (x, 0.88, 0.38), 0.05, 0.10, "wood", oak, solid=False)
+        m.beam((x, -0.36, 0.66), (x, 0.36, 0.66), 0.05, 0.08, "wood", oak, solid=False)
+        for s in (-1, 1):
+            m.beam((x + 0.05, s * 0.62, 0.0), (x + 0.05, s * 0.24, 0.68), 0.05, 0.10, "wood", oak, solid=False)
+    return m
+
+
+def shore(m: Mesh, lake, ground, water: float, gaps=(), chain=(0.30, 0.055, 0.03), post=((0.16, 0), (0.16, 1.45), (0.12, 1.55), (0.0, 1.58))) -> None:
     """Granite posts with a chain between them, set back a little from the water."""
     line = lake.buffer(1.3).exterior
     count = round(line.length / 3.2)
@@ -50,25 +68,49 @@ def shore(m: Mesh, lake, ground, water: float, gaps=()) -> None:
     for i, (p, z) in enumerate(zip(posts, tops)):
         if any(g.contains(Point(p)) for g in gaps):
             continue
-        m.lathe((*p, z - 0.8), [(0.16, 0), (0.16, 1.45), (0.12, 1.55), (0.0, 1.58)], "stone", P.PALE, segments=8)
+        m.lathe((*p, z - 0.8), list(post), "stone", P.PALE, segments=10)
         q, high = posts[(i + 1) % count], tops[(i + 1) % count]
         if any(g.contains(Point(q)) for g in gaps):
             continue
         t = np.linspace(0, 1, 5)
         sag = np.c_[p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, z + 0.58 + (high - z) * t - 0.72 * t * (1 - t)]
         for a, b in zip(sag[:-1], sag[1:]):
-            m.beam(a, b, 0.035, 0.035, "painted_metal", (0.30, 0.055, 0.03), solid=False)
+            m.beam(a, b, 0.035, 0.035, "painted_metal", chain, solid=False)
+
+
+def goose_hut(m: Mesh, x: float, y: float, water: float, heading: float = 20.0) -> None:
+    """The house of the geese on its raft: low walls, open above them, under a roof of dark shingles."""
+    c, s = np.cos(np.radians(-heading)), np.sin(np.radians(-heading))
+
+    def at(u: float, v: float, z: float) -> tuple:
+        return x + u * c - v * s, y + u * s + v * c, water + z
+
+    m.box(at(0, 0, -0.25), (4.6, 2.2, 0.36), "wood", TIMBER, heading=heading, solid=False)
+    for u, v, size in ((0, 0.8, (2.4, 0.06, 0.75)), (0, -0.8, (2.4, 0.06, 0.75)), (-1.2, 0, (0.06, 1.6, 0.75))):
+        m.box(at(u, v, 0.11), size, "wood", TIMBER, heading=heading, solid=False)
+    for u in (-1.2, 1.2):
+        for v in (-0.8, 0.8):
+            m.box(at(u, v, 0.11), (0.1, 0.1, 1.45), "wood", TIMBER, heading=heading, solid=False)
+    eaves, ridge = 1.5, 2.15
+    for side in (-1, 1):
+        for k in range(4):  # rows of shingles, each a little over the one below
+            v0, v1 = 1.15 - 0.29 * k, 0.84 - 0.29 * k
+            z0, z1 = (eaves + (ridge - eaves) * (1 - v / 1.15) for v in (v0, max(v1, 0.0)))
+            m.beam(at(-1.6, side * (v0 + v1) / 2, (z0 + z1) / 2 + 0.05), at(1.6, side * (v0 + v1) / 2, (z0 + z1) / 2 + 0.05), 0.34, 0.05, "wood", (0.07, 0.06, 0.055), solid=False)
 
 
 def jet(m: Mesh, x: float, y: float, water: float) -> None:
-    """A low bell of spray around a nozzle that floats on the lake."""
+    """A low bell of drops around a nozzle that floats on the lake."""
     m.lathe((x, y, water - 0.15), [(0.0, 0), (0.55, 0), (0.55, 0.28), (0.12, 0.4), (0.12, 0.6)], "painted_metal", P.STEEL, segments=12)
-    for k in range(18):
-        a = 2 * np.pi * k / 18
-        t = np.linspace(0, 1, 6)
-        path = np.c_[x + np.cos(a) * 2.6 * t, y + np.sin(a) * 2.6 * t, water + 0.45 + 6.4 * t * (1 - t) - 0.45 * t]
-        for p, q in zip(path[:-1], path[1:]):
-            m.beam(p, q, 0.05, 0.05, "glass", (0.62, 0.68, 0.70), solid=False)
+    turn = np.random.default_rng(5)
+    n = 700
+    t, a = turn.uniform(0.05, 1, n) ** 0.8, turn.uniform(0, 2 * np.pi, n)  # drops on their way, closer together where they rise
+    out = 2.6 * t * turn.normal(1, 0.09, n)
+    at = np.c_[x + np.cos(a) * out, y + np.sin(a) * out, water + 0.45 + 6.4 * t * (1 - t) * turn.normal(1, 0.06, n) - 0.4 * t]
+    size = turn.uniform(0.012, 0.035, n)[:, None, None]
+    corners = np.array([[1, 0, 0], [-0.5, 0.87, 0], [-0.5, -0.87, 0], [0, 0, 1.6], [0, 0, -1.6]], float)
+    faces = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3], [1, 0, 4], [2, 1, 4], [0, 2, 4]])
+    m.add((at[:, None] + corners * size).reshape(-1, 3), (faces + 5 * np.arange(n)[:, None, None]).reshape(-1, 3), "plaster", (0.72, 0.74, 0.75), solid=False)
 
 
 def columns(m: Mesh, start, end, ground, count: int = 9, high: float = 3.6) -> None:

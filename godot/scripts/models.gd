@@ -3,14 +3,33 @@ extends Node3D
 ## Buildings and landmarks of a scene. Collision is built only near the player, because a city is too much at once.
 
 const SOLID_RANGE := 140.0
+## How far away thin things are still seen, and still throw a shadow: bars and frames, then railings and air conditioners.
+## Beyond that they are smaller than a point of the screen.
+const SEEN := {"-fine": 150.0, "-small": 420.0}
+const SHADED := {"-fine": 40.0, "-small": 130.0}
 const PLAIN := {
 	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "doorway": [0.06, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
-	"floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
+	"tiles": [0.4, 0.0, 0.0], "mosaic": [0.4, 0.0, 0.0], "floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
 }
+## How much a surface shows of the weather; 0.8 for all others.
+const WORN := {"marble": 0.55, "brick": 0.7, "wood": 0.6, "roof_metal": 0.40, "painted_metal": 0.40, "floodlit": 0.45, "gold": 0.12, "glass": 0.1, "doorway": 0.1, "lamp": 0.0, "grass": 0.0, "bark": 0.3, "rock": 0.6, "office": 0.55, "asphalt": 0.4, "tiles": 0.5, "mosaic": 0.5, "plaster": 0.42, "facade": 0.5, "concrete": 0.7}
+## How much of the light and dark of its picture a surface shows, 1 for all others. Paint covers what is below it.
+const SPOTTY := {"plaster": 0.35, "facade": 0.35, "concrete": 0.75, "roof_metal": 0.6}
+## Slabs of cut stone: width and height on walls, on floors.
+const SLABS := {"stone": Vector4(1.2, 0.6, 0.6, 0.6)}
+## Tiles on walls, as Taiwan has them: width, height, joint, laid in bond.
+const TILES := {"tiles": Vector4(0.235, 0.068, 0.008, 1.0), "mosaic": Vector4(0.10, 0.10, 0.006, 0.0)}
+## Plain surfaces are not perfectly even either: [strength, metres] of the dents.
+const DENTS := {"painted_metal": [0.10, 2.0], "floodlit": [0.10, 2.0], "gold": [0.35, 5.0]}
 
 var _materials := {}
 var _waiting: Array[MeshInstance3D] = []
+var _ranged: Array[Dictionary] = []  # nodes that are seen between two distances
+var _thin: Array[Dictionary] = []  # nodes that throw a shadow only close by
+var _next := 0
+var _zoom := 1.0  # a long lens brings small things nearer
 var triangles := 0
+var damp := 0.8  ## of the climate, see wall.gdshaderinc
 
 
 func build(package: ScenePackage) -> void:
@@ -30,6 +49,28 @@ func build(package: ScenePackage) -> void:
 			_prepare(far, false, 0.0, float(entry.switch))
 
 
+func _process(_delta: float) -> void:
+	if _materials.has("water"):
+		Lakes.follow_sky(self, [_materials.water])
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	var zoom := clampf(tan(deg_to_rad(34.0)) / tan(deg_to_rad(camera.fov) / 2.0), 1.0, 12.0)
+	if absf(zoom / _zoom - 1.0) > 0.1:
+		_zoom = zoom
+		_ranged.map(_set_range)
+	for i in mini(_thin.size(), 100):
+		_next = (_next + 1) % _thin.size()
+		var entry := _thin[_next]
+		var near: bool = camera.global_position.distance_to(entry.node.global_transform * entry.middle) < entry.shaded * _zoom
+		entry.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _set_range(entry: Dictionary) -> void:
+	entry.node.visibility_range_end = entry.until * _zoom
+	entry.node.visibility_range_begin = entry.from * _zoom
+
+
 ## Show a model that read() has loaded. It is seen between two distances, 0 for no limit.
 func put(model: Node3D, at: Vector3, until: float, from: float, floodlight: float) -> Node3D:
 	add_child(model)
@@ -41,6 +82,8 @@ func put(model: Node3D, at: Vector3, until: float, from: float, floodlight: floa
 
 func take_away(model: Node3D) -> void:
 	_waiting = _waiting.filter(func(node: MeshInstance3D) -> bool: return not model.is_ancestor_of(node))
+	_ranged = _ranged.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
+	_thin = _thin.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
 	model.queue_free()
 
 
@@ -57,8 +100,23 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		var original := node.mesh.surface_get_material(0)
 		node.material_override = _surface(original.resource_name if original != null else "plaster")
-		node.visibility_range_end = until
-		node.visibility_range_begin = from
+		var box := node.mesh.get_aabb()
+		var entry := {"node": node, "until": until, "from": from, "middle": box.get_center()}
+		for kind: String in SEEN:
+			if node.name.contains(kind):
+				entry.until = SEEN[kind] + box.size.length() / 2.0
+				entry.shaded = SHADED[kind] + box.size.length() / 2.0
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				_thin.append(entry)
+		if node.has_meta("extras"):
+			# Distances are measured from the middle of the box. The detailed and the simple model need the same one.
+			var written: Array = node.get_meta("extras").middle
+			var middle := Vector3(written[0], written[1], written[2])
+			var half := (box.position - middle).abs().max((box.end - middle).abs())
+			node.custom_aabb = AABB(middle - half, 2.0 * half)
+		if entry.until > 0.0 or entry.from > 0.0:
+			_ranged.append(entry)
+			_set_range(entry)
 		triangles += node.mesh.surface_get_array_index_len(0) / 3
 		if solid and not node.name.contains("-pass"):
 			_waiting.append(node)
@@ -73,6 +131,9 @@ func _light_up(root: Node3D, strength: float) -> void:
 func _surface(key: String) -> ShaderMaterial:
 	if _materials.has(key):
 		return _materials[key]
+	if key == "water":
+		_materials[key] = Lakes.pond()
+		return _materials[key]
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/surface.gdshader")
 	var kinds := {"facade": 1, "office": 2}
@@ -85,13 +146,30 @@ func _surface(key: String) -> ShaderMaterial:
 	material.set_shader_parameter("doorway", key == "doorway")
 	if ResourceLoader.exists(picture):
 		material.set_shader_parameter("textured", true)
+		material.set_shader_parameter("shapeless", file in ["plaster", "stone", "asphalt", "rock", "grass"])
 		material.set_shader_parameter("albedo_height", load(picture))
 		material.set_shader_parameter("normal_rough", load("res://assets/%s/%s_nrm_rgh.png" % [folder, file]))
 		material.set_shader_parameter("tile", _tiles().get(file, 3.0))
+		if ResourceLoader.exists("res://assets/walls/%s_stones.png" % file):
+			material.set_shader_parameter("paved", true)
+			if file == "brick":
+				material.set_shader_parameter("mortar", Color(0.30, 0.275, 0.235, 1.0))
+			material.set_shader_parameter("stones", load("res://assets/walls/%s_stones.png" % file))
 	elif PLAIN.has(key):
 		material.set_shader_parameter("roughness", PLAIN[key][0])
 		material.set_shader_parameter("metallic", PLAIN[key][1])
 		material.set_shader_parameter("glow", PLAIN[key][2])
+		if DENTS.has(key):
+			material.set_shader_parameter("relief", DENTS[key][0])
+			material.set_shader_parameter("tile", DENTS[key][1])
+			material.set_shader_parameter("normal_rough", load("res://assets/walls/plaster_nrm_rgh.png"))
+	material.set_shader_parameter("weather", load("res://assets/walls/weather.png"))
+	material.set_shader_parameter("worn", WORN.get(key, 0.8))
+	material.set_shader_parameter("spotty", SPOTTY.get(key, 1.0))
+	material.set_shader_parameter("slabs", SLABS.get(key, Vector4.ZERO))
+	material.set_shader_parameter("glazed_tiles", TILES.get(key, Vector4.ZERO))
+	material.set_shader_parameter("damp", damp)
+	material.set_shader_parameter("glass", key == "glass" or key == "doorway")
 	_materials[key] = material
 	return material
 

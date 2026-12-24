@@ -331,8 +331,7 @@ def _shore_lamps(m: K.Campus, features: list[dict], lake: Polygon) -> None:
 
 
 def _pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
-    colour = K.WATER if name != "荷塘" else (0.10, 0.14, 0.05)
-    K.lid(m, shape.buffer(1.2), water, "glass", colour, solid=False)
+    K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
     if name == "荷塘":  # lotus leaves
         turn = np.random.default_rng(3)
         x0, y0, x1, y1 = shape.bounds

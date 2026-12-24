@@ -5,11 +5,17 @@ from __future__ import annotations
 import numpy as np
 from shapely.affinity import scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import nearest_points, unary_union
 
+from ...indoors.house import whole
 from . import kit as K
-from .buildings import ASH, GRID, OLD_WHITE, RIBBON, SHEET, WARD
+from .buildings import ASH, OLD_WHITE, RIBBON, SHEET, TABLE, WARD, raise_block
 
-TILE = dict(wall=K.PINK, bay=3.3, pier=1.6, sill=1.05, head=0.75, depth=0.35)
+ROSE = (0.50, 0.405, 0.390)  # the paler of the two tiles
+TILE = dict(wall=K.PINK, surface="tiles", bay=3.3, pier=1.5, sill=1.05, head=0.75, depth=0.35, split=2, mullion=0.18, stripes=((0.30, 0.46, ROSE), (0.72, 0.88, ROSE)))
+TEAL = (0.030, 0.095, 0.100)  # coated glass of the nineties
+CLEAN = (0.70, 0.695, 0.67)  # the white of the three 綜合大樓
+CRATE = dict(wall=CLEAN, bay=2.35, pier=0.55, sill=1.0, head=0.5, depth=0.7, corner=3.4, ledge=0.0, pipes=False)
 
 
 def _half(shape: Polygon, a, b) -> Polygon:
@@ -27,7 +33,7 @@ def _floor(m: K.Campus, shape: Polygon) -> float:
 
 def library(m: K.Campus, shape: Polygon) -> None:
     """旺宏館, the 學習資源中心: a curved house of brick in front, a white one with open galleries behind, and glass between them."""
-    brick = (0.27, 0.215, 0.165)
+    brick = (0.30, 0.235, 0.175)
     base = _floor(m, shape)
     oval = Polygon(K.circle(0, 0, 1, 72))
     oval = translate(scale(oval, 25.0, 17.0, origin=(0, 0)), 17.0, 525.5)
@@ -36,13 +42,15 @@ def library(m: K.Campus, shape: Polygon) -> None:
     hall = max(getattr(hall, "geoms", [hall]), key=lambda p: p.area)
     # The oval: four storeys of brick with few, narrow bands of windows, open at the foot on the side of the road.
     ring = K.corners(oval, 0.02)
-    m_top = base + 16.4
+    m_top = base + 4 * 4.2
+    K.rooms(m, oval, base, 4, 4.2)
     for k, (a, b) in enumerate(zip(ring, np.roll(ring, -1, 0))):
         x, y = (a + b) / 2
         south = y < 519
-        K.facade(m, a, b, base, m.at(x, y) - 1.0, 4, 4.1, wall=brick, surface="brick", corner=0.05, bay=9.0, sill=1.5, head=1.4, depth=0.5, parapet=0.0, blank=not (south and k % 9 in (1, 2, 3, 4, 5, 6)))
+        K.facade(m, a, b, base, m.at(x, y) - 1.0, 4, 4.2, wall=brick, surface="tiles", ledge=0.0, pipes=False, corner=0.05, bay=9.0, sill=1.5, head=1.4, depth=0.5, parapet=0.0, blank=not (south and k % 9 in (1, 2, 3, 4, 5, 6)))
     K.lid(m, oval, m_top, "concrete", (0.12, 0.115, 0.11))
-    K.rim(m, oval, m_top, m_top + 0.9, 0.4, "brick", brick)
+    K.rim(m, oval, m_top, m_top + 0.9, 0.4, "tiles", brick)
+    _outer_stair(m, oval, base, brick)
     # The roof over the auditorium leans back and up to the glass.
     sheet = np.array([(2, 515.5), (31, 518), (33.5, 541), (-2, 539)])
     low, high = m_top + 0.9, m_top + 5.4
@@ -53,7 +61,8 @@ def library(m: K.Campus, shape: Polygon) -> None:
         m.quad((*sheet[i], m_top), (*sheet[j], m_top), (*sheet[j], z[j]), (*sheet[i], z[i]), "glass" if i == 2 else "painted_metal", K.DARK if i == 2 else ASH)
     for x, y in ((-3.5, 512.5), (1.5, 509.6), (31, 509.3), (37, 512.4)):  # slanted legs under the curve
         m.beam((x, y, m.at(x, y) - 0.5), (x + (2.0 if x < 17 else -2.0), y + 3.2, base + 4.4), 0.8, 0.8, "plaster", K.WHITE)
-    K.block(m, hall, 4, 4.0, base=base, wall=K.DARK, surface="painted_metal", glass=K.FRAME_DARK, bay=2.8, pier=0.12, sill=0.12, head=0.10, depth=0.12, corner=0.12, parapet=0.2, roof=(0.045, 0.05, 0.055))
+    K.block(m, hall, 4, 4.2, base=base, wall=K.DARK, surface="painted_metal", glass=K.FRAME_DARK, bay=2.8, pier=0.12, sill=0.12, head=0.10, depth=0.12, corner=0.12, parapet=0.2, roof=(0.045, 0.05, 0.055))
+    K.entrance(m, hall, -6.2, 540.0, base, 4.2, 3.4, 2.4, 3.2, K.DARK, "painted_metal", sign="旺宏館", ink=(0.62, 0.62, 0.60))
     # The white house stands on round columns at its western end, where the galleries are open.
     a, b = np.array([-43.0, 552]), np.array([-17.0, 533])
     into = K.outward(K.compass(a, b)) * -7.0
@@ -64,15 +73,15 @@ def library(m: K.Campus, shape: Polygon) -> None:
     floor = base + 8.4
     u = (b - a) / np.hypot(*(b - a))
     back = into / 7.0 * 2.4
-    _, top = K.block(m, _half(white, a + back, b + back), 5, 4.05, base=floor, foot=floor - 0.02, wall=K.WHITE, bay=9.0, pier=3.4, sill=1.4, head=1.2, depth=0.4, parapet=1.2, roof=(0.10, 0.10, 0.10),
+    _, top = K.block(m, _half(white, a + back, b + back), 5, 4.2, base=floor, foot=floor - 0.02, wall=CLEAN, surface="painted_metal", bay=9.0, pier=3.4, sill=1.4, head=1.2, depth=0.4, parapet=1.2, pipes=False, roof=(0.10, 0.10, 0.10),
                      sides=((K.compass(a, b), dict(bay=3.3, pier=0.12, sill=0.15, head=0.15, depth=0.15, corner=0.3)),))
     for i in range(6):  # five open galleries, each with a white balustrade and slender posts
-        z = floor + 4.05 * i
-        K.slab(m, Polygon([a, b, b + back, a + back]), z - 0.35, z, "plaster", K.WHITE)
+        z = floor + 4.2 * i
+        K.slab(m, Polygon([a, b, b + back, a + back]), z - 0.35, z, "plaster", CLEAN)
         if i < 5:
-            K.wall_along(m, np.array([a, b]) + back * 0.05, z - 0.35, z + 1.05, 0.2, "plaster", K.WHITE)
-            for s in np.linspace(0.3, np.hypot(*(b - a)) - 0.3, 7):
-                K.slab(m, K.rect(*(a + u * s + back * 0.12), 0.3, 0.3, 36), z, z + 3.7, "plaster", K.WHITE)
+            K.wall_along(m, np.array([a, b]) + back * 0.05, z - 0.35, z + 1.05, 0.2, "plaster", CLEAN)
+            for s in np.linspace(0.25, np.hypot(*(b - a)) - 0.25, 15):  # upright blades of concrete against the sun
+                K.slab(m, K.rect(*(a + u * s + back * 0.26), 0.22, 1.05, K.compass(a, b) + 180), z, z + 3.85, "concrete", (0.44, 0.42, 0.385))
     for s in (3.0, 10.7, 18.4, 26.1, 30.6):
         x, y = a + u * s + into * 0.23
         m.lathe((x, y, m.at(x, y) - 0.8), [(0.62, 0), (0.62, base + 8.4 - m.at(x, y) + 0.8)], "plaster", K.WHITE, segments=20)
@@ -87,6 +96,22 @@ def library(m: K.Campus, shape: Polygon) -> None:
     K.write(m, "學習資源中心　旺宏館", (*(np.array([x, y]) + K.outward(208) * 0.27), float(z.max()) + 0.42), 208, 0.52, depth=0.04, colour=K.DARK, font="kai")
 
 
+def _outer_stair(m: K.Campus, oval: Polygon, base: float, colour) -> None:
+    """The stair that climbs along the curve of the oval behind a solid parapet, from the road to the storey above the hall."""
+    line = K.along(np.asarray(oval.buffer(2.3).exterior.coords)[::-1, :2], 1.0)
+    south = np.flatnonzero((line[:, 1] < 512.5) & (line[:, 0] > 2) & (line[:, 0] < 40))
+    line = line[south[np.argsort(line[south, 0])]]
+    run = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))]) / 1.0
+    rise = base + 4.2 * np.clip((run - 1.5) / max(run[-1] - 5.0, 1.0), 0, 1)
+    ground = m.at(*line.T)
+    walk = np.maximum(rise, ground + 0.03)
+    K.ribbon(m, line, walk, 1.15, -1.15, "concrete", K.CONCRETE)
+    K.ribbon(m, line, walk - 0.35, -1.15, 1.15, "plaster", K.WHITE, solid=False)
+    away = K.sideways(line)
+    for t in (-1.2,):
+        K.wall_along(m, line + away * t, np.where(walk - ground < 2.4, ground - 0.4, walk - 0.4), walk + 1.05, 0.16, "tiles", colour)
+
+
 def chemistry(m: K.Campus, shape: Polygon) -> None:
     """化學館: eight storeys of pink tiles below an arched crown, a lower wing with a band of blue glass, and a spiral of balconies."""
     base = _floor(m, shape)
@@ -96,14 +121,26 @@ def chemistry(m: K.Campus, shape: Polygon) -> None:
     high = max(getattr(high, "geoms", [high]), key=lambda p: p.area)
     K.block(m, low, 5, 3.6, base=base, roof=K.TERRACOTTA, **TILE)
     a, b = K.front(low, 215, 0.35)
-    K.plate(m, a, b, box(3.0, base + 11.2, float(np.hypot(*(b - a))) - 2.0, base + 17.2), 0.35, 0.0, "glass", (0.022, 0.075, 0.115))
+    for i in range(2, 5):  # the laboratories look out through long bands of coated glass
+        K.plate(m, a, b, box(1.2, base + 3.6 * i + 0.95, float(np.hypot(*(b - a))) - 0.6, base + 3.6 * i + 3.05), 0.12, 0.0, "glass", TEAL)
+        for x in np.arange(1.2, float(np.hypot(*(b - a))) - 0.6, 2.4):
+            K.plate(m, a, b, box(x - 0.04, base + 3.6 * i + 0.95, x + 0.04, base + 3.6 * i + 3.05), 0.17, 0.12, "painted_metal", K.STEEL, solid=False)
     _, top = K.block(m, high, 8, 3.55, base=base, **TILE)
+    a, b = K.front(high, 37)  # towards 光復路 a shaft of glass at the corner
+    K.plate(m, a, b, box(1.4, base + 5.0, 7.6, top - 2.2), 0.6, 0.0, "glass", TEAL)
+    for x in np.linspace(1.4, 7.6, 5):
+        K.plate(m, a, b, box(x - 0.06, base + 5.0, x + 0.06, top - 2.2), 0.68, 0.6, "painted_metal", K.STEEL, solid=False)
+    for z in np.arange(base + 5.0, top - 2.0, 1.775):
+        K.plate(m, a, b, box(1.4, z - 0.05, 7.6, z + 0.05), 0.68, 0.6, "painted_metal", K.STEEL, solid=False)
     a, b = K.front(high, 217, near=(165, 605))
     wide = float(np.hypot(*(b - a)))
+    K.plate(m, a, b, box(0.4, base + 3.6, 3.6, top - 0.8), 0.10, 0.0, "glass", (0.016, 0.022, 0.026))  # the dark joint between the two wings
     c = wide * 0.52
     arch = LineString([(c + 7.5 * np.cos(t), top - 0.4 + 4.0 * np.sin(t)) for t in np.linspace(0, np.pi, 17)])
     K.plate(m, a, b, arch.buffer(0.55, cap_style="flat"), 1.6, -0.6, "plaster", K.PALE)
-    K.plate(m, a, b, Polygon([*arch.coords, (c - 7.5, top - 0.5)]), 0.3, 0.0, "plaster", K.PINK)
+    K.plate(m, a, b, Polygon([*arch.coords, (c - 7.5, top - 0.5)]), 0.3, 0.0, "tiles", K.PINK)
+    for x in (-1.5, -0.5, 0.5, 1.5):  # two pairs of thin columns up to the crown
+        K.plate(m, a, b, box(c + x - 0.18 + np.sign(x) * 0.6, base + 14.4, c + x + 0.18 + np.sign(x) * 0.6, top + 2.6), 0.9, 0.0, "plaster", K.PALE)
     K.plate(m, a, b, box(c - 8, base + 25.4, c + 8, base + 26.2), 1.5, 0.0, "plaster", K.PALE)
     portal = box(c - 7, base - 1.5, c + 9, base + 14.4).difference(box(c - 4.6, base - 1.5, c + 6.6, base + 3.6))
     holes = [box(c - 5.4 + 3.1 * i, base + 5.4 + 3.5 * k, c - 3.9 + 3.1 * i, base + 7.1 + 3.5 * k) for i in range(5) for k in range(3)]
@@ -111,7 +148,7 @@ def chemistry(m: K.Campus, shape: Polygon) -> None:
         portal = portal.difference(h)
     K.plate(m, a, b, portal, 1.8, 0.0, "plaster", K.PALE)
     middle = a + (b - a) * (c + 1.0) / wide
-    K.entrance(m, high, *(middle + K.outward(K.compass(a, b)) * 4), base, 3.55, 7.0, 3.6, 3.3, K.PALE)
+    K.entrance(m, high, *(middle + K.outward(K.compass(a, b)) * 4), base, 3.55, 7.0, 3.6, 3.3, K.PALE, sign="化學館")
     x, y = 112.5, 643.0  # the stair that winds up at the corner
     for i in range(8):
         z = base + 2.6 + i * 2.9
@@ -125,25 +162,39 @@ def chemistry(m: K.Campus, shape: Polygon) -> None:
 def chemical_engineering(m: K.Campus, shape: Polygon) -> None:
     """化工館: pink tiles with paler bands, a gable over the middle, and a wide flight of steps to the sundial."""
     base = _floor(m, shape) + 1.0
-    _, top = K.block(m, shape, 7, 3.6, base=base, wall=K.PINK, band=(0.47, 0.33, 0.27), bay=3.2, pier=1.5, sill=1.05, head=0.8, depth=0.35)
+    _, top = K.block(m, shape, 7, 3.6, base=base, **{**TILE, "stripes": ((0.36, 0.62, ROSE), (3.02, 3.20, ROSE))})
     a, b = K.front(shape, 141, near=(76, 623))
     wide = float(np.hypot(*(b - a)))
-    K.plate(m, a, b, Polygon([(0.5, top - 0.2), (wide - 0.5, top - 0.2), (wide - 0.5, top + 1.2), (wide / 2, top + 4.2), (0.5, top + 1.2)]), 0.3, -0.6, "plaster", K.PINK)
-    K.entrance(m, shape, 78, 621, base, 3.6, 9.0, 4.0, 3.6, K.PALE)
+    K.plate(m, a, b, Polygon([(0.5, top - 0.2), (wide - 0.5, top - 0.2), (wide - 0.5, top + 1.2), (wide / 2, top + 4.2), (0.5, top + 1.2)]), 0.3, -0.6, "tiles", K.PINK)
+    K.plate(m, a, b, box(wide / 2 - 5.2, base + 14.6, wide / 2 + 5.2, base + 21.4), 0.55, 0.0, "tiles", K.PINK)  # a bay two storeys high stands out below the gable
+    for z in (base + 15.6, base + 19.2):
+        for x in (-3.6, -1.2, 1.2, 3.6):
+            K.plate(m, a, b, box(wide / 2 + x - 0.9, z, wide / 2 + x + 0.9, z + 1.7), 0.58, 0.55, "glass", K.DARK, solid=False)
+    K.plate(m, a, b, box(wide / 2 - 0.16, base + 4.6, wide / 2 + 0.16, top + 4.6), 0.75, 0.0, "plaster", K.PALE)
+    K.entrance(m, shape, 78, 621, base, 3.6, 9.0, 4.0, 3.6, K.PALE, gable=1.7, step=(0.30, 0.13, 0.095), sign="化工館")
 
 
 def engineering_one(m: K.Campus, shape: Polygon) -> None:
     """工程一館: a long slab of nine storeys, pink below and pale above, with a tower of pink tiles at the end."""
     base = _floor(m, shape)
-    look = dict(bay=3.4, pier=0.6, sill=1.0, head=0.65, depth=0.4)
-    _, middle = K.block(m, shape, 6, 3.7, base=base, wall=(0.50, 0.33, 0.27), band=(0.52, 0.38, 0.33), parapet=0.0, **look)
-    _, top = K.block(m, shape, 3, 3.7, base=middle, foot=middle, wall=K.PALE, **look)
+    pale = (0.43, 0.405, 0.375)
+    look = dict(surface="tiles", bay=6.6, pier=0.7, sill=1.0, head=0.65, depth=0.4, split=3, mullion=0.16)
     a, b = K.front(shape, 306)
-    u = (b - a) / np.hypot(*(b - a))
+    u, wide = (b - a) / np.hypot(*(b - a)), float(np.hypot(*(b - a)))
     into = -K.outward(K.compass(a, b))
+    cut = a + u * 19.0
+    head = max((_half(shape, *line) for line in ((cut, cut + into), (cut + into, cut))), key=lambda p: -p.centroid.distance(Point(a)))
+    rest = shape.difference(head.buffer(0.01, join_style="mitre"))
+    rest = max(getattr(rest, "geoms", [rest]), key=lambda p: p.area)
+    head = head.union(Polygon([a + u * 0.2 - into * 0.7, cut - into * 0.7, cut + into, a + u * 0.2 + into])).buffer(0)  # the northern third stands out a little and is higher
+    K.block(m, head, 9, 3.7, base=base, wall=pale, parapet=4.2, **look)
+    _, middle = K.block(m, rest, 6, 3.7, base=base, wall=pale, band=(0.335, 0.232, 0.215), parapet=0.0, stripes=((0.40, 0.56, pale),), **look)
+    _, top = K.block(m, rest, 3, 3.7, base=middle, foot=middle, wall=pale, **look)
     tower = Polygon([b - u * 8 - into * 1.4, b - into * 1.4, b + into * 9, b - u * 8 + into * 9])
-    K.block(m, tower, 10, 3.75, base=base, wall=K.PINK, bay=8.0, pier=3.0, sill=1.2, head=0.9)
-    K.entrance(m, shape, *(a + u * 46 - into * 5), base, 3.7, 8.0, 4.0, 3.4, K.PALE)
+    K.block(m, tower, 10, 3.75, base=base, wall=K.PINK, surface="tiles", bay=8.0, pier=3.0, sill=1.2, head=0.9)
+    for i in range(1, 9):  # slabs of the escape balconies stand out at the southern end
+        K.slab(m, K.rect(*(b + u * 0.5 + into * 13), 1.6, 4.5, K.compass(a, b) + 180), base + 3.7 * i - 0.2, base + 3.7 * i, "concrete", K.PALE)
+    K.entrance(m, head, *(a + u * 9.5 - into * 5), base, 3.7, 9.0, 3.6, 3.4, pale, "tiles", sign="工程一館")
     K.roof_boxes(m, top, [(*(a + u * 40 + into * 8), 14, 8, 3.6, K.compass(a, b) + 180)], "plaster", K.PALE)
 
 
@@ -153,31 +204,31 @@ def education(m: K.Campus, shape: Polygon) -> None:
     x, y = shape.centroid.coords[0]
     court = Polygon(K.rect(x, y, 14, 14, 54))
     ring = Polygon(shape.exterior.coords, [court.exterior.coords])
-    _, top = K.block(m, ring, 3, 3.9, base=base, wall=(0.33, 0.315, 0.28), bay=4.2, pier=0.45, sill=1.25, head=0.75, depth=0.7, parapet=0.0)
+    _, top = K.block(m, ring, 3, 3.9, base=base, wall=(0.42, 0.41, 0.375), bay=4.2, pier=0.45, sill=1.25, head=0.75, depth=0.7, parapet=0.0, split=2, hood=0.95, fins=0.45, units=0.22)
     K.slab(m, Polygon(shape.simplify(1.0).buffer(1.9, join_style="mitre").exterior.coords, [court.exterior.coords]), top, top + 0.55, "concrete", (0.30, 0.29, 0.26))
     K.lid(m, court.buffer(-0.1), top + 0.3, "glass", (0.03, 0.05, 0.055))
     K.solar(m, x - 11, y + 2, 14, 12, 144, top + 0.7)
-    K.entrance(m, shape, -32, 560, base, 3.9, 6.0, 4.0, 3.2, (0.33, 0.315, 0.28))
+    K.entrance(m, shape, -32, 560, base, 3.9, 6.0, 4.0, 3.2, (0.36, 0.35, 0.32), frame=(0.42, 0.33, 0.01), sign="教育館")
 
 
 def third(m: K.Campus, shape: Polygon) -> None:
     """第三綜合大樓: nine storeys, a white grid of square windows, and dark bands over the glass of the entrance."""
     base = _floor(m, shape) + 0.4
-    _, top = K.block(m, shape, 9, 3.55, base=base, **dict(GRID, bay=2.9, pier=1.15, sill=1.2, head=0.85, depth=0.6))
+    _, top = K.block(m, shape, 9, 3.55, base=base, **CRATE)
     a, b = K.front(shape, 0)
     wide = float(np.hypot(*(b - a)))
-    K.plate(m, a, b, box(wide / 2 - 8, base, wide / 2 + 8, base + 10.2), 0.25, 0.0, "glass", (0.02, 0.022, 0.024))
+    _curtain(m, a, b, wide / 2 - 8, wide / 2 + 8, base, base + 10.2, (0.035, 0.040, 0.042))
     for i in range(6):
-        K.plate(m, a, b, box(wide / 2 - 8, base + 11.8 + 3.55 * i, wide / 2 + 8, base + 13.6 + 3.55 * i), 0.06, 0.0, "glass", (0.025, 0.027, 0.03))
+        _curtain(m, a, b, wide / 2 - 8, wide / 2 + 8, base + 11.8 + 3.55 * i, base + 13.6 + 3.55 * i, (0.035, 0.040, 0.042), 0.06)
         K.plate(m, a, b, box(wide / 2 - 8.6, base + 13.6 + 3.55 * i, wide / 2 + 8.6, base + 15.35 + 3.55 * i), 0.35, 0.0, "plaster", K.WHITE)
-    K.entrance(m, shape, *((a + b) / 2 + K.outward(K.compass(a, b)) * 5), base, 3.55, 8.0, 3.0, 3.4)
+    K.entrance(m, shape, *((a + b) / 2 + K.outward(K.compass(a, b)) * 5), base, 3.55, 8.0, 3.0, 3.4, CLEAN, sign="第三綜合大樓")
     K.roof_boxes(m, top, [(-128, 459, 12, 10, 3.6, 0), (-84, 492, 10, 10, 3.6, 0)])
 
 
 def second(m: K.Campus, shape: Polygon) -> None:
     """第二綜合大樓: eight white storeys with walls of glass before the hall, towards the road and towards the court."""
     base = _floor(m, shape) + 0.3
-    _, top = K.block(m, shape, 8, 3.6, base=base, **dict(GRID, bay=3.4, pier=1.3, sill=1.1, head=0.8, depth=0.55))
+    _, top = K.block(m, shape, 8, 3.6, base=base, **CRATE)
     for heading, left in ((180, 38.0), (0, 4.0)):
         a, b = K.front(shape, heading)
         left = min(left, float(np.hypot(*(b - a))) - 21)
@@ -187,13 +238,13 @@ def second(m: K.Campus, shape: Polygon) -> None:
     K.roof_boxes(m, top, [(-134, 418, 12, 12, 3.6, 0), (-86, 428, 8, 10, 3.4, 0)])
 
 
-def _curtain(m: K.Campus, a, b, left: float, right: float, low: float, high: float, colour) -> None:
+def _curtain(m: K.Campus, a, b, left: float, right: float, low: float, high: float, colour, out: float = 0.4) -> None:
     """A wall of glass in thin frames, in front of the wall a -> b."""
-    K.plate(m, a, b, box(left, low, right, high), 0.4, 0.0, "glass", colour)
+    K.plate(m, a, b, box(left, low, right, high), out, 0.0, "glass", colour)
     for x in np.linspace(left, right, max(2, round((right - left) / 2.6)) + 1):
-        K.plate(m, a, b, box(x - 0.05, low, x + 0.05, high), 0.5, 0.4, "painted_metal", K.DARK, solid=False)
+        K.plate(m, a, b, box(x - 0.05, low, x + 0.05, high), out + 0.1, out, "painted_metal", K.DARK, solid=False)
     for z in np.linspace(low, high, max(2, round((high - low) / 1.6)) + 1):
-        K.plate(m, a, b, box(left, z - 0.04, right, z + 0.04), 0.5, 0.4, "painted_metal", K.DARK, solid=False)
+        K.plate(m, a, b, box(left, z - 0.04, right, z + 0.04), out + 0.1, out, "painted_metal", K.DARK, solid=False)
 
 
 def second_guest_house(m: K.Campus, shape: Polygon) -> None:
@@ -217,10 +268,18 @@ def second_guest_house(m: K.Campus, shape: Polygon) -> None:
 def computing(m: K.Campus, shape: Polygon) -> None:
     """資電館, today 劉炯朗館: eight white storeys around a court that opens to the east, with a red diamond over the door."""
     base = _floor(m, shape) + 0.4
-    _, top = K.block(m, shape, 8, 3.1, base=base, **dict(GRID, bay=3.3, pier=1.7, sill=1.0, head=0.7, depth=0.3))
+    _, top = K.block(m, shape, 8, 3.1, base=base, wall=CLEAN, surface="mosaic", glass=K.FRAME_WHITE, bay=4.4, pier=1.15, sill=0.9, head=0.6, depth=0.3, corner=1.0, split=2, mullion=0.4, units=0.10)
     a, b = np.array([-230.0, 483]), np.array([-230.0, 509])
-    K.plate(m, a, b, Polygon([(13, base + 12.5), (14.9, base + 14.6), (13, base + 16.7), (11.1, base + 14.6)]), 0.5, 0.0, "plaster", K.RED)
-    K.entrance(m, shape, -222, 496, base, 3.1, 8.0, 5.0, 3.0)
+    porch = box(6.0, base - 1.0, 20.0, base + 9.2).union(box(10.4, base + 9.0, 15.6, base + 11.4)).difference(box(8.8, base - 1.2, 17.2, base + 3.2))
+    for x in (7.4, 10.2, 15.8, 18.6):
+        porch = porch.difference(box(x - 0.85, base + 4.6, x + 0.85, base + 6.4))
+    K.plate(m, a, b, porch, 1.3, 0.0, "mosaic", CLEAN)
+    diamond = lambda r: Polygon([(13, base + 9.8 - r), (13 + r, base + 9.8), (13, base + 9.8 + r), (13 - r, base + 9.8)])
+    K.plate(m, a, b, diamond(2.2), 1.34, 1.3, "glass", K.DARK, solid=False)
+    cross = box(12.9, base + 7.7, 13.1, base + 11.9).union(box(10.9, base + 9.7, 15.1, base + 9.9)).intersection(diamond(2.2))
+    K.plate(m, a, b, diamond(2.35).difference(diamond(2.05)).union(cross), 1.42, 1.34, "painted_metal", (0.33, 0.035, 0.045), solid=False)
+    K.entrance(m, shape, -222, 496, base, 3.1, 7.6, 1.3, 2.9, CLEAN, "mosaic", posts_=False, frame=(0.33, 0.035, 0.045), wing=0.6, sign="", fascia=0.3)
+    K.guide_board(m, -212.0, 503.0, m.at(-212.0, 503.0), 90, "資訊電機館", (("電機工程學系", "Department of Electrical Engineering"), ("資訊工程學系", "Department of Computer Science"), ("電子工程研究所", "Institute of Electronics Engineering")))
     K.roof_boxes(m, top, [(-241, 496, 10, 14, 6.0, 0)])
 
 
@@ -228,33 +287,45 @@ def physics(m: K.Campus, shape: Polygon) -> None:
     """物理館: frames of bare concrete, stepping up to towers that end in wide coffered crowns."""
     grey = (0.33, 0.32, 0.285)
     base = _floor(m, shape) + 0.6
-    look = dict(wall=grey, surface="concrete", bay=5.2, pier=0.9, sill=1.2, head=0.5, depth=1.1, band=(0.40, 0.39, 0.35))
+    look = dict(wall=grey, surface="concrete", bay=5.2, pier=0.9, sill=1.2, head=0.5, depth=1.1, band=(0.40, 0.39, 0.35), split=2, mullion=0.35, units=0.12)
     _, top = K.block(m, shape, 4, 3.9, base=base, roof=(0.23, 0.225, 0.21), **look)
     for x, y, w, d, floors in ((-258, 428, 13, 13, 2), (-240, 428, 14, 13, 1), (-219, 429, 17, 13, 2), (-258, 396, 13, 13, 2), (-219, 398, 17, 13, 2), (-198, 414, 14, 14, 1), (-245, 411, 14, 16, 3)):
         part = Polygon(K.rect(x, y, w, d)).intersection(shape.buffer(0.2))
         if part.geom_type != "Polygon" or part.area < 60:
             continue
-        _, roof = K.block(m, part, floors, 3.9, base=top, foot=top, parapet=0.0, **{**look, "corner": 0.9})
+        roof = top
+        if floors > 1:
+            _, roof = K.block(m, part, floors - 1, 3.9, base=top, foot=top, parapet=1.0, **{**look, "corner": 0.9})
+        # The last storey is an open frame: piers and a beam, and above them a crown that grows wider upwards.
         inner, outer = part.minimum_rotated_rectangle, part.minimum_rotated_rectangle.buffer(1.5, join_style="mitre")
+        ring = K.corners(inner)
+        high = roof + 4.6
+        for p, q in zip(ring, np.roll(ring, -1, 0)):
+            wide = float(np.hypot(*(q - p)))
+            n = -K.outward(K.compass(p, q)) * 0.45
+            for t in np.linspace(0.45 / wide, 1 - 0.45 / wide, max(2, round(wide / 4.4)) + 1):
+                K.slab(m, K.rect(*(p + (q - p) * t + n), 0.9, 0.9, K.compass(p, q)), roof, high, "concrete", grey)
+            K.plate(m, p, q, box(0, high - 0.9, wide, high), 0.0, -0.9, "concrete", grey)
         lower, upper = K.corners(inner), K.corners(outer)
         for i in range(4):
             j = (i + 1) % 4
-            m.quad((*lower[i], roof - 0.8), (*lower[j], roof - 0.8), (*upper[j], roof + 0.9), (*upper[i], roof + 0.9), "concrete", grey)
-            m.quad((*upper[i], roof + 0.9), (*upper[j], roof + 0.9), (*upper[j], roof + 2.0), (*upper[i], roof + 2.0), "concrete", grey)
+            m.quad((*lower[i], high - 0.1), (*lower[j], high - 0.1), (*upper[j], high + 0.9), (*upper[i], high + 0.9), "concrete", grey)
+            m.quad((*upper[i], high + 0.9), (*upper[j], high + 0.9), (*upper[j], high + 2.0), (*upper[i], high + 2.0), "concrete", grey)
         # The coffers of the crown, open to the sky.
-        K.lid(m, outer, roof + 1.0, "concrete", (0.05, 0.05, 0.048))
+        K.lid(m, outer, high + 1.0, "concrete", K.ROOF)
+        K.lid(m, inner, high - 0.05, "concrete", grey, up=False)
         x0, y0, x1, y1 = outer.bounds
         for v in np.linspace(x0, x1, max(3, int((x1 - x0) / 2.6)) + 1):
-            m.box((v, (y0 + y1) / 2, roof + 1.0), (0.45, y1 - y0, 1.0), "concrete", grey)
+            m.box((v, (y0 + y1) / 2, high + 1.0), (0.45, y1 - y0, 1.0), "concrete", grey)
         for v in np.linspace(y0, y1, max(3, int((y1 - y0) / 2.6)) + 1):
-            m.box(((x0 + x1) / 2, v, roof + 1.0), (x1 - x0, 0.45, 1.0), "concrete", grey)
-    K.entrance(m, shape, -184, 414, base, 3.9, 6.0, 5.0, 3.5, grey, "concrete")
+            m.box(((x0 + x1) / 2, v, high + 1.0), (x1 - x0, 0.45, 1.0), "concrete", grey)
+    K.entrance(m, shape, -184, 414, base, 3.9, 6.0, 5.0, 3.5, grey, "concrete", sign="物理館")
 
 
 def delta(m: K.Campus, shape: Polygon) -> None:
     """台達館, 27 m high with nine levels: a square around a court, its front of glass in a frame of terracotta."""
     base = _floor(m, shape)
-    _, top = K.block(m, shape, 9, 3.0, base=base, wall=(0.47, 0.38, 0.32), band=(0.40, 0.36, 0.33), bay=4.6, pier=1.4, sill=0.95, head=0.55, depth=0.9, parapet=0.9)
+    _, top = K.block(m, shape, 9, 3.0, base=base, wall=(0.43, 0.345, 0.30), surface="tiles", band=(0.385, 0.33, 0.305), split=2, bay=4.6, pier=1.4, sill=0.95, head=0.55, depth=0.9, parapet=0.9)
     a, b = K.front(shape, 180)
     wide = float(np.hypot(*(b - a)))
     K.plate(m, a, b, box(9, base + 3.4, wide - 15, base + 21), 0.9, 0.0, "glass", (0.045, 0.06, 0.068))
@@ -262,9 +333,10 @@ def delta(m: K.Campus, shape: Polygon) -> None:
         K.plate(m, a, b, box(x - 0.05, base + 3.4, x + 0.05, base + 21), 1.0, 0.9, "painted_metal", K.STEEL, solid=False)
     for z in np.arange(3.4, 21.1, 2.2):
         K.plate(m, a, b, box(9, base + z - 0.05, wide - 15, base + z + 0.05), 1.0, 0.9, "painted_metal", K.STEEL, solid=False)
-    K.plate(m, a, b, box(7.4, base + 2.4, wide - 13.4, base + 23.4).difference(box(9, base + 3.4, wide - 15, base + 21)), 1.7, 0.0, "plaster", K.TERRACOTTA)
+    K.plate(m, a, b, box(7.4, base + 2.4, wide - 13.4, base + 23.4).difference(box(9, base + 3.4, wide - 15, base + 21)), 1.7, 0.0, "tiles", (0.36, 0.20, 0.155))
     K.write(m, "台達館", (*(a + (b - a) * 0.5 + K.outward(180) * 1.72), base + 21.5), 180, 1.3, depth=0.1, colour=K.WHITE, font="hei")
-    K.entrance(m, shape, *((a + b) / 2 + K.outward(180) * 4), base, 3.0, 9.0, 3.6, 2.9, K.TERRACOTTA)
+    K.entrance(m, shape, *((a + b) / 2 + K.outward(180) * 4), base, 3.0, 9.0, 3.6, 2.9, (0.36, 0.20, 0.155), "tiles", sign="")
+    K.guide_board(m, *((a + b) / 2 + K.outward(180) * 8 + K.rightward(180) * 9), m.at(*((a + b) / 2 + K.outward(180) * 8 + K.rightward(180) * 9)), 180, "台達館")
     K.solar(m, -236, 560, 22, 10, 0, top + 0.5)
     K.solar(m, -253, 603, 34, 8, 0, top + 0.5)
 
@@ -272,56 +344,66 @@ def delta(m: K.Campus, shape: Polygon) -> None:
 def table_tennis(m: K.Campus, shape: Polygon) -> None:
     """桌球館, 1971, by 張昌華: thin shells of concrete that open towards both sides like umbrellas, five to a side."""
     base = _floor(m, shape) + 0.2
-    ring = K.corners(shape, 1.0)
     west, south, east, north = shape.bounds
-    walls = Polygon([(west + 4.2, south + 1.2), (east - 4.2, south + 1.2), (east - 4.2, north - 1.2), (west + 4.2, north - 1.2)])
-    K.block(m, walls, 2, 3.0, base=base, wall=K.WHITE, bay=(north - south - 2.4) / 5, pier=2.6, sill=1.0, head=0.7, depth=0.3, parapet=0.0, blank=(0, 180))
-    eaves, bay, rise = base + 8.2, (north - south) / 5, 2.6
+    white, washed = (0.55, 0.55, 0.52), (0.27, 0.235, 0.19)
+    out, bay = 4.2, (north - south) / 5  # how far the shells reach over the walls
+    walls = Polygon([(west + out, south + 1.2), (east - out, south + 1.2), (east - out, north - 1.2), (west + out, north - 1.2)])
+    K.block(m, walls, 2, 3.0, base=base, wall=white, bay=(north - south - 2.4) / 5, pier=3.3, sill=1.0, head=0.7, depth=0.3, parapet=0.0, blank=(0, 180), units=0.7)
+    eaves, low, ridge = base + 9.0, base + 5.5, base + 8.3
     middle = (west + east) / 2
-    # Each bay is a pointed vault: from low springings between the bays to a ridge over its middle, lifted at the free edge.
+    ys = np.linspace(south, north, 5 * 12 + 1)
+    peak = 1 - np.abs(((ys - south) / bay) % 1.0 - 0.5) * 2  # 0 between two shells, 1 in the middle of one
+    foot = low + (ridge - low) * peak ** 0.75
+    grid_ = lambda rows: m.add(np.concatenate(rows), np.concatenate([np.r_[np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]] + k * n for k in range(len(rows) - 1)]), "plaster", white, smooth=True,
+                               uv=np.concatenate([np.c_[ys - south, np.full(n, 0.55 * k)] for k in range(len(rows))]))
+    n, i = len(ys), np.arange(len(ys) - 1)
     for side, edge in ((-1, west), (1, east)):
+        wall = edge - side * out
+        # The soffit leaves the wall steeply and lies level where it ends.
+        rows = [np.c_[np.full(n, wall + side * out * u), ys, foot + (eaves - foot) * (1 - (1 - u) ** 2.2)] for u in np.linspace(0, 1, 9)]
+        grid_(rows[::-1] if side < 0 else rows)
+        a, b = (np.array([edge, v]) for v in ((north, south) if side < 0 else (south, north)))
+        K.plate(m, a, b, box(0, eaves - 0.02, north - south, eaves + 0.34), 0.05, -0.1, "tiles", (0.42, 0.41, 0.38))
+        # The wall in the pointed arches, with a window in each that follows their outline.
+        a, b = a - (side * out, 0), b - (side * out, 0)
+        arch = np.interp(np.linspace(0, north - south, n), ys - south, foot)
+        K.plate(m, a, b, Polygon([(0, base + 5.9), (north - south, base + 5.9), *np.c_[ys - south, np.maximum(arch + 0.05, base + 5.92)][::-1]]).difference(unary_union([_arch_window(bay * (k + 0.5), base) for k in range(5)])), 0.0, -0.3, "plaster", white)
         for k in range(5):
-            y0, y1, yc = south + k * bay, south + (k + 1) * bay, south + (k + 0.5) * bay
-            wall = edge - side * 4.2
-            for ya, yb, flip in ((y0, yc, False), (y1, yc, True)):
-                spots = [(edge, ya, eaves + 0.4), (edge, yb, eaves + 0.7), (wall, yb, eaves - 0.3), (wall, ya, eaves - rise)]
-                spots = spots if (side < 0) == flip else spots[::-1]
-                m.quad(*spots, "plaster", K.WHITE)
-                m.quad((edge, ya, eaves + 0.4), (edge, yb, eaves + 0.7), (edge, yb, eaves + 0.92), (edge, ya, eaves + 0.62), "plaster", K.WHITE) if (side < 0) == flip else m.quad((edge, yb, eaves + 0.7), (edge, ya, eaves + 0.4), (edge, ya, eaves + 0.62), (edge, yb, eaves + 0.92), "plaster", K.WHITE)
-                # the wall in the pointed arch, with its dark window
-                tri = [(wall, ya, base + 5.4), (wall, yb, base + 5.4), (wall, yb, eaves - 0.3), (wall, ya, eaves - rise)]
-                tri = tri if (side < 0) == flip else tri[::-1]
-                m.quad(*tri, "plaster", K.WHITE)
-                w = wall + side * 0.06
-                win = [(w, ya + (yb - ya) * 0.42, base + 6.0), (w, yb, base + 6.0), (w, yb, eaves - 0.9), (w, ya + (yb - ya) * 0.42, base + 6.5)]
-                win = win if (side < 0) == flip else win[::-1]
-                m.quad(*win, "glass", (0.03, 0.035, 0.04))
-            for y in ((y0, y1) if k == 4 else (y0,)):
-                y = np.clip(y, south + 0.25, north - 0.25)
-                fin = Polygon([(0, base - 1.4), (3.6, base - 1.4), (1.0, eaves - rise + 0.2), (0, eaves - rise + 0.2)])
-                K.plate(m, (wall, y), (wall + side, y), fin, 0.2, -0.2, "plaster", K.WHITE)
-        K.wall_along(m, np.array([(edge - side * 3.3, south + 1.2), (edge - side * 3.3, north - 1.2)]), base + 2.9, base + 3.9, 0.25, "plaster", K.WHITE)
-        K.slab(m, box(min(edge - side * 4.3, edge - side * 3.2), south + 1.2, max(edge - side * 4.3, edge - side * 3.2), north - 1.2), base + 2.8, base + 3.0, "plaster", K.WHITE)
-    xs, rows = np.linspace(west, east, 13), 41
-    ys = np.linspace(south, north, rows)
-    # The upper side: ribs over the springings, a slow rise to the middle.
-    gx, gy = np.meshgrid(xs, ys)
-    wave = np.abs(((gy - south) / bay) % 1.0 - 0.5) * 2
-    gz = eaves + 0.62 + 0.3 * (1 - wave) + 1.5 * (1 - (np.abs(gx - middle) / (east - middle)) ** 2)
-    index = np.arange(gx.size).reshape(gx.shape)
-    q = np.stack([index[:-1, :-1], index[:-1, 1:], index[1:, 1:], index[1:, :-1]], -1).reshape(-1, 4)
-    m.add(np.c_[gx.ravel(), gy.ravel(), gz.ravel()], np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]), "plaster", (0.62, 0.62, 0.60))
-    for y, sign in ((south, 1), (north, -1)):
-        j = 0 if sign > 0 else rows - 1
-        for i in range(12):
-            quad = [(xs[i], y, eaves + 0.4), (xs[i + 1], y, eaves + 0.4), (xs[i + 1], y, gz[j, i + 1]), (xs[i], y, gz[j, i])]
-            m.quad(*(quad if sign > 0 else quad[::-1]), "plaster", K.WHITE)
-        w = Polygon([(west + 4.2, y + sign * 1.2), (east - 4.2, y + sign * 1.2), (east - 4.2, y + sign * 1.5), (west + 4.2, y + sign * 1.5)])
-        K.slab(m, w, base + 5.9, eaves + 0.5, "plaster", K.WHITE)
-        K.lid(m, box(west, min(y, y + sign * 1.5), east, max(y, y + sign * 1.5)), eaves + 0.4, "plaster", K.WHITE, up=False)
+            pane = _arch_window(bay * (k + 0.5), base)
+            K.plate(m, a, b, pane, -0.22, -0.3, "glass", (0.03, 0.035, 0.04))
+            K.plate(m, a, b, pane.difference(pane.buffer(-0.07, join_style="mitre")), -0.14, -0.24, "painted_metal", K.DARK, solid=False)
+            for x in (-0.75, 0.0, 0.75):
+                bar = box(bay * (k + 0.5) + x - 0.03, base + 6, bay * (k + 0.5) + x + 0.03, base + 9).intersection(pane)
+                K.plate(m, a, b, bar, -0.15, -0.24, "painted_metal", K.DARK, solid=False)
+        for k in range(6):  # legs that lean out under the springings
+            y = np.clip(south + k * bay, south + 0.25, north - 0.25)
+            K.plate(m, (wall, y), (wall + side, y), Polygon([(0, base - 1.4), (3.5, base - 1.4), (0.75, low + 0.5), (0, low + 0.5)]), 0.2, -0.2, "plaster", white)
+        # The balcony, white above and of washed concrete below.
+        strip = lambda near, far: box(min(wall + side * near, wall + side * far), south + 1.2, max(wall + side * near, wall + side * far), north - 1.2)
+        K.slab(m, strip(0.0, 1.15), base + 2.75, base + 2.95, "concrete", washed)
+        K.slab(m, strip(1.03, 1.2), base + 2.55, base + 3.2, "concrete", washed)
+        K.slab(m, strip(1.0, 1.23), base + 3.2, base + 3.75, "plaster", white)
+    # The upper side rises a little to the middle.
+    xs = np.linspace(west, east, 13)
+    top = lambda x: eaves + 0.34 + 1.2 * (1 - (np.abs(x - middle) / (east - middle)) ** 2)
+    v = np.concatenate([np.c_[xs, np.full(13, y), top(xs)] for y in (south, north)])
+    k = np.arange(12)
+    m.add(v, np.concatenate([np.c_[k, k + 1, k + 14], np.c_[k, k + 14, k + 13]]), "concrete", (0.36, 0.355, 0.33), smooth=True)
+    for y, heading in ((south, 180), (north, 0)):
+        a, b = ((west, y), (east, y)) if heading else ((east, y), (west, y))
+        line = np.c_[np.linspace(0, east - west, 13), top(xs)]
+        K.plate(m, a, b, Polygon([(0, eaves - 0.02), (east - west, eaves - 0.02), *line[::-1]]), 0.0, -0.2, "plaster", white)
+        inset = 1.2 if heading else -1.2
+        K.plate(m, (a[0] + (out if heading else -out), y + inset), (b[0] - (out if heading else -out), y + inset), box(0, base + 5.9, east - west - 2 * out, eaves + 0.2), 0.0, -0.3, "plaster", white)
+        K.lid(m, box(west, min(y, y + inset), east, max(y, y + inset)), eaves, "plaster", white, up=False)
     K.lid(m, walls, base + 5.98, "concrete", K.ROOF)
-    K.entrance(m, walls, west, (south + north) / 2, base, 3.0, 4.0, 3.4, 2.7, posts_=False)
-    K.board(m, west - 4, south + 8, m.at(west - 4, south + 8), 270, 1.3, 0.6, K.DARK, ["桌球館"], legs=0.7)
+    K.entrance(m, walls, west, (south + north) / 2, base, 3.0, 4.0, 1.0, 2.5, white, posts_=False, fascia=0.3, sign="")
+    K.guide_board(m, west - 4, south + 8, m.at(west - 4, south + 8), 270, "桌球館")
+
+
+def _arch_window(x: float, base: float) -> Polygon:
+    """The five-sided window under the ridge of a shell of 桌球館."""
+    return Polygon([(x - 1.5, base + 6.25), (x + 1.5, base + 6.25), (x + 1.5, base + 7.0), (x + 0.75, base + 7.65), (x - 0.75, base + 7.65), (x - 1.5, base + 7.0)])
 
 
 def _gym(m: K.Campus, shape: Polygon, name: str, high: float, door_at) -> None:
@@ -343,15 +425,17 @@ def _gym(m: K.Campus, shape: Polygon, name: str, high: float, door_at) -> None:
         K.plate(m, a, b, wall, 0.0, -0.9, "plaster", K.WHITE)
         n = K.outward(K.compass(a, b))
         p, q = a - n * 0.9, b - n * 0.9
-        K.facade(m, p, q, base, foot, 1, high - 0.3, wall=K.WHITE, glass=K.FRAME_DARK, bay=wide / count, pier=0.05, sill=0.4, head=0.4, corner=0.05, depth=0.02, parapet=0.0, panes=3)
+        K.facade(m, p, q, base, foot, 1, high - 0.3, wall=K.WHITE, glass=K.FRAME_DARK, bay=wide / count, pier=0.05, sill=0.4, head=0.4, corner=0.05, depth=0.02, parapet=0.0, panes=3, note=False)
+        middles = [(wide * (k + 0.5) / count, min(7.6, wide / count - 3.4) / 2) for k in range(count)]
+        K.windows(m, a, b, [row for c, w in middles for row in ((c - w * 0.98, c + w * 0.98, base + 4.2, base + high - 3.4), (c - w * 0.8, c + w * 0.8, base + 1.3, base + 2.7))], 0.92)
     K.lid(m, shape.simplify(1.0), base + high - 0.4, "concrete", K.ROOF)
+    K.rooms(m, shape.simplify(1.0), base, 3, (high - 0.8) / 3)
     K.rim(m, shape.simplify(1.0), base + high - 0.4, base + high, 0.9, "plaster", K.WHITE)
     west, south, east, north = shape.bounds
     for y in np.linspace(south + 12, north - 12, 4):
         K.solar(m, (west + east) / 2 - 8, y, 12, (north - south) / 5, 0, base + high - 0.2)
         K.solar(m, (west + east) / 2 + 8, y, 12, (north - south) / 5, 0, base + high - 0.2)
-    p, heading, z = K.entrance(m, shape, *door_at, base, 4.0, 7.0, 4.6, 3.4)
-    K.write(m, name, (*(p + K.outward(heading) * 4.61), z + 3.42), heading, 0.42, depth=0.04, colour=(0.10, 0.02, 0.10), font="kai")
+    K.entrance(m, shape, *door_at, base, 4.0, 7.0, 4.6, 3.4, sign=name, ink=(0.10, 0.02, 0.10), fascia=0.7)
 
 
 def gymnasium(m: K.Campus, shape: Polygon) -> None:
@@ -365,20 +449,38 @@ def swimming_hall(m: K.Campus, shape: Polygon) -> None:
 def meng_min_wei(m: K.Campus, shape: Polygon) -> None:
     """蒙民偉樓: white, with coloured pipes in front of the glass and two tall banners on the stair tower."""
     base = _floor(m, shape) + 0.3
-    _, top = K.block(m, shape, 4, 3.5, base=base, wall=K.WHITE, bay=3.4, pier=0.7, sill=0.9, head=0.6, depth=0.4, roof=(0.085, 0.115, 0.050))
+    white = (0.66, 0.655, 0.63)
+    look = dict(wall=white, surface="mosaic", bay=2.7, pier=0.6, sill=1.05, head=0.6, depth=0.55, ledge=0.0, units=0.06)
+    K.block(m, shape, 5, 3.4, base=base, roof=(0.085, 0.115, 0.050), blank=(90,), **look)
     west, south, east, north = shape.bounds
-    tower = box(east - 11, south - 0.6, east + 0.6, south + 9)
-    K.block(m, tower, 5, 3.9, base=base, wall=K.WHITE, bay=6.0, pier=3.4, sill=1.0, head=0.8)
-    a, b = np.array([east + 0.6, south - 0.6]), np.array([east + 0.6, south + 9.0])
-    for s, words in ((2.0, "WORK HARD"), (6.8, "DREAM BIG")):
-        K.plate(m, a, b, box(s, base + 3.0, s + 1.6, base + 18.0), 0.12, 0.0, "plaster", (0.22, 0.09, 0.27))
-    blue, orange = (0.05, 0.22, 0.42), (0.50, 0.16, 0.02)
-    x = east + 2.2
-    for z, colour in ((base + 3.6, blue), (base + 7.1, orange), (base + 10.6, blue)):
-        K.tube(m, [(x, south + 11, z), (x, north - 1, z)], 0.12, "painted_metal", colour)
-    for y in np.linspace(south + 11, north - 1, 6):
-        K.tube(m, [(x, y, base - 1.0), (x, y, base + 10.6)], 0.10, "painted_metal", orange if int(y) % 2 else blue)
-    K.entrance(m, shape, east, (south + north) / 2 + 2, base, 3.5, 6.0, 2.4, 3.0, posts_=False)
+    # The stair tower at the end of the northern wing: two blades that grow wider at the foot, and between them a slit with the windows.
+    a, b = np.array([east + 0.5, north - 11.5]), np.array([east + 0.5, north + 0.5])
+    foot, high = float(m.at(east + 2, north - 6)) - 1.2, base + 25.5
+    for s0, s1, words in ((0.0, 4.6, "DREAM BIG"), (6.9, 11.5, "WORK HARD")):
+        K.slab(m, Polygon([a + (0, s0), a + (0, s1), a + (-6.0, s1), a + (-6.0, s0)]), foot, high, "mosaic", white)
+        flare = Polygon([(0, foot), (3.0, foot), (0, base + 3.4)])
+        K.plate(m, a + (0, s0 + 2.3), a + (1, s0 + 2.3), flare, 2.3, -2.3, "mosaic", white)
+        K.plate(m, a, b, box(s0 + 1.35, base + 8.0, s0 + 3.25, base + 23.5), 0.03, 0.0, "plaster", (0.30, 0.31, 0.38), solid=False)
+        K.write(m, words, (a[0] + 0.04, a[1] + s0 + 2.62, base + 9.4), 90, 0.9, depth=0.02, colour=white, font="latin", align="left", climb=True)
+    K.slab(m, Polygon([a + (-0.9, 4.6), a + (-0.9, 6.9), a + (-6.0, 6.9), a + (-6.0, 4.6)]), foot, high - 1.6, "mosaic", white)
+    for i in range(7):
+        K.plate(m, a + (-0.9, 0), b + (-0.9, 0), box(4.7, base + 1.2 + 3.4 * i, 6.8, base + 2.9 + 3.4 * i), 0.55, 0.0, "glass", K.DARK, solid=False)
+        K.plate(m, a + (-0.9, 0), b + (-0.9, 0), box(4.6, base + 0.75 + 3.4 * i, 6.9, base + 1.2 + 3.4 * i), 0.75, 0.0, "mosaic", white)
+    # In the court between the wings stands a frame of blue steel, some of its bars are orange.
+    blue, orange = (0.045, 0.17, 0.27), (0.50, 0.20, 0.02)
+    x0, y0, y1 = (west + east) / 2 + 1.5, south + 11.5, north - 12.5
+    ys, levels = np.linspace(y0, y1, 7), base + 3.4 * np.arange(1, 5) - 0.2
+    for x in (x0, x0 + 3.0):
+        for i, y in enumerate(ys):
+            K.slab(m, K.rect(x, y, 0.16, 0.16), base - 1.0, base + 13.6, "painted_metal", orange if i == 1 and x > x0 else blue)
+        for z in levels:
+            m.beam((x, y0, z), (x, y1, z), 0.12, 0.16, "painted_metal", blue, solid=False)
+            m.beam((x, y0, z + 0.95), (x, y1, z + 0.95), 0.06, 0.06, "painted_metal", blue, solid=False)
+    for y in ys:
+        for z in levels:
+            m.beam((x0, y, z), (x0 + 3.0, y, z), 0.12, 0.12, "painted_metal", blue, solid=False)
+    K.slab(m, box(x0 + 1.0, ys[2] - 0.7, x0 + 3.4, ys[2] + 0.7), base + 3.0, base + 6.4, "painted_metal", orange)
+    K.entrance(m, shape, x0, (y0 + y1) / 2, base, 3.4, 6.0, 2.4, 2.9, white, "mosaic", posts_=False, frame=(0.35, 0.04, 0.04), sign="蒙民偉樓")
 
 
 def alumni_gym(m: K.Campus, shape: Polygon) -> None:
@@ -448,7 +550,7 @@ def zyxel_hall(m: K.Campus, shape: Polygon) -> None:
     """合勤演藝廳: low and white, with a terrace of timber in front."""
     base = _floor(m, shape) + 0.2
     K.block(m, shape, 2, 3.4, base=base, wall=K.WHITE, bay=3.4, pier=0.5, sill=0.7, head=0.5, depth=0.35)
-    K.entrance(m, shape, -30, 447, base, 3.4, 5.0, 3.0, 2.9)
+    K.entrance(m, shape, -30, 447, base, 3.4, 5.0, 3.0, 2.9, sign="合勤演藝廳", guide=False)
     x, y = -46.0, 448.6
     z = max(m.at(x, y), m.at(x + 8, y)) + 0.35
     K.slab(m, K.rect(x, y, 18, 6.5), z - 0.9, z, "wood", K.PLANK)
@@ -465,24 +567,30 @@ def hall_of_fame(m: K.Campus, shape: Polygon) -> None:
         for k in range(3):
             px, py = ring.interpolate(s + 0.75 * k).coords[0]
             m.box((px, py, m.at(px, py) - 0.4), (0.24, 0.24, base + 7.2 - m.at(px, py) + 0.4), "wood", K.TIMBER)
-    K.entrance(m, shape, -158, 366, base, 3.7, 5.0, 3.0, 3.0)
+    K.entrance(m, shape, -158, 366, base, 3.7, 5.0, 3.0, 3.0, sign="名人堂")
 
 
 def food_court(m: K.Campus, shape: Polygon) -> None:
-    """小吃部, 1963: one long white storey behind wide steps, with a small tiled roof over the door."""
+    """小吃部, 1963: one low white storey behind wide dark steps; its middle rises above the roof with a band of windows, a ribbed roof hangs out over the door."""
     base = _floor(m, shape) + 1.0
-    _, top = K.block(m, shape, 1, 4.6, base=base, wall=K.WHITE, bay=5.0, pier=1.6, sill=1.9, head=0.6, depth=0.3, down=0, roof=(0.17, 0.21, 0.13))
+    white = (0.64, 0.64, 0.62)
+    _, top = K.block(m, shape, 1, 4.2, base=base, wall=white, bay=5.0, pier=1.6, sill=1.0, head=0.7, depth=0.3, down=0, parapet=0.5, blank=(0,), units=0.1, roof=(0.17, 0.21, 0.13))
     a, b = K.front(shape, 0, 1.0)
-    p, heading, z = K.entrance(m, shape, *((a + b) / 2 + (0, 4)), base, 4.6, 8.0, 3.0, 2.9, posts_=True)
-    x, y = p + K.outward(heading) * 1.5
-    ridge = z + 4.5
-    for s in (-1, 1):
-        q = [(x - 5.4, y + s * 2.2, z + 3.3), (x + 5.4, y + s * 2.2, z + 3.3), (x + 5.0, y, ridge), (x - 5.0, y, ridge)]
-        m.quad(*(q if s < 0 else q[::-1]), "roof_tiles", (0.24, 0.24, 0.23))
-    for s in (-1, 1):
-        t = [(x + s * 5.2, y - 2.1, z + 3.3), (x + s * 5.2, y + 2.1, z + 3.3), (x + s * 5.0, y, ridge)]
-        m.add(t, [[0, 1, 2]] if s > 0 else [[0, 2, 1]], "plaster", K.WHITE)
-    K.write(m, "小吃部", (*(p + K.outward(heading) * 0.05), top - 1.1 + 0.9), heading, 0.8, depth=0.08, colour=K.RED, font="kai")
+    u, wide = (b - a) / np.hypot(*(b - a)), float(np.hypot(*(b - a)))
+    into, middle = -K.outward(K.compass(a, b)), (a + b) / 2
+    hall = Polygon([middle - u * 7.5 - into * 0.25, middle + u * 7.5 - into * 0.25, middle + u * 7.5 + into * 16, middle - u * 7.5 + into * 16])
+    K.slab(m, hall, top + 0.2, top + 1.5, "glass", K.DARK)
+    for t in np.linspace(-7.4, 7.4, 8):
+        K.plate(m, middle - u * 7.5, middle + u * 7.5, box(7.5 + t - 0.05, top + 0.2, 7.5 + t + 0.05, top + 1.5), 0.31, 0.24, "painted_metal", K.STEEL, solid=False)
+    K.slab(m, hall.buffer(1.1, join_style="mitre"), top + 1.5, top + 2.1, "plaster", white)
+    p, heading, z = K.entrance(m, shape, *(middle - into * 4), base, 4.2, 8.0, 3.4, 3.0, white, posts_=False, stone=None, step=(0.13, 0.075, 0.065), fascia=0.34, sign="")
+    out = K.outward(heading)
+    for t in np.arange(-4.4, 4.5, 0.55):  # the ribs below the roof
+        c = p + K.rightward(heading) * t
+        m.beam((*c, z + 2.90), (*(c + out * 3.3), z + 2.90), 0.12, 0.22, "plaster", white, solid=False)
+    m.box((*(p + out * 2.2), z + 3.45), (6.4, 0.16, 0.62), "painted_metal", (0.02, 0.02, 0.022), heading=heading, solid=False)
+    K.write(m, "小吃部　FOOD COURT", (*(p + out * 2.29), z + 3.56), heading, 0.40, depth=0.01, surface="lamp", colour=(0.55, 0.03, 0.02), font="hei")
+    K.guide_board(m, *(p + out * 9 + K.rightward(heading) * 8), m.at(*(p + out * 9 + K.rightward(heading) * 8)), heading, "小吃部")
 
 
 def fengyun(m: K.Campus, shape: Polygon) -> None:
@@ -491,43 +599,47 @@ def fengyun(m: K.Campus, shape: Polygon) -> None:
     drum = max((p for p in [shape.intersection(Point(20, 190).buffer(15))]), key=lambda p: p.area)
     rest = shape.difference(drum)
     rest = max(getattr(rest, "geoms", [rest]), key=lambda p: p.area)
-    K.block(m, rest, 4, 4.0, base=base, simplify=0.6, wall=K.WHITE, bay=4.4, pier=1.1, sill=1.15, head=0.8, depth=0.4)
+    K.block(m, rest, 4, 4.0, base=base, simplify=0.6, wall=(0.66, 0.655, 0.63), surface="mosaic", bay=4.4, pier=1.1, sill=1.15, head=0.8, depth=0.4, split=2, units=0.08)
     # The drum begins one storey up.
     ring = drum.simplify(0.4)
-    z = base + 4.6
+    z = base + 4.0
     for p in np.asarray(ring.exterior.segmentize(6.5).coords)[:-1]:
         q = np.asarray(ring.centroid.coords[0]) + (p[:2] - np.asarray(ring.centroid.coords[0])) * 0.72
         m.beam((*q, m.at(*q) - 0.6), (*p[:2], z + 0.2), 0.7, 0.7, "plaster", K.WHITE)
     K.lid(m, ring, z, "plaster", K.WHITE, up=False)
-    _, top = K.block(m, ring, 3, 3.9, base=z, foot=z, wall=K.WHITE, glass=K.glazing((0.10, 0.24, 0.28)), bay=2.8, pier=0.14, sill=0.5, head=0.3, depth=0.2, corner=0.1, parapet=1.3)
+    _, top = K.block(m, ring, 3, 4.0, base=z, foot=z, wall=(0.66, 0.655, 0.63), surface="mosaic", glass=K.glazing((0.10, 0.24, 0.28)), bay=2.8, pier=0.14, sill=0.5, head=0.3, depth=0.2, corner=0.1, parapet=1.3)
     core = Polygon(K.rect(26, 184, 12, 9, 35))
-    K.block(m, core, 2, 4.0, base=base, wall=ASH, bay=2.8, pier=0.12, sill=0.2, head=0.2, depth=0.1)
+    a, b = (np.array(p.coords[0]) for p in nearest_points(rest, core))
+    core = whole(core.union(LineString([a, b]).buffer(3.0, cap_style="square")).difference(rest))[0]  # the glass hall leads into the old wing
+    K.block(m, core, 1, 4.0, base=base, wall=ASH, bay=2.8, pier=0.12, sill=0.2, head=0.2, depth=0.1)
     tower = Polygon(K.rect(37, 173, 9.5, 7.5, 35))
-    K.block(m, tower, 6, 4.0, base=base, wall=K.WHITE, bay=9.0, pier=6.0, sill=1.5, head=1.5, parapet=0.6)
+    K.block(m, tower, 6, 4.0, base=base, wall=(0.66, 0.655, 0.63), surface="mosaic", bay=9.0, pier=6.0, sill=1.5, head=1.5, parapet=0.6)
     a, b = K.front(tower, 215, 0.1)
     up = base + 22.6
     for s, words in ((0.62, "風雲際會"), (0.38, "水木清華")):
         K.write(m, words, (*(a + (b - a) * s + K.outward(215) * 0.02), up), 215, 1.35, depth=0.1, colour=(0.06, 0.06, 0.065), font="kai", vertical=True)
-    K.entrance(m, core, *(np.array([26, 184]) + K.outward(215) * 9), base, 4.0, 6.0, 1.6, 3.0, posts_=False)
+    K.entrance(m, core, *(np.array([26, 184]) + K.outward(215) * 9), base, 4.0, 6.0, 1.6, 3.0, posts_=False, sign="風雲樓")
 
 
 def shuimu(m: K.Campus, shape: Polygon) -> None:
     """水木生活中心, 1982: white, with windows like quarter circles upstairs and green awnings below."""
     base = _floor(m, shape) + 0.6
-    _, top = K.block(m, shape, 3, 3.7, base=base, wall=(0.56, 0.55, 0.51), bay=5.4, pier=1.1, sill=1.0, head=0.8, depth=0.4, roof=(0.15, 0.15, 0.15))
+    _, top = K.block(m, shape, 3, 3.7, base=base, wall=(0.62, 0.615, 0.585), surface="mosaic", split=2, bay=5.4, pier=1.1, sill=1.0, head=0.8, depth=0.4, roof=(0.15, 0.15, 0.15))
     a, b = K.front(shape, 217, 1.0)
     wide = float(np.hypot(*(b - a)))
     count = round(wide / 5.4)
     for k in range(count):
         c = wide * (k + 0.5) / count
         arch = [(c + 2.3 * np.cos(t), base + 8.1 + 2.3 * np.sin(t)) for t in np.linspace(0, np.pi, 13)]
-        K.plate(m, a, b, Polygon([(c + 2.6, base + 7.6), (c + 2.6, base + 11.0), (c - 2.6, base + 11.0), (c - 2.6, base + 7.6)]).difference(Polygon([(c + 2.3, base + 7.9), *arch, (c - 2.3, base + 7.9)])), 0.06, -0.1, "plaster", (0.56, 0.55, 0.51))
+        K.plate(m, a, b, Polygon([(c + 2.6, base + 7.6), (c + 2.6, base + 11.0), (c - 2.6, base + 11.0), (c - 2.6, base + 7.6)]).difference(Polygon([(c + 2.3, base + 7.9), *arch, (c - 2.3, base + 7.9)])), 0.06, -0.1, "mosaic", (0.62, 0.615, 0.585))
+        for x in np.linspace(-1.5, 1.5, 3):  # the panes of the half circle
+            K.plate(m, a, b, box(c + x - 0.04, base + 7.9, c + x + 0.04, base + 7.9 + float(np.sqrt(2.3 ** 2 - x * x)) + 0.1), 0.0, -0.06, "painted_metal", K.STEEL, solid=False)
         if k % 2:
             u = (b - a) / wide
             n = K.outward(K.compass(a, b))
             p, q = a + u * (c - 2.4), a + u * (c + 2.4)
             m.quad((*(p + n * 1.3), base + 2.6), (*(q + n * 1.3), base + 2.6), (*(q + n * 0.05), base + 3.5), (*(p + n * 0.05), base + 3.5), "painted_metal", (0.02, 0.15, 0.07), solid=False)
-    p, heading, z = K.entrance(m, shape, -62, 190, base, 3.7, 6.0, 3.0, 3.0)
+    p, heading, z = K.entrance(m, shape, -62, 190, base, 3.7, 6.0, 3.0, 3.0, sign="水木生活中心", ink=K.PURPLE)
     x, y = -78.0, 201.0
     z = m.at(x, y)
     K.slab(m, Polygon(K.rect(x, y, 5.0, 0.4, 57)), z - 0.8, z + 6.4, "plaster", (0.56, 0.55, 0.51))
@@ -539,12 +651,12 @@ def shuimu(m: K.Campus, shape: Polygon) -> None:
 def guest_house(m: K.Campus, shape: Polygon) -> None:
     """清華會館, 2006: ten storeys, white, stepping back at the sides, behind a brown wall with the name."""
     base = _floor(m, shape) + 0.4
-    K.block(m, shape, 10, 3.3, base=base, **dict(WARD, wall=(0.56, 0.55, 0.52), bay=3.0, pier=1.1))
+    K.block(m, shape, 10, 3.3, base=base, **dict(WARD, wall=(0.60, 0.59, 0.56), surface="tiles", bay=3.0, pier=1.1))
     ring = K.corners(shape, 1.5)
     a, b = max(zip(ring, np.roll(ring, -1, 0)), key=lambda s: np.hypot(*(s[1] - s[0])) * (s[0][1] + s[1][1] < 2 * shape.centroid.y))
     middle = (a + b) / 2 + K.outward(K.compass(a, b)) * 9
     heading = K.compass(a, b)
-    K.entrance(m, shape, *middle, base, 3.3, 5.0, 3.0, 3.0)
+    K.entrance(m, shape, *middle, base, 3.3, 5.0, 3.0, 3.0, sign="清華會館", guide=False)
     x, y = middle + K.rightward(heading) * 7
     z = m.at(x, y)
     K.slab(m, K.rect(x, y, 6.5, 0.4, heading + 180), z - 0.6, z + 1.9, "brick", (0.12, 0.05, 0.035))
@@ -570,6 +682,16 @@ def indoor_tennis(m: K.Campus, shape: Polygon) -> None:
             m.lathe((x, y, m.at(x, y) - 0.5), [(0.16, 0), (0.16, base + 5.1 - m.at(x, y) + 0.5)], "painted_metal", frame, segments=8)
 
 
-LOOKS = {"總圖書館": library, "化學館": chemistry, "化工館": chemical_engineering, "工程一館": engineering_one, "教育館": education, "第三綜合大樓": third, "第二綜合大樓": second, "劉炯朗館": computing, "物理館": physics,
+def clinic(m: K.Campus, shape: Polygon) -> None:
+    """醫輔中心: strips of pink tiles and white plaster, a red cross high on the front."""
+    base, top = raise_block(m, shape, TABLE["醫輔中心"], "醫輔中心")
+    a, b = K.front(shape, 130, 1.0)
+    s = float(np.hypot(*(b - a))) / 2 + 9.2
+    K.plate(m, a, b, box(s - 0.95, top - 0.75, s + 0.95, top + 1.0), 0.09, 0.0, "plaster", (0.62, 0.62, 0.60))
+    for w, h in ((0.55, 0.18), (0.18, 0.55)):
+        K.plate(m, a, b, box(s - w, top + 0.12 - h, s + w, top + 0.12 + h), 0.12, 0.09, "painted_metal", (0.42, 0.03, 0.035))
+
+
+LOOKS = {"醫輔中心": clinic, "總圖書館": library, "化學館": chemistry, "化工館": chemical_engineering, "工程一館": engineering_one, "教育館": education, "第三綜合大樓": third, "第二綜合大樓": second, "劉炯朗館": computing, "物理館": physics,
          "台達館": delta, "桌球館": table_tennis, "新體育館": gymnasium, "游泳池": swimming_hall, "蒙民偉樓": meng_min_wei, "校友體育館": alumni_gym, "大禮堂": auditorium, "第二招待所": second_guest_house, "合勤演藝廳": zyxel_hall, "名人堂": hall_of_fame,
          "小吃部": food_court, "風雲樓": fengyun, "水木生活中心": shuimu, "清華會館": guest_house, "室內網球場": indoor_tennis}
