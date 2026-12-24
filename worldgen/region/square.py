@@ -260,7 +260,7 @@ class Builder:
         damp = land["wet"][CORE].reshape(CELLS // 4, 4, CELLS // 4, 4).mean((1, 3))
         patch = self.region.work / "patches" / f"{name}.npz"
         patch.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(patch, height=coarse.astype(np.float32), colour=encode(view), wet=np.round(damp * 255).astype(np.uint8), near=(np.round(near[CORE] * 32)).astype(np.int32))
+        np.savez_compressed(patch, height=coarse.astype(np.float32), colour=encode(view), wet=np.round(damp * 255).astype(np.uint8))
         return {"column": column, "row": row, "woods": listing, "low": float(near[CORE].min()), "high": float(near[CORE].max()), "buildings": len(houses) + about.get("buildings", 0),
                 "trees": len(trees["x"]), "bytes": size, **{k: about[k] for k in ("houses", "bridges") if k in about}}
 

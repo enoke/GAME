@@ -325,6 +325,8 @@ def _landmarks(region: Region, pool, todo: list, force: bool, say) -> list[dict]
                 ready[entry["key"]] = entry
                 say(f"      {entry['name']}, {entry['triangles']:,} triangles")
         path.write_text(json.dumps(list(ready.values()), ensure_ascii=False, indent=1), "utf-8")
+        for file in (region.work / "ground").glob("*.npy"):  # 4 MB each, and made anew whenever a landmark needs them
+            file.unlink()
     return list(ready.values())
 
 
@@ -347,7 +349,7 @@ def distance(region: Region, log=print) -> None:
         cache.keep_arrays = False
         reflect = landcover.reflectance(region.frame, grid)
         colour = ground.backdrop(plan["raw"], grid, plan["cover"], reflect, colours["table"])
-        np.savez(base, height=plan["raw"], colour=colour, wet=(plan["cover"] == landcover.WATER), far_height=far_height, far_colour=far_colour)
+        np.savez_compressed(base, height=plan["raw"], colour=colour, wet=(plan["cover"] == landcover.WATER), far_height=far_height, far_colour=far_colour)
     with np.load(base) as data:
         height, colour, wet = data["height"].copy(), data["colour"], data["wet"]
         far_height, far_colour = data["far_height"].copy(), data["far_colour"]
