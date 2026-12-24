@@ -13,6 +13,9 @@ var brightness := 1.0
 var weather := 0
 var clouds := Clouds.new()
 var _above := 0.0  ## 1 when the player stands above the clouds
+var _base := Clouds.BASE  ## height of the clouds above the sea
+var _thin := 1.0  ## goes to 0 while the clouds change their height
+var _arrived := false
 var sun := DirectionalLight3D.new()
 var look := Environment.new()
 var sky_material := PhysicalSkyMaterial.new()
@@ -64,6 +67,7 @@ func arrive(at_latitude: float) -> void:
 	hour = 10.0
 	brightness = 1.0
 	weather = 0
+	_arrived = true
 	update()
 
 
@@ -74,9 +78,23 @@ func shift(hours: float, months: int, bright: float) -> void:
 	update()
 
 
-## Whoever climbs above the clouds has clear sky again.
-func seen_from(height: float) -> void:
-	var above := smoothstep(Clouds.BASE + 500.0, Clouds.BASE + 1100.0, height)
+## Whoever climbs above the clouds has clear sky again. On the slopes in between the clouds hang above the land
+## and not on it. On high mountains they lie in the valleys, as a sea of clouds.
+func seen_from(height: float, ground: float, at_once := false) -> void:
+	var goal := Clouds.BASE if ground < 800.0 or ground > Clouds.BASE + Clouds.THICK - 100.0 else ground + 750.0
+	if _arrived or at_once:
+		_base = goal
+		_thin = 1.0
+		_arrived = false
+	elif absf(goal - _base) > (30.0 if _thin < 1.0 else 260.0):
+		_thin = maxf(_thin - 0.012, 0.0)
+		if _thin == 0.0:
+			_base = goal
+	else:
+		_thin = minf(_thin + 0.012, 1.0)
+	var above := smoothstep(_base + 500.0, _base + Clouds.THICK, height)
+	clouds.material.set_shader_parameter("base", _base)
+	clouds.material.set_shader_parameter("fading", _thin)
 	if absf(above - _above) > 0.02 or above != _above and (above == 0.0 or above == 1.0):
 		_above = above
 		update()
@@ -115,6 +133,7 @@ func update() -> void:
 		sun.light_color = Color(0.74, 0.82, 1.0)
 		sun.light_energy = 0.32 * smoothstep(-3.0, -8.0, altitude)
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	RenderingServer.global_shader_parameter_set("sunward", to_sun)
 	sun.basis = Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
 	sky_material.energy_multiplier = 3.2
 	sky_material.night_sky = _night_sky if altitude < -3.0 else null

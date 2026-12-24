@@ -22,6 +22,7 @@ var squares := {}  # Vector2i -> entry of scene.json
 var distance: Distance
 var buildings_shown := 0
 
+var murmur := Murmur.new()
 var _loaded := {}  # Vector2i -> {file, nodes, level, parts, ...}
 var _waiting := {}  # keys of work that is under way
 var _results: Array = []
@@ -70,6 +71,7 @@ func build(source: ScenePackage) -> bool:
 	trees = Trees.new()
 	Trees.reach.z = 3000.0
 	add_child(trees)
+	add_child(murmur)
 	cover = GroundCover.new()
 	add_child(cover)
 	cover.build(terrain, package.info.ground.materials, absf(package.info.lat) < 38.0)
@@ -226,6 +228,7 @@ func _read_square(key: Vector2i) -> Dictionary:
 		result.level = file.raw("level").to_float32_array()
 	if file.has("water.vertex"):
 		result.water = file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
+		result.course = Murmur.along(file.raw("water.vertex").to_vector3_array(), file.raw("water.flow").to_vector2_array(), Vector3((key.x + 0.5) * side, 0, (key.y + 0.5) * side))
 	if file.has("road.vertex"):
 		result.road = file.sheet("road", {Mesh.ARRAY_TEX_UV: "place", Mesh.ARRAY_CUSTOM0: "look"})
 	if file.has("solid"):
@@ -288,7 +291,7 @@ func _read_skyline(keys: Array) -> Array:
 	var result := []
 	for key: Vector2i in keys:
 		var found := LandFile.peek(package.folder.path_join("squares/%d_%d.land" % [key.x, key.y]), ["far", "far.starts"])
-		if not found.has("far"):
+		if not found.has("far") or found.far.is_empty():
 			continue
 		var starts: PackedInt32Array = found["far.starts"].to_int32_array()
 		var across := int(side / PART)
@@ -336,6 +339,7 @@ func follow(spot: Vector3, at_once := false) -> void:
 	trees.solidify(spot)
 	cover.follow(spot, ground(spot.x, spot.z))
 	_light_street(spot)
+	murmur.follow(spot)
 
 
 ## Real light only comes from the street lamps next to the player.
@@ -508,6 +512,9 @@ func _add_square(key: Vector2i, square: Dictionary) -> void:
 	for i in square.woods.size():
 		var tile: Dictionary = square.woods[i][0]
 		trees.add_tile(_tile(key, i), holder.position + Vector3(tile.x, tile.low, tile.z), int(tile.count), square.woods[i][1], float(tile.high))
+	if square.has("course"):
+		murmur.add(key, square.course)
+		square.erase("course")
 	square.tiles = square.woods.size()
 	square.erase("woods")
 	_loaded[key] = square
@@ -529,6 +536,7 @@ func _drop_square(key: Vector2i) -> void:
 		if node != null:
 			models.take_away(node)
 	square.holder.queue_free()
+	murmur.drop(key)
 	_show_gaps()
 
 

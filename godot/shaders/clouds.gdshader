@@ -9,6 +9,7 @@ uniform float cover = 0.4;      // share of the sky
 uniform float base = 1500.0;    // metres above the sea
 uniform float thick = 1100.0;
 uniform float density = 1.0;
+uniform float fading = 1.0;     // 0 when there is nothing to see
 uniform int steps = 30;
 uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
 uniform vec3 sunlight = vec3(3.0);
@@ -76,7 +77,7 @@ vec4 heaps(vec3 eye, vec3 way, float seen, float jump) {
 			float lit = exp(-over * 0.0095) * 0.78 + 0.22 * exp(-over * 0.0018);
 			float h = clamp((p.y - base) / thick, 0.0, 1.0);
 			vec3 colour = sunlight * lit * ahead + skylight * mix(0.45, 1.0, sqrt(h));
-			float hold = exp(-d * density * step_length * 0.0125);
+			float hold = exp(-d * density * fading * step_length * 0.0125);
 			light += through * (1.0 - hold) * colour;
 			distance_seen += through * (1.0 - hold) * t;
 			weight += through * (1.0 - hold);

@@ -32,6 +32,10 @@ viewer={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+sunward={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
 wind={
 "type": "vec3",
 "value": Vector3(1, 1, 0.4)

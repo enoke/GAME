@@ -51,7 +51,7 @@ func _view(name: String, from: Vector3, to: Vector3) -> void:
 	player.rotation = Vector3.ZERO
 	player.camera.look_at(Vector3(to.x, main.world.ground(to.x, to.z) + to.y, to.z))
 	main.world.follow(player.camera.global_position, true)
-	main.daylight.seen_from(player.camera.global_position.y)
+	main.daylight.seen_from(player.camera.global_position.y, main.world.ground(player.position.x, player.position.z), true)
 	await _save(name)
 	player.camera.rotation = Vector3.ZERO
 

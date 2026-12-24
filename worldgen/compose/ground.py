@@ -221,6 +221,8 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     built = part(lc.BUILT)
     if town is None:
         town = ramp(float(built.mean()), 0.06, 0.2)
+    if grid.spacing < 10:  # the middle of a village is a town as well
+        town = np.maximum(town, ramp(ndimage.gaussian_filter(built[::8, ::8], 90 / grid.spacing / 8), 0.28, 0.5).repeat(8, 0).repeat(8, 1)[:built.shape[0], :built.shape[1]])
     # Yards in a town are paved, on a farm they are gravel.
     out[INDEX["paving"]] += built * (1 - lush) * town
     out[INDEX["gravel"]] += built * (1 - lush) * (1 - town)
@@ -239,6 +241,8 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     # Coarse height data gives one slope for a whole hillside, so there the green counts for more.
     hold = 11 if resolution <= 5 else 19
     limit = 37 + 30 * part(lc.BUILT) + hold * ramp(green, 0.3, 0.62) + rough * 3
+    if resolution > 5:  # a closed wood stands on soil, whatever the coarse height data says
+        limit = limit + 16 * part(lc.TREE, lc.MANGROVE) * ramp(green, 0.62, 0.78)
     if grid.spacing < 10:
         limit = limit + 6 * np.clip((ndimage.gaussian_filter(height, 14 / grid.spacing) - height) / 2.0, -1, 1)
     cliff = ramp(slope, limit, limit + 13) if grid.spacing < 10 else ramp(slope, 28 + rough * 4, 45)
@@ -333,6 +337,12 @@ def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.nda
     gain = np.tensordot(share, np.clip(chosen / np.maximum(seen, 1e-3), 0.5, 2.0), (0, 0))
     made = sum(share[i] for i, m in enumerate(table) if m["key"] in NARROW or m["satellite_rgb"] is None and m["satellite_pixels"] > 300)[..., None]
     local = reflect[..., :3] * gain * (1 - made) + expected * made
+    # Green over rock comes from what grows on its ledges. The stone itself keeps its colour.
+    stony = sum((share[i] for i, m in enumerate(table) if m["key"] in ("rock", "scree")), np.zeros(share.shape[1:], np.float32))
+    if reflect.shape[-1] > 3 and np.any(stony > 0.05):
+        grown = (stony * 0.85 * ramp(fill(vegetation_index(reflect), 0.0), 0.35, 0.6))[..., None]
+        light = (luminance(np.nan_to_num(local)) / np.maximum(luminance(expected), 1e-3))[..., None]
+        local = local * (1 - grown) + expected * np.clip(light, 0.7, 1.3) * grown
     known = np.isfinite(local)
     reach = ndimage.uniform_filter(known[..., 0].astype(np.float32), 15)[..., None]
     return np.where(known, expected + (np.nan_to_num(local) - expected) * ramp(reach, 0.5, 1.0), expected).astype(np.float32)

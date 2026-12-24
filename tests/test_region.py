@@ -257,3 +257,13 @@ def test_buildings_under_the_ground_are_left_out():
     from worldgen.compose import buildings
 
     assert len(buildings.outlines(under, 1000)) == 1
+
+
+def test_a_list_that_packs_to_its_own_length_is_read_back(tmp_path, monkeypatch):
+    lists = {"starts": np.arange(17, dtype="<i4") * 7919, "none": np.zeros((0, 16), "<f4"), "flat": np.zeros(500, "<f4")}
+    pack = files.zlib.compress
+    monkeypatch.setattr(files.zlib, "compress", lambda raw, level: pack(raw, level).ljust(len(raw), b"-") if len(raw) == 68 else pack(raw, level))
+    files.write(tmp_path / "a.land", lists, {})
+    back = files.read(tmp_path / "a.land")[1]
+    for name, content in lists.items():
+        assert back[name] == content.tobytes()

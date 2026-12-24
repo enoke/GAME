@@ -69,4 +69,6 @@ func sheet(name: String, extra: Dictionary) -> ArrayMesh:
 
 
 static func _open(body: PackedByteArray, at: Array) -> PackedByteArray:
+	if at[2] == 0:
+		return PackedByteArray()
 	return body if at[1] == at[2] else body.decompress(int(at[2]), FileAccess.COMPRESSION_DEFLATE)

@@ -8,8 +8,7 @@ var _river: ShaderMaterial
 var _level := PackedFloat32Array()
 var _count := 0
 var _half := 0.0
-var _course := PackedVector3Array()  ## places along the water with how loud it is there in y
-var _brook: AudioStreamPlayer3D
+var _brook := Murmur.new()
 
 
 func build(package: ScenePackage, heights: Texture2D, colours: Texture2D) -> void:
@@ -41,11 +40,9 @@ func build(package: ScenePackage, heights: Texture2D, colours: Texture2D) -> voi
 		roar.volume_db = -4.0
 		roar.max_distance = clampf(float(fall.drop) * 26.0, 150.0, 1600.0)
 		roar.play()
+	add_child(_brook)
 	if file.has("course"):
-		_course = file.raw("course").to_vector3_array()
-		_brook = _sound("brook", Vector3.ZERO)
-		_brook.unit_size = 4.0
-		_brook.max_distance = 90.0
+		_brook.add("all", file.raw("course").to_vector3_array())
 
 
 func _show(mesh: ArrayMesh, material: Material) -> void:
@@ -58,10 +55,7 @@ func _show(mesh: ArrayMesh, material: Material) -> void:
 
 func _sound(name: String, place: Vector3) -> AudioStreamPlayer3D:
 	var player := AudioStreamPlayer3D.new()
-	var stream: AudioStreamWAV = load("res://assets/sound/%s.wav" % name).duplicate()
-	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	stream.loop_end = int(stream.get_length() * stream.mix_rate)
-	player.stream = stream
+	player.stream = Murmur.loop(name)
 	player.position = place
 	player.attenuation_filter_cutoff_hz = 9000.0
 	add_child(player)
@@ -128,21 +122,7 @@ func wade(x: float, z: float) -> float:
 
 
 func follow(spot: Vector3) -> void:
-	if _brook == null or _course.is_empty():
-		return
-	var best := Vector2.INF
-	var place := Vector3.ZERO
-	for i in _course.size() / 2:
-		var here := _course[i * 2]
-		var away := here.distance_squared_to(spot)
-		if away < best.x:
-			best = Vector2(away, _course[i * 2 + 1].x)
-			place = here
-	_brook.position = place
-	_brook.volume_db = lerpf(-14.0, -2.0, clampf(best.y, 0.0, 1.0))
-	var near := best.x < 8100.0
-	if near != _brook.playing:
-		_brook.playing = near
+	_brook.follow(spot)
 
 
 func _process(_delta: float) -> void:

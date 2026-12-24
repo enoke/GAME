@@ -16,6 +16,8 @@ def write(path: Path, sections: dict, about: dict) -> int:
     for name, content in sections.items():
         raw = content if isinstance(content, bytes) else np.ascontiguousarray(content).tobytes()
         body = raw if isinstance(content, bytes) else zlib.compress(raw, 6)
+        if len(body) >= len(raw):  # equal lengths tell the reader that nothing was packed
+            body = raw
         directory[name] = [at, len(body), len(raw)]
         bodies.append(body)
         at += len(body)

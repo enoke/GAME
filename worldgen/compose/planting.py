@@ -134,7 +134,7 @@ def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray
     wooded = ramp(_around((cover == lc.TREE).astype(np.float32), int(500 / grid.spacing)), 0.005, 0.10)
     chance = np.maximum(chance, grass * ramp(green, 0.55, 0.8) * np.where(built > 0.15, 0.30, 0.05 * wooded) * (1 - 0.9 * crop))
     chance = np.maximum(chance, heath * 0.10 * (1 - crop) * wooded)
-    chance = chance * (1 - ramp(np.hypot(*np.gradient(height.astype(np.float32), grid.spacing)), 1.3, 2.2))  # nothing holds on to a wall of rock
+    chance = chance * (1 - ramp(np.hypot(*np.gradient(height.astype(np.float32), grid.spacing)), 1.7, 2.7))  # nothing holds on to a wall of rock
     chance[closed] = 0
     keep = dice.uniform(0, 1, len(x)) < at(chance, x, y)
     x, y = x[keep], y[keep]

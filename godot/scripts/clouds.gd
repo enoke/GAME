@@ -3,6 +3,7 @@ extends MeshInstance3D
 ## Clouds as a layer above the land, see clouds.gdshader.
 
 const BASE := 1500.0
+const THICK := 1100.0
 
 var material := ShaderMaterial.new()
 

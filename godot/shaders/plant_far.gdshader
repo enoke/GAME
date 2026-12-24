@@ -4,6 +4,7 @@ render_mode cull_disabled;
 // and shows a picture taken from about the same side.
 
 global uniform vec3 viewer;
+global uniform vec3 sunward;
 uniform sampler2D trees : filter_nearest, repeat_disable;  // three pixels per tree, see planting.py
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray shapes : filter_linear_mipmap, repeat_disable;
@@ -22,6 +23,7 @@ varying flat vec3 tint;
 varying flat float look;
 varying flat vec2 cell;
 varying flat vec2 gone;
+varying flat float crown;
 varying flat mat3 turned;
 
 float speckle(vec2 p) {
@@ -57,6 +59,7 @@ void vertex() {
 		float turn = atan(back.x, back.z) - yaw;
 		float column = mod(round(turn / TAU * SIDES), SIDES);
 		cell = vec2(column, row);
+		crown = frame.x * scale * 0.5;
 		vec3 right = normalize(cross(vec3(0.0, 1.0, 0.001), back));
 		vec3 up = cross(back, right);
 		turned = mat3(right, up, back);
@@ -95,4 +98,6 @@ void fragment() {
 	SPECULAR = 0.12;
 	vec3 n = shape.rgb / max(seen.a, 0.05) * 2.0 - 1.0;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * (turned * normalize(n)));
+	// A picture has no depth, so its own shadow would cut it in two. What other trees cast still falls on it.
+	LIGHT_VERTEX = VERTEX + (VIEW_MATRIX * vec4(sunward, 0.0)).xyz * crown;
 }

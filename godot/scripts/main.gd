@@ -12,6 +12,7 @@ var daylight := Daylight.new()
 var title := Label.new()
 var status := Label.new()
 var places := ItemList.new()
+var air := AudioStreamPlayer.new()
 
 
 func _ready() -> void:
@@ -19,6 +20,9 @@ func _ready() -> void:
 	add_child(daylight)
 	Quality.apply(get_viewport(), daylight)
 	add_child(player)
+	air.stream = Murmur.loop("wind")
+	air.volume_db = -60.0
+	add_child(air)
 	_add_hud()
 	var options := _options()
 	if options.has("bake-plants"):
@@ -153,7 +157,19 @@ func _physics_process(_delta: float) -> void:
 	# One piece per step keeps the frame time even.
 	if world != null and player.world != null:
 		world.follow(player.camera.global_position)
-		daylight.seen_from(player.camera.global_position.y)
+		var spot := player.camera.global_position
+		var level := world.ground(spot.x, spot.z)
+		daylight.seen_from(spot.y, level)
+		_blow(spot, level)
+
+
+## The wind grows with the height above the ground and above the sea, and with the speed of the flight.
+func _blow(spot: Vector3, level: float) -> void:
+	var free := smoothstep(2.0, 120.0, spot.y - level) * 0.5
+	var share := clampf(0.10 + free + smoothstep(300.0, 3000.0, spot.y) * 0.45 + smoothstep(15.0, 200.0, player.speed) * 0.35, 0.0, 1.0)
+	air.volume_db = lerpf(air.volume_db, linear_to_db(share) - 10.0, 0.05)
+	if not air.playing:
+		air.play()
 
 
 func _process(delta: float) -> void:
