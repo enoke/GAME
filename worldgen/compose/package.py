@@ -6,17 +6,20 @@ import csv
 import json
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
 
+from ..colour import encode
 from ..config import BLEND_WIDTH, FAR_SIZE, FAR_SPACING, NEAR_SIZE, NEAR_SPACING, SCENES_DIR
 from ..geo import Grid, LocalFrame
-from ..sources import elevation
+from ..materials import MATERIALS
+from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import terrain
+from . import drainage, ground, guess, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -28,16 +31,67 @@ def slug(name: str) -> str:
     return re.sub(r"[^\w.-]+", "_", plain).strip("_.") or "scene"
 
 
+def gather(place: Place, frame: LocalFrame, near_grid: Grid, far_grid: Grid, log) -> tuple[dict, dict]:
+    """Ask every source at the same time. A source that fails is left out and its error is kept."""
+    def look_at_photos():
+        from ..analysis import photo_colours  # loads the vision models
+
+        return photo_colours.analyse(photos.search(frame, place.aliases, log=log), place.lat, log)
+
+    jobs = {
+        "elevation": lambda: elevation.fetch(frame, log),
+        "cover": lambda: landcover.classes(frame, near_grid), "far_cover": lambda: landcover.classes(frame, far_grid),
+        "satellite": lambda: landcover.reflectance(frame, near_grid), "far_satellite": lambda: landcover.reflectance(frame, far_grid),
+        "map": lambda: osm.fetch(frame, near_grid.half), "plants": lambda: species.fetch(frame), "photos": look_at_photos,
+    }
+    found, failed = {}, {}
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        waiting = {pool.submit(job): name for name, job in jobs.items()}
+        for job in as_completed(waiting):
+            name = waiting[job]
+            try:
+                found[name] = job.result()
+            except Exception as error:
+                if name == "elevation":
+                    raise
+                failed[name] = f"{type(error).__name__}: {error}"
+                log(f"      {name} not available: {error}")
+    return found, failed
+
+
+def fill_in(found: dict, near: np.ndarray, near_grid: Grid, far: np.ndarray, far_grid: Grid, lat: float) -> dict:
+    """Replace what could not be fetched. Photographs say what is there, the shape of the land says where."""
+    origin = {}
+    seen = found.get("photos") or {}
+    share, basis = guess.shares(seen, lat)
+    basis = "照片推估" if basis == "photos" else "氣候帶預設"
+    for name, height, grid in (("cover", near, near_grid), ("far_cover", far, far_grid)):
+        if name not in found:
+            found[name] = guess.cover(height, grid, lat, share)
+            origin[name] = basis
+    for name, grid in (("satellite", near_grid), ("far_satellite", far_grid)):
+        if name not in found:
+            found[name] = np.full((grid.size, grid.size, 4), np.nan, np.float32)
+            origin[name] = basis
+    if "map" not in found:
+        green = ground.vegetation_index(found["satellite"])
+        dry = np.isfinite(green).any() and float(np.nanmedian(green)) < 0.15
+        wet = seen.get("seen", {}).get("water", 0) > 0.03 or any(p.get("used") and p["subject"] == "瀑布" for p in seen.get("photos", []))
+        found["map"] = drainage.streams(near, near_grid, far, far_grid) if wet or not dry else []
+        origin["map"] = "河道由地形推算，沒有步道與建物" if found["map"] else "無"
+    return origin
+
+
 def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     frame = LocalFrame(place.lat, place.lon)
     near_grid, far_grid = Grid(NEAR_SIZE, NEAR_SPACING), Grid(FAR_SIZE, FAR_SPACING)
-    log(f"[1/3] elevation for {place.label} ({place.lat:.5f}, {place.lon:.5f})")
-    data = elevation.fetch(frame)
+    log(f"[1/4] downloading data and photos for {place.label} ({place.lat:.5f}, {place.lon:.5f})")
+    found, failed = gather(place, frame, near_grid, far_grid, log)
+    data = found["elevation"]
     log(f"      {data.source}, datum shift {data.datum_shift:.1f} m, filled {data.filled:.1%}")
 
-    log("[2/3] composing terrain")
-    near = terrain.blend_edges(data.near, near_grid, data.far, far_grid, BLEND_WIDTH)
-    spawn = terrain.find_spawn(near, near_grid)
+    log("[2/4] composing terrain")
+    near = terrain.blend_edges(terrain.roughen(data.near, near_grid, data.resolution), near_grid, data.far, far_grid, BLEND_WIDTH)
     far = data.far.copy()
     # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it.
     sea = float((data.far == 0).mean()) > 0.002
@@ -45,11 +99,36 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         near[near == 0] = SEA_FLOOR
         far[far == 0] = SEA_FLOOR
 
-    log("[3/3] writing scene package")
+    log("[3/4] composing the ground")
+    origin = fill_in(found, near, near_grid, far, far_grid, place.lat)
+    near = terrain.lay_paths(near, near_grid, found["map"])
+    spawn = terrain.find_spawn(near, near_grid, found["map"])
+    seen = found.get("photos")
+    reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"])
+    share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
+    table = ground.palette(share, reflect, (seen or {}).get("colours", {}))
+    local = ground.colours(share, reflect, table)
+    distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
+
+    log("[4/4] writing scene package")
     folder = scenes_dir / slug(place.name)
     folder.mkdir(parents=True, exist_ok=True)
     near.astype("<f4").tofile(folder / "near.r32")
     far.astype("<f4").tofile(folder / "far.r32")
+    ground.control_map(share).astype("<u4").tofile(folder / "control.u32")
+    Image.fromarray(ground.tint(local, share, table, near_grid), "RGBA").save(folder / "tint.png", compress_level=3)
+    Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
+    (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
+
+    plants = found.get("plants")
+    used = (seen or {}).get("used", 0)
+    evidence = {
+        "地形": f"{data.source}（精度約 {data.resolution:g} 公尺）", "地表分類": origin.get("cover", "ESA WorldCover 10 公尺"),
+        "顏色": origin.get("satellite", "Sentinel-2 衛星影像") + (f"，{used} 張照片" if used else "，沒有照片"),
+        "河流、步道與建物": origin.get("map", f"OpenStreetMap，{len(found['map'])} 項"),
+        "植物": f"GBIF，{plants['records']:,} 筆紀錄" if plants else "無",
+    }
+    materials = [{**m, "factor": ground.albedo_factor(m["rgb"]), "tile": MATERIALS[i].tile} for i, m in enumerate(table)]
     scene = {
         "version": FORMAT_VERSION,
         "name": place.name, "label": place.label, "kind": place.kind, "lat": place.lat, "lon": place.lon,
@@ -59,15 +138,42 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "far": {"file": "far.r32", "size": FAR_SIZE, "spacing": FAR_SPACING, "min": float(far.min()), "max": float(far.max())},
         "sea": sea,
         "spawn": spawn,
+        "ground": {"control": "control.u32", "tint": "tint.png", "far_colour": "far_colour.png", "materials": materials},
+        "features": "features.json", "plants": (plants or {}).get("plants", []),
+        "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
+        "evidence": evidence, "missing": failed,
     }
-    with open(folder / "credits.csv", "w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.DictWriter(handle, ["source", "license", "credit", "url"])
-        writer.writeheader()
-        writer.writerows(data.credits)
+    write_credits(folder / "credits.csv", data.credits, origin, plants, seen)
     write_preview(folder / "preview.png", near, near_grid, far, far_grid, spawn)
+    report.write(folder / "report.html", scene, seen, plants, ground_picture(near, near_grid, share, local))
     # Written last: its presence means the package is complete.
     (folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), "utf-8")
     return folder
+
+
+def write_credits(path: Path, rows: list[dict], origin: dict, plants: dict | None, seen: dict | None) -> None:
+    rows = list(rows)
+    rows += [] if "cover" in origin else [landcover.CREDITS[0]]
+    rows += [] if "satellite" in origin else [landcover.CREDITS[1]]
+    rows += [] if "map" in origin else [osm.CREDIT]
+    rows += [species.CREDIT] if plants else []
+    rows += [{"source": f"Poly Haven: {m.asset}", "license": "CC0", "credit": "Poly Haven", "url": f"https://polyhaven.com/a/{m.asset}"} for m in MATERIALS]
+    rows += [{"source": p["title"], "license": p["license"], "credit": p["author"], "url": p["page"]} for p in (seen or {}).get("photos", []) if p["used"]]
+    with open(path, "w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, ["source", "license", "credit", "url"])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+CHART = np.array([[92, 88, 86], [96, 158, 62], [168, 172, 74], [186, 156, 128], [132, 142, 160], [232, 206, 134], [206, 84, 60], [124, 88, 60], [250, 250, 252], [44, 96, 52]], np.float32)
+
+
+def ground_picture(height: np.ndarray, grid: Grid, share: np.ndarray, local: np.ndarray) -> Image.Image:
+    """Colour on the left, material on the right."""
+    light = 0.35 + 0.8 * terrain.hillshade(height, grid.spacing)[::2, ::2, None]
+    left = np.clip(encode(local[::2, ::2] * 2.0) * light, 0, 255)
+    right = np.clip(CHART[share[:, ::2, ::2].argmax(0)] * light, 0, 255)
+    return Image.fromarray(np.hstack([left, np.full((left.shape[0], 16, 3), 255.0), right]).astype(np.uint8))
 
 
 def write_preview(path: Path, near: np.ndarray, near_grid: Grid, far: np.ndarray, far_grid: Grid, spawn: dict) -> None:

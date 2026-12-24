@@ -1,0 +1,163 @@
+import json
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from worldgen import colour
+from worldgen.analysis import photo_colours
+from worldgen.compose import drainage, ground, guess
+from worldgen.config import SCENES_DIR
+from worldgen.geo import Grid
+from worldgen.materials import INDEX, MATERIALS, neutral
+from worldgen.sources import landcover as lc
+
+GRID = Grid(256, 2.0)
+SCENES = sorted(p.parent for p in SCENES_DIR.glob("*/control.u32"))
+
+
+def flat(rgbn, size=GRID.size):
+    return np.broadcast_to(np.array(rgbn, np.float32), (size, size, 4)).copy()
+
+
+def lay(code, rgbn, height=None, features=()):
+    height = np.zeros((GRID.size, GRID.size), np.float32) if height is None else height
+    return ground.weights(height, GRID, np.full(height.shape, code, np.uint8), flat(rgbn), list(features))
+
+
+def test_colour_round_trip():
+    values = np.linspace(0, 1, 50, dtype=np.float32)
+    assert np.allclose(colour.to_linear(colour.to_srgb(values)), values, atol=1e-4)
+
+
+def test_neutral_texture_has_a_grey_average():
+    picture = np.random.default_rng(1).uniform(0.2, 0.6, (64, 64, 3)) * [1.0, 0.7, 0.4]
+    mean = colour.to_linear(neutral(picture) / 255).mean((0, 1))
+    assert np.ptp(mean) < 0.01
+
+
+@pytest.mark.parametrize("code, rgbn, expected", [
+    (lc.GRASS, (0.06, 0.08, 0.04, 0.40), "grass"), (lc.TREE, (0.03, 0.04, 0.02, 0.25), "forest"), (lc.SNOW, (0.8, 0.8, 0.8, 0.7), "snow"),
+    (lc.BARE, (0.45, 0.32, 0.18, 0.50), "sand"), (lc.BARE, (0.08, 0.075, 0.07, 0.09), "gravel"), (lc.MOSS, (0.08, 0.09, 0.05, 0.18), "moss")])
+def test_flat_ground_follows_cover_and_colour(code, rgbn, expected):
+    share = lay(code, rgbn)
+    assert np.allclose(share.sum(0), 1, atol=1e-4)
+    assert MATERIALS[int(share.mean((1, 2)).argmax())].key == expected
+
+
+def test_cliffs_become_rock():
+    x = np.tile(np.arange(GRID.size, dtype=np.float32) * 2.0, (GRID.size, 1))
+    assert lay(lc.GRASS, (0.06, 0.08, 0.04, 0.40), x * np.tan(np.radians(68)))[INDEX["rock"]].mean() > 0.9
+    assert lay(lc.GRASS, (0.06, 0.08, 0.04, 0.40), x * np.tan(np.radians(15)))[INDEX["rock"]].max() < 0.05
+
+
+def test_paths_and_streams_are_drawn():
+    path = {"kind": "highway", "type": "path", "shape": "line", "tags": {}, "points": [[-200, 100], [200, 100]]}
+    stream = {"kind": "waterway", "type": "stream", "shape": "line", "tags": {"width": "6"}, "points": [[-200, -100], [200, -100]]}
+    share = lay(lc.GRASS, (0.06, 0.08, 0.04, 0.40), features=[path, stream])
+    row, col = (int(v) for v in GRID.index(0, 100))
+    assert share[INDEX["path"], row, col] > 0.4
+    row, col = (int(v) for v in GRID.index(0, -100))
+    assert share[INDEX["gravel"], row, col] > 0.6
+
+
+def test_control_map_bits():
+    share = np.zeros((len(MATERIALS), 1, 2), np.float32)
+    share[3, 0], share[7, 0] = [0.75, 0.2], [0.25, 0.8]
+    packed = ground.control_map(share)
+    assert list(packed[0] >> 27) == [3, 7] and list((packed[0] >> 22) & 31) == [7, 3]
+    assert list((packed[0] >> 14) & 255) == [64, 51] and not (packed & 0x3FFF).any()
+
+
+def test_palette_without_any_evidence_uses_defaults():
+    share = lay(lc.GRASS, (0.06, 0.08, 0.04, 0.40))
+    table = ground.palette(share, np.full((GRID.size, GRID.size, 4), np.nan, np.float32), {})
+    assert all(m["confidence"] == "低" for m in table)
+    assert np.allclose(table[INDEX["grass"]]["rgb"], MATERIALS[INDEX["grass"]].albedo, atol=1e-3)
+
+
+def test_haze_is_removed_but_a_bright_roof_is_not():
+    picture = flat((0.08, 0.08, 0.05, 0.35))
+    picture[40:140, 40:140] = (0.3, 0.33, 0.34, 0.45)
+    picture[200:204, 200:204] = (0.5, 0.5, 0.5, 0.5)
+    cleaned = ground.clear_haze(picture, np.full(picture.shape[:2], lc.GRASS, np.uint8))
+    assert np.isnan(cleaned[60:120, 60:120]).all() and np.isfinite(cleaned[200:204, 200:204]).all() and np.isfinite(cleaned[230:, :30]).all()
+
+
+def test_stream_follows_the_valley():
+    size, y = 512, np.arange(512, dtype=np.float32)[:, None]
+    x = np.arange(size, dtype=np.float32)[None, :] - 256
+    lines = drainage.streams(np.abs(x) * 0.8 + (size - y) * 0.2, Grid(size, 4.0), step=2)
+    longest = max(lines, key=lambda l: len(l["points"]))
+    points = np.array(longest["points"])
+    assert np.abs(points[len(points) // 2:, 0]).max() < 30 and np.ptp(points[:, 1]) > 800
+
+
+def test_photos_decide_the_cover_when_there_is_no_map():
+    share, origin = guess.shares({"used": 12, "seen": {"tree": 0.4, "grass": 0.1, "earth": 0.0}}, 24)
+    assert origin == "photos" and share[lc.TREE] == pytest.approx(0.8)
+    height = np.random.default_rng(2).normal(500, 2, (256, 256)).astype(np.float32)
+    assert 0.6 < (guess.cover(height, GRID, 24, share) == lc.TREE).mean() < 0.95
+    assert guess.shares(None, 24)[1] == "climate"
+
+
+def test_photo_filters():
+    grey = Image.fromarray(np.random.default_rng(3).integers(0, 255, (60, 60, 1), np.uint8).repeat(3, 2))
+    assert photo_colours.colourless(grey)
+    green = np.zeros((60, 60, 3), np.uint8)
+    green[..., 1] = 120
+    assert not photo_colours.colourless(Image.fromarray(green))
+    summary = photo_colours.summarise([{"grass": {"rgb": np.array([0.08, 0.1, 0.03])}}] * 4 + [{"rock": {"rgb": np.array([0.1, 0.1, 0.1])}}])
+    assert summary["grass"]["red_green"] == pytest.approx(0.8, abs=0.01) and "rock" not in summary
+
+
+@pytest.mark.parametrize("folder", SCENES, ids=lambda p: p.name)
+def test_ground_of_built_scenes(folder):
+    info = json.loads((folder / "scene.json").read_text("utf-8"))
+    control = np.fromfile(folder / "control.u32", "<u4")
+    assert control.size == info["near"]["size"] ** 2 and (control >> 27).max() < len(MATERIALS) and ((control >> 22) & 31).max() < len(MATERIALS)
+    assert Image.open(folder / "tint.png").size == (info["near"]["size"],) * 2 and Image.open(folder / "far_colour.png").size == (info["far"]["size"],) * 2
+    assert [m["key"] for m in info["ground"]["materials"]] == [m.key for m in MATERIALS]
+    assert sum(m["share"] for m in info["ground"]["materials"]) == pytest.approx(1, abs=0.01)
+    assert (folder / "report.html").stat().st_size > 20_000
+
+
+def test_paths_are_level_across_and_even_along():
+    from worldgen.compose.terrain import lay_paths, sample, slope_degrees
+
+    grid = Grid(512, 2.0)
+    x = np.tile(grid.x().astype(np.float32), (512, 1))
+    height = x * 0.8 + np.random.default_rng(4).normal(0, 0.4, x.shape).astype(np.float32)
+    path = {"kind": "highway", "type": "path", "shape": "line", "tags": {}, "points": [[0, -250], [0, 250]]}
+    done = lay_paths(height, grid, [path])
+    along = np.arange(-200, 200, 5.0)
+    across = np.abs(sample(done, grid, along * 0 + 1, along) - sample(done, grid, along * 0 - 1, along))
+    assert across.max() < 0.35 < np.abs(sample(height, grid, along * 0 + 1, along) - sample(height, grid, along * 0 - 1, along)).mean()
+    assert np.array_equal(done[:, :100], height[:, :100])
+
+
+def test_only_coarse_steep_ground_gets_extra_relief():
+    from worldgen.compose.terrain import roughen
+
+    x = np.tile(np.arange(256, dtype=np.float32) * 2.0, (256, 1))
+    assert roughen(x, GRID, 2.0) is x
+    assert np.abs(roughen(x, GRID, 20.0) - x).std() > 0.3 and np.abs(roughen(x * 0, GRID, 20.0)).max() < 0.4
+
+
+def test_relation_borders_are_joined_in_any_order():
+    from worldgen.sources.osm import _join
+
+    node = lambda x, y: {"lat": y, "lon": x}
+    a, b, c, d = node(0, 0), node(1, 0), node(1, 1), node(0, 1)
+    rings = _join([[a, b], [d, c], [b, c], [a, d], [node(5, 5), node(6, 6)]])
+    closed = [r for r in rings if r[0] == r[-1]]
+    assert len(closed) == 1 and len(closed[0]) == 5 and len(rings) == 2
+
+
+def test_islands_stay_out_of_an_area():
+    ring = lambda r: [[-r, -r], [r, -r], [r, r], [-r, r], [-r, -r]]
+    area = {"kind": "natural", "type": "sand", "shape": "area", "tags": {}, "points": ring(150), "holes": [ring(50)]}
+    share = lay(lc.GRASS, (0.06, 0.08, 0.04, 0.40), features=[area])[INDEX["sand"]]
+    middle = [int(v) for v in GRID.index(0, 0)]
+    beside = [int(v) for v in GRID.index(100, 0)]
+    assert share[middle[0], middle[1]] < 0.05 and share[beside[0], beside[1]] > 0.8

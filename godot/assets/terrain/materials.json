@@ -1,0 +1,82 @@
+[
+  {
+    "key": "rock",
+    "label": "岩壁",
+    "tile": 9.0,
+    "asset": "dark_rock_02",
+    "url": "https://polyhaven.com/a/dark_rock_02",
+    "license": "CC0"
+  },
+  {
+    "key": "grass",
+    "label": "草地",
+    "tile": 4.0,
+    "asset": "grass_ground",
+    "url": "https://polyhaven.com/a/grass_ground",
+    "license": "CC0"
+  },
+  {
+    "key": "moss",
+    "label": "苔蘚",
+    "tile": 7.0,
+    "asset": "aerial_grass_rock",
+    "url": "https://polyhaven.com/a/aerial_grass_rock",
+    "license": "CC0"
+  },
+  {
+    "key": "scree",
+    "label": "碎石坡",
+    "tile": 4.0,
+    "asset": "rocks_ground_01",
+    "url": "https://polyhaven.com/a/rocks_ground_01",
+    "license": "CC0"
+  },
+  {
+    "key": "gravel",
+    "label": "河床礫石",
+    "tile": 3.0,
+    "asset": "ganges_river_pebbles",
+    "url": "https://polyhaven.com/a/ganges_river_pebbles",
+    "license": "CC0"
+  },
+  {
+    "key": "sand",
+    "label": "沙",
+    "tile": 4.0,
+    "asset": "coast_sand_05",
+    "url": "https://polyhaven.com/a/coast_sand_05",
+    "license": "CC0"
+  },
+  {
+    "key": "path",
+    "label": "步道",
+    "tile": 3.0,
+    "asset": "rocky_trail",
+    "url": "https://polyhaven.com/a/rocky_trail",
+    "license": "CC0"
+  },
+  {
+    "key": "soil",
+    "label": "泥土",
+    "tile": 3.5,
+    "asset": "brown_mud_02",
+    "url": "https://polyhaven.com/a/brown_mud_02",
+    "license": "CC0"
+  },
+  {
+    "key": "snow",
+    "label": "雪",
+    "tile": 5.0,
+    "asset": "snow_02",
+    "url": "https://polyhaven.com/a/snow_02",
+    "license": "CC0"
+  },
+  {
+    "key": "forest",
+    "label": "林地",
+    "tile": 3.5,
+    "asset": "forest_ground_04",
+    "url": "https://polyhaven.com/a/forest_ground_04",
+    "license": "CC0"
+  }
+]

@@ -60,6 +60,29 @@ func _shots() -> void:
 	main.player.set_physics_process(true)
 
 
+## Out and back in the three gentlest directions that lie apart from each other.
+func _routes(start: Vector2) -> Array[Vector2]:
+	var options := []
+	for i in 36:
+		var way := Vector2.from_angle(i * TAU / 36)
+		var steepest := 0.0
+		for d in range(0, 120, 2):
+			var a := start + way * d
+			var b := a + way * 2.0
+			steepest = maxf(steepest, absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0)
+		options.append([steepest, way])
+	options.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var goals: Array[Vector2] = []
+	var chosen: Array[Vector2] = []
+	for option: Array in options:
+		var way: Vector2 = option[1]
+		if chosen.size() < 3 and chosen.all(func(c: Vector2) -> bool: return absf(c.angle_to(way)) > 0.6):
+			chosen.append(way)
+			goals.append_array([start + way * 120.0, start])
+			print("  route towards %.0f degrees, steepest %.0f degrees" % [rad_to_deg(way.angle()), rad_to_deg(atan(option[0]))])
+	return goals
+
+
 func _walk() -> void:
 	var player: Player = main.player
 	var spawn: Dictionary = main.world.package.info.spawn
@@ -71,8 +94,7 @@ func _walk() -> void:
 	var worst := 0.0
 	var worst_note := ""
 	var start := Vector2(spawn.x, -spawn.y)
-	var away := start.normalized() * 120.0
-	for goal: Vector2 in [start * 0.5, start + away, start + away.rotated(1.2), start]:
+	for goal: Vector2 in _routes(start):
 		player.walk_to = goal
 		var here := Vector2.ZERO
 		for i in 360 * 60:

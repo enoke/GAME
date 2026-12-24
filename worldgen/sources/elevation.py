@@ -6,33 +6,23 @@ heights above sea level and covers all land, so it is the reference for both.
 
 from __future__ import annotations
 
+import importlib
 import math
+import pkgutil
 from dataclasses import dataclass
 
 import numpy as np
-import rasterio
 from rasterio.enums import Resampling
-from rasterio.errors import RasterioIOError
-from rasterio.vrt import WarpedVRT
 from scipy import ndimage
 
 from .. import cache
 from ..config import FAR_SIZE, FAR_SPACING, NEAR_SIZE, NEAR_SPACING
 from ..geo import Grid, LocalFrame
+from . import raster
 from .http import request_json
 
 PGC_STAC = "https://stac.pgc.umn.edu/api/v1/search"
 COPERNICUS = "https://copernicus-dem-30m.s3.amazonaws.com/{0}/{0}.tif"
-GDAL_ENV = dict(
-    GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
-    CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
-    GDAL_HTTP_MULTIPLEX="YES",
-    GDAL_HTTP_MERGE_CONSECUTIVE_RANGES="YES",
-    GDAL_HTTP_TIMEOUT="30",
-    GDAL_HTTP_MAX_RETRY="3",
-    GDAL_HTTP_RETRY_DELAY="2",
-    GDAL_NUM_THREADS="4",
-)
 
 
 @dataclass
@@ -72,24 +62,9 @@ def polar_tiles(bounds) -> list[str]:
 
 
 def _warp(urls: list[str], frame: LocalFrame, grid: Grid, missing_ok: bool) -> np.ndarray:
-    result = np.full((grid.size, grid.size), np.nan, np.float32)
-    for url in urls:
-        try:
-            source = rasterio.open(f"/vsicurl/{url}")
-        except RasterioIOError as error:
-            # Copernicus has no tile where there is only sea.
-            if missing_ok and ("404" in str(error) or "does not exist" in str(error)):
-                continue
-            raise
-        with source, WarpedVRT(
-            source, crs=frame.crs, transform=grid.transform, width=grid.size, height=grid.size,
-            resampling=Resampling.cubic if grid.spacing <= source.res[0] * 1.5 or source.crs.is_geographic else Resampling.bilinear,
-            src_nodata=source.nodata, nodata=-32768.0, dtype="float32",
-        ) as view:
-            block = view.read(1)
-        block[(block <= -1000) | (block > 9000)] = np.nan
-        result = np.where(np.isnan(result), block, result)
-    return result
+    # Copernicus has no tile where there is only sea.
+    return raster.read(urls, frame, grid, resampling=Resampling.cubic, missing_ok=missing_ok,
+                       valid=lambda block: (block > -1000) & (block <= 9000))[0]
 
 
 def copernicus(frame: LocalFrame, grid: Grid) -> np.ndarray:
@@ -105,29 +80,62 @@ def despike(height: np.ndarray, limit: float) -> np.ndarray:
     return np.where(np.abs(height - median) > limit, median, height)
 
 
-def fetch(frame: LocalFrame) -> Elevation:
+def polar(frame: LocalFrame, grid: Grid):
+    urls = polar_tiles(frame.bounds(grid.half + 10))
+    if not urls:
+        return None
+    key = [urls, frame.lat, frame.lon, grid.size, grid.spacing, 1]
+    name = "ArcticDEM" if frame.lat > 0 else "REMA"
+    return cache.array("polar2m", key, lambda: _warp(urls, frame, grid, False)), 2.0, f"{name} 2 m", {
+        "source": f"{name} 2 m mosaic", "license": "CC BY 4.0",
+        "credit": f"{name}, Polar Geospatial Center, University of Minnesota", "url": "https://www.pgc.umn.edu/data/"}
+
+
+def national(frame: LocalFrame, grid: Grid):
+    """Finer national data. Every module named elevation_<country> offers covers(lat, lon) and read(frame, grid)."""
+    package = importlib.import_module(__package__)
+    for found in pkgutil.iter_modules(package.__path__):
+        if found.name.startswith("elevation_"):
+            module = importlib.import_module(f"{__package__}.{found.name}")
+            if module.covers(frame.lat, frame.lon):
+                return module.read(frame, grid)
+    return None
+
+
+def merge(fine: np.ndarray, base: np.ndarray, above_sea: bool) -> tuple[np.ndarray, float]:
+    """Fill the gaps of the fine heights, and move them to sea level when they are above the ellipsoid.
+
+    National surveys are above sea level already. They must not be moved: they show
+    the ground, Copernicus shows tree tops, and in a forest that looks like an offset.
+    """
+    valid = np.isfinite(fine)
+    shift = 0.0 if above_sea else float(np.median((fine - base)[valid & (base != 0)]))
+    fine = fine - shift
+    # Fill gaps with Copernicus plus the local difference, so no step appears.
+    gap = np.where(valid, fine - base, 0.0)
+    weight = ndimage.gaussian_filter(valid.astype(np.float32), 24)
+    local = ndimage.gaussian_filter(gap.astype(np.float32), 24) / np.maximum(weight, 1e-3)
+    near = np.where(valid, fine, base + np.where(weight > 1e-3, local, 0)).astype(np.float32)
+    return despike(near, 12.0), shift
+
+
+def fetch(frame: LocalFrame, log=print) -> Elevation:
     near_grid, far_grid = Grid(NEAR_SIZE, NEAR_SPACING), Grid(FAR_SIZE, FAR_SPACING)
     credits = [{"source": "Copernicus DEM GLO-30", "license": "Copernicus DEM licence (free)",
                 "credit": "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA",
                 "url": "https://registry.opendata.aws/copernicus-dem/"}]
-    with rasterio.Env(**GDAL_ENV):
-        far, base = copernicus(frame, far_grid), copernicus(frame, near_grid)
-        fine_urls = polar_tiles(frame.bounds(near_grid.half + 10))
-        if fine_urls:
-            key = [fine_urls, frame.lat, frame.lon, NEAR_SIZE, NEAR_SPACING, 1]
-            fine = cache.array("polar2m", key, lambda: _warp(fine_urls, frame, near_grid, False))
-    if fine_urls:
-        valid = np.isfinite(fine)
-        if valid.mean() > 0.6:
-            shift = float(np.median((fine - base)[valid & (base != 0)]))
-            fine = fine - shift
-            # Fill gaps with Copernicus plus the local difference, so no step appears.
-            gap = np.where(valid, fine - base, 0.0)
-            weight = ndimage.gaussian_filter(valid.astype(np.float32), 24)
-            local = ndimage.gaussian_filter(gap.astype(np.float32), 24) / np.maximum(weight, 1e-3)
-            near = np.where(valid, fine, base + np.where(weight > 1e-3, local, 0)).astype(np.float32)
-            name = "ArcticDEM" if frame.lat > 0 else "REMA"
-            credits.append({"source": f"{name} 2 m mosaic", "license": "CC BY 4.0",
-                            "credit": f"{name}, Polar Geospatial Center, University of Minnesota", "url": "https://www.pgc.umn.edu/data/"})
-            return Elevation(despike(near, 12.0), far, f"{name} 2 m", 2.0, shift, float(1 - valid.mean()), credits)
+    far, base = copernicus(frame, far_grid), copernicus(frame, near_grid)
+    for finer in (polar, national):
+        try:
+            answer = finer(frame, near_grid)
+        except Exception as error:  # a national server may be down; the scene still works at 30 m
+            log(f"      finer elevation not available: {error}")
+            continue
+        if answer is None:
+            continue
+        fine, resolution, name, credit = answer
+        covered = float(np.isfinite(fine).mean())
+        if covered > 0.6:
+            near, shift = merge(fine, base, above_sea=finer is national)
+            return Elevation(near, far, name, resolution, shift, 1 - covered, credits + [credit])
     return Elevation(base, far, "Copernicus GLO-30", 30.0, 0.0, 0.0, credits)

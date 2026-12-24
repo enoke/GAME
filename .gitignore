@@ -3,6 +3,9 @@ __pycache__/
 .pytest_cache/
 data/cache/
 data/scenes/
+data/models/
+godot/assets/terrain/*.png
+godot/assets/terrain/*.import
 tools/
 godot/.godot/
 shots/

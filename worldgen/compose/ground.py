@@ -1,0 +1,294 @@
+"""Decide which ground texture lies where, and what colour it has."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw
+from scipy import ndimage
+
+from ..colour import encode, luminance
+from ..geo import Grid
+from ..materials import INDEX, MATERIALS, NEUTRAL
+from ..sources import landcover as lc
+from .terrain import noise, slope_degrees
+
+COUNT = len(MATERIALS)
+RATIO_LIMIT = (0.55, 1.6)
+HUE_LIMIT = (0.8, 1.25)
+PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
+                "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
+ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
+AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
+         ("natural", "scree"): "scree", ("natural", "shingle"): "gravel", ("natural", "glacier"): "snow", ("natural", "wood"): "forest",
+         ("landuse", "forest"): "forest", ("landuse", "meadow"): "grass", ("landuse", "grass"): "grass", ("natural", "grassland"): "grass",
+         ("natural", "heath"): "moss", ("amenity", "parking"): "gravel", ("natural", "mud"): "soil"}
+
+
+def ramp(value, low: float, high: float):
+    t = np.clip((value - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def smooth(fields: list[np.ndarray], sigma: float) -> list[np.ndarray]:
+    """Blur several fields at once."""
+    with ThreadPoolExecutor(6) as pool:
+        return list(pool.map(lambda f: ndimage.gaussian_filter(f, sigma, truncate=3), fields))
+
+
+def vegetation_index(reflect: np.ndarray) -> np.ndarray:
+    red, infrared = reflect[..., 0], reflect[..., 3]
+    return (infrared - red) / np.maximum(infrared + red, 1e-3)
+
+
+def fill(field: np.ndarray, fallback=0.0) -> np.ndarray:
+    """Replace NaN with the nearest known value."""
+    gaps = ~np.isfinite(field)
+    if not gaps.any():
+        return field
+    if gaps.all():
+        return np.full_like(field, fallback)
+    row, col = ndimage.distance_transform_edt(gaps, return_distances=False, return_indices=True)
+    return field[row, col]
+
+
+def _soft_classes(cover: np.ndarray, grid: Grid) -> dict[int, np.ndarray]:
+    """Share of each class per vertex. Borders are bent by noise, which hides the 10 m squares of the source."""
+    if grid.spacing < 10:
+        reach, line = 9.0 / grid.spacing, np.arange(grid.size)
+        rows = np.clip(np.rint(line[:, None] + noise(grid, 28, 11) * reach), 0, grid.size - 1).astype(np.int32)
+        cols = np.clip(np.rint(line[None, :] + noise(grid, 28, 12) * reach), 0, grid.size - 1).astype(np.int32)
+        cover = cover[rows, cols]
+    blur = 5.0 / grid.spacing
+    present = [int(c) for c in np.unique(cover)]
+    masks = [(cover == c).astype(np.float32) for c in present]
+    return dict(zip(present, smooth(masks, blur) if blur > 0.3 else masks))
+
+
+def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
+    """Masks from the map: areas by material, plus paths, roads and streams."""
+    sheets: dict[str, Image.Image] = {}
+
+    def pen(name: str) -> ImageDraw.ImageDraw:
+        sheets.setdefault(name, Image.new("L", (grid.size, grid.size)))
+        return ImageDraw.Draw(sheets[name])
+
+    cells = lambda ring: [(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in ring)]
+    for item in features:
+        points = cells(item["points"])
+        tags, shape = item["tags"], item["shape"]
+        if shape == "area" and (item["kind"], item["type"]) in AREAS:
+            name = AREAS[item["kind"], item["type"]]
+            area = Image.new("L", (grid.size, grid.size)) if item.get("holes") else None
+            (ImageDraw.Draw(area) if area else pen(name)).polygon(points, fill=255)
+            if area:
+                for hole in item["holes"]:
+                    ImageDraw.Draw(area).polygon(cells(hole), fill=0)
+                pen(name)
+                sheets[name] = ImageChops.lighter(sheets[name], area)
+        elif item["kind"] == "highway" and shape != "point":
+            width = ROAD_WIDTH.get(item["type"], 2)
+            pen("road" if width > 3 else "path").line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
+        elif item["kind"] == "waterway" and shape == "line" and item["type"] in ("river", "stream"):
+            try:
+                width = float(tags["width"])
+            except (KeyError, ValueError):
+                width = 12 if item["type"] == "river" else 3
+            pen("stream").line(points, fill=255, width=max(1, round(width * 1.6 / grid.spacing)), joint="curve")
+    soft = {name: ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.7) for name, sheet in sheets.items()}
+    # Lines one cell wide lose half their strength in the blur and would look broken.
+    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "stream") else mask for name, mask in soft.items()}
+
+
+def clear_haze(reflect: np.ndarray, cover: np.ndarray) -> np.ndarray:
+    """Remove cloud and snow remnants: far brighter than the same cover elsewhere, and not coloured like soil."""
+    light = luminance(reflect[..., :3])
+    pale = reflect[..., 2] > reflect[..., 0] * 0.72
+    veil = np.zeros(light.shape, bool)
+    for code in np.unique(cover):
+        if code in (lc.SNOW, lc.WATER, lc.BUILT):
+            continue
+        area = (cover == code) & np.isfinite(light)
+        if area.sum() > 200:
+            veil |= area & pale & (light > 1.45 * np.median(light[area]))
+    # Lone bright cells are roofs or rocks. A veil covers a wide area, and its rim is thinner than its core.
+    veil = ndimage.uniform_filter(veil.astype(np.float32), 31) > 0.35
+    if not veil.any():
+        return reflect
+    veil = ndimage.binary_dilation(veil, iterations=14)
+    cleaned = reflect.copy()
+    cleaned[veil] = np.nan
+    return cleaned
+
+
+def hide_buildings(reflect: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarray:
+    """Forget the colour of roofs, which would otherwise stain the ground around them."""
+    sheet = Image.new("L", (grid.size, grid.size))
+    pen = ImageDraw.Draw(sheet)
+    for item in features:
+        if item["kind"] == "building" and item["shape"] == "area":
+            pen.polygon([(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in item["points"])], fill=255)
+    roofs = np.asarray(sheet) > 0
+    if not roofs.any():
+        return reflect
+    cleaned = reflect.copy()
+    # The satellite sees 10 m cells, so a roof reaches about that far beyond its walls.
+    cleaned[ndimage.binary_dilation(roofs, iterations=max(1, round(12 / grid.spacing)))] = np.nan
+    return cleaned
+
+
+def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0) -> np.ndarray:
+    """How much of each material lies at every vertex. Shape (materials, size, size), summing to one.
+
+    resolution is the real detail of the height data in metres.
+    """
+    slope = slope_degrees(ndimage.gaussian_filter(height, 1.0) if grid.spacing < 10 else height, grid.spacing)
+    green = fill(vegetation_index(reflect), 0.45)
+    bright = fill(luminance(reflect[..., :3]), 0.12)
+    warm = fill(reflect[..., 0] / np.maximum(reflect[..., 2], 1e-3), 1.2)
+    share = _soft_classes(cover, grid)
+    zero = np.zeros_like(height, np.float32)
+    part = lambda *codes: sum((share[c] for c in codes if c in share), zero)
+    out = np.zeros((COUNT, *height.shape), np.float32)
+    rough = noise(grid, max(14, grid.spacing * 4), 21) * 0.5 + noise(grid, max(55, grid.spacing * 9), 22) * 0.5
+
+    # Bare ground: bright and reddish is sand, steep is scree, the rest is gravel or soil.
+    bare = part(lc.BARE)
+    sand = ramp(bright, 0.17, 0.26) * ramp(warm, 1.35, 1.8) * (1 - ramp(slope, 33, 38))
+    scree = ramp(slope + rough * 6, 14, 26) * (1 - sand)
+    soil = (1 - sand - scree) * ramp(warm, 1.5, 2.1) * 0.7
+    out[INDEX["sand"]] += bare * sand
+    out[INDEX["scree"]] += bare * scree
+    out[INDEX["soil"]] += bare * soil
+    out[INDEX["gravel"]] += bare * (1 - sand - scree - soil)
+
+    # Plants: dense green is grass, a weaker green is moss and heath, hardly any is soil.
+    lush = ramp(green + rough * 0.08, 0.42, 0.62)
+    thin = 1 - ramp(green + rough * 0.06, 0.16, 0.34)
+    for codes, grass_bias in (((lc.GRASS, lc.CROP, lc.WETLAND), 0.25), ((lc.SHRUB,), 0.0), ((lc.MOSS,), -0.6)):
+        area = part(*codes)
+        grass = np.clip(lush + grass_bias, 0, 1) * (1 - thin)
+        out[INDEX["grass"]] += area * grass
+        out[INDEX["moss"]] += area * (1 - thin) * (1 - grass)
+        out[INDEX["soil"]] += area * thin * 0.5
+        out[INDEX["gravel"]] += area * thin * 0.5
+    trees = part(lc.TREE, lc.MANGROVE)
+    # Weak green under "trees" means scrub with stones between it, as above the tree line.
+    scrub = trees * (1 - ramp(green + rough * 0.05, 0.42, 0.58))
+    trees = trees - scrub
+    out[INDEX["forest"]] += trees * 0.8
+    out[INDEX["moss"]] += trees * 0.2 + scrub * 0.55
+    out[INDEX["scree"]] += scrub * 0.45
+    built = part(lc.BUILT)
+    out[INDEX["gravel"]] += built * (1 - lush)
+    out[INDEX["grass"]] += built * lush
+    out[INDEX["gravel"]] += part(lc.WATER)
+    out[INDEX["snow"]] += part(lc.SNOW)
+
+    marks = _draw(features, grid) if grid.spacing < 10 else {}
+    for name in ("grass", "moss", "soil", "sand", "gravel", "scree", "rock", "snow", "forest"):
+        if name in marks:
+            strength = marks[name] * (0.9 if name in ("sand", "snow", "rock", "scree", "gravel") else 0.6)
+            out *= 1 - strength
+            out[INDEX[name]] += strength
+
+    # Rock shows where soil cannot hold. Roots hold it on steeper ground.
+    # Coarse height data gives one slope for a whole hillside, so there the green counts for more.
+    hold = 11 if resolution <= 5 else 19
+    limit = 37 + hold * ramp(green, 0.3, 0.62) + rough * 5
+    cliff = ramp(slope, limit, limit + 13) if grid.spacing < 10 else ramp(slope, 28 + rough * 4, 45)
+    cliff = cliff * (1 - 0.7 * part(lc.SNOW) * (1 - ramp(slope, 45, 60)))
+    out *= 1 - cliff
+    out[INDEX["rock"]] += cliff
+    for name, target in (("stream", "gravel"), ("path", "path"), ("road", "gravel")):
+        if name in marks:
+            strength = marks[name] * 0.95
+            out *= 1 - strength
+            out[INDEX[target]] += strength
+    out /= np.maximum(out.sum(0), 1e-6)
+    return out
+
+
+def control_map(share: np.ndarray) -> np.ndarray:
+    """Pack the two strongest materials per vertex into the bit layout of Terrain3D."""
+    order = np.argpartition(share, COUNT - 2, axis=0)[-2:]
+    values = np.take_along_axis(share, order, axis=0)
+    swap = values[0] > values[1]
+    first, second = np.where(swap, order[0], order[1]), np.where(swap, order[1], order[0])
+    high, low = values.max(0), values.min(0)
+    blend = np.round(255 * low / np.maximum(high + low, 1e-6)).astype(np.uint32)
+    return (first.astype(np.uint32) << 27) | (second.astype(np.uint32) << 22) | (blend << 14)
+
+
+def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
+    """Colour of every material: brightness from the satellite, hue from the satellite and the photographs."""
+    colour = reflect[..., :3]
+    known = np.isfinite(colour).all(2)
+    result = []
+    for index, material in enumerate(MATERIALS):
+        default = np.array(material.albedo, np.float32)
+        area = known & (share[index] > 0.6)
+        pixels = int(area.sum())
+        seen = pixels >= 300
+        base = np.median(colour[area], axis=0) if seen else default
+        # Cliffs and woods look darker from space than they are, because of their own shadows.
+        floor = 0.6 if material.key in ("rock", "forest") else 0.2
+        light = float(np.clip(luminance(base), luminance(default) * floor, luminance(default) * 1.9))
+        groups = [photos[g] for g in PHOTO_GROUPS.get(material.key, ()) if g in photos]
+        hue, count = np.log(np.maximum(base / max(base[1], 1e-4), 1e-3)), 0
+        if groups:
+            count = sum(g["photos"] for g in groups)
+            photo = np.log([[g["red_green"], 1.0, max(g["blue_green"], 0.35)] for g in groups])
+            photo = np.average(photo, axis=0, weights=[g["photos"] for g in groups])
+            # The satellite image averages the whole year. Photos show the green season.
+            weight = 0.6 * count / (count + 5)
+            hue = hue * (1 - weight) + photo * weight
+        elif seen and material.key in ("grass", "moss", "forest"):
+            # Without photos the yearly average may show autumn or dry colours. Lean towards summer.
+            usual = np.log(default / default[1])
+            hue = hue * 0.6 + usual * 0.4
+        mixed = np.exp(hue)
+        final = np.clip(mixed / luminance(mixed) * light, 0.004, 0.95)
+        level = "高" if seen and count >= 10 else "中" if seen or count >= 10 else "低"
+        result.append({"key": material.key, "label": material.label, "rgb": [round(float(v), 4) for v in final], "satellite_pixels": pixels,
+                       "satellite_rgb": [round(float(v), 4) for v in base] if seen else None, "photos": count, "confidence": level,
+                       "share": round(float(share[index].mean()), 4)})
+    return result
+
+
+def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.ndarray:
+    """Linear colour per vertex: the satellite's local variation around the chosen material colours."""
+    chosen = np.array([m["rgb"] for m in table], np.float32)
+    seen = np.array([m["satellite_rgb"] or m["rgb"] for m in table], np.float32)
+    expected = np.tensordot(share, chosen, (0, 0))
+    gain = np.tensordot(share, np.clip(chosen / np.maximum(seen, 1e-3), 0.5, 2.0), (0, 0))
+    local = reflect[..., :3] * gain
+    known = np.isfinite(local)
+    reach = ndimage.uniform_filter(known[..., 0].astype(np.float32), 15)[..., None]
+    return np.where(known, expected + (np.nan_to_num(local) - expected) * ramp(reach, 0.5, 1.0), expected).astype(np.float32)
+
+
+def tint(local: np.ndarray, share: np.ndarray, table: list[dict], grid: Grid) -> np.ndarray:
+    """RGBA map that moves the tiled textures towards the local colour. Alpha 128 leaves roughness alone."""
+    chosen = np.array([m["rgb"] for m in table], np.float32)
+    ratio = local / np.maximum(np.tensordot(share, chosen, (0, 0)), 1e-3)
+    light = (luminance(local) / np.maximum(luminance(np.tensordot(share, chosen, (0, 0))), 1e-3))[..., None]
+    ratio = light * np.clip(ratio / np.maximum(light, 1e-3), *HUE_LIMIT)
+    ratio = np.stack(smooth([ratio[..., c] for c in range(3)], 6.0 / grid.spacing), 2)
+    ratio = np.clip(ratio, *RATIO_LIMIT) / RATIO_LIMIT[1]
+    return np.dstack([encode(ratio), np.full(ratio.shape[:2], 128, np.uint8)])
+
+
+def albedo_factor(rgb: list[float]) -> list[float]:
+    """What the neutral texture must be multiplied with, given the scale of the tint map."""
+    return [round(v / NEUTRAL * RATIO_LIMIT[1], 4) for v in rgb]
+
+
+def backdrop(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.ndarray:
+    """sRGB image of the distant land in the same colours as the near ground. Lakes keep their own colour."""
+    reflect = clear_haze(reflect, cover)
+    share = weights(height, grid, cover, reflect, [])
+    colour = colours(share, reflect, table)
+    lake = np.where(np.isfinite(reflect[..., :3]), reflect[..., :3], np.array([0.012, 0.03, 0.04], np.float32))
+    return encode(np.where((cover == lc.WATER)[..., None], lake, colour))

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import numpy as np
+from PIL import Image
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from ..geo import Grid
 
@@ -36,25 +38,120 @@ def visible(height: np.ndarray, grid: Grid, start, end, eye: float = 1.7, target
     return bool(np.all(sample(height, grid, xs, ys) < a + (b - a) * t))
 
 
-def find_spawn(height: np.ndarray, grid: Grid, focus=(0.0, 0.0)) -> dict:
-    """A flat, dry spot 120-450 m from the focus that looks up at it."""
+def roughen(height: np.ndarray, grid: Grid, resolution: float) -> np.ndarray:
+    """Add the relief that coarse height data lacks: strong on steep ground, hardly any on flat ground."""
+    if resolution <= 5:
+        return height
+    steep = ndimage.gaussian_filter(slope_degrees(height, grid.spacing), 3)
+    strength = 0.04 + np.clip((steep - 18) / 30, 0, 1)
+    extra, wave, seed = np.zeros_like(height), min(2.0 * resolution, 48.0), 41
+    while wave >= 3 * grid.spacing:
+        field = noise(grid, wave, seed)
+        # Folding the noise gives ridges and gullies instead of round bumps.
+        extra += (0.5 - np.abs(field)) * wave * 0.085
+        wave, seed = wave / 2, seed + 1
+    return (height + extra * strength).astype(np.float32)
+
+
+def noise(grid: Grid, wavelength: float, seed: int) -> np.ndarray:
+    """Smooth random field, roughly -1 to 1, with the given size of its patches in metres."""
+    cells = max(4, int(np.ceil(grid.size * grid.spacing / wavelength)) + 3)
+    field = np.random.default_rng(seed).normal(0, 0.5, (cells, cells)).astype(np.float32)
+    scale = (cells - 3) / grid.size
+    return np.asarray(Image.fromarray(field).resize((grid.size, grid.size), Image.BICUBIC, box=(1, 1, 1 + scale * grid.size, 1 + scale * grid.size)))
+
+
+WALKED = {"path", "footway", "steps", "track", "bridleway", "cycleway", "pedestrian"}
+
+
+def _along(points: list, step: float = 1.0) -> np.ndarray:
+    line = np.asarray(points, float)
+    length = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+    at = np.linspace(0, length[-1], max(2, int(length[-1] / step) + 1))
+    return np.stack([np.interp(at, length, line[:, 0]), np.interp(at, length, line[:, 1])], 1)
+
+
+def lay_paths(height: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarray:
+    """Level the ground across paths and roads and even it out along them, so they can be walked."""
+    spots, levels, widths = [], [], []
+    for item in features:
+        if item["kind"] != "highway" or item["shape"] == "point" or len(item["points"]) < 2 or item["tags"].get("bridge") or item["tags"].get("tunnel"):
+            continue
+        line = _along(item["points"])
+        inside = np.abs(line).max(1) < grid.half - 200
+        if inside.sum() < 4:
+            continue
+        level = ndimage.gaussian_filter1d(sample(height, grid, line[:, 0], line[:, 1]), 5, mode="nearest")
+        spots.append(line[inside])
+        levels.append(level[inside])
+        widths.append(np.full(int(inside.sum()), 1.6 if item["type"] in WALKED else 3.5))
+    if not spots:
+        return height
+    spots, levels, widths = np.concatenate(spots), np.concatenate(levels), np.concatenate(widths)
+    row, col = grid.index(spots[:, 0], spots[:, 1])
+    near = np.zeros(height.shape, bool)
+    near[np.rint(row).astype(int), np.rint(col).astype(int)] = True
+    near = ndimage.binary_dilation(near, iterations=int(np.ceil(8 / grid.spacing)))
+    rows, cols = np.nonzero(near)
+    distance, which = cKDTree(spots).query(np.stack([grid.x()[cols], grid.y()[rows]], 1), workers=4)
+    t = np.clip((distance - widths[which]) / 3.5, 0, 1)
+    share = 1 - t * t * (3 - 2 * t)
+    result = height.copy()
+    result[rows, cols] += (levels[which] - height[rows, cols]) * share
+    return result
+
+
+def _reaches(slope: np.ndarray, grid: Grid, radii):
+    """Spots around the centre that lie inside the grid, as (radius, x, y, row, column)."""
+    for radius in radii:
+        for angle in np.radians(np.arange(0, 360, 10)) if radius else (0.0,):
+            x, y = radius * np.sin(angle), radius * np.cos(angle)
+            row, col = (int(round(float(v))) for v in grid.index(x, y))
+            if 8 <= row < grid.size - 8 and 8 <= col < grid.size - 8:
+                yield radius, float(x), float(y), row, col
+
+
+def _open_heading(height: np.ndarray, grid: Grid, x: float, y: float) -> float:
+    """The direction in which the land falls away most, for a view from high ground."""
+    angles = np.radians(np.arange(0, 360, 15))
+    reach = np.linspace(150, 1500, 10)
+    drop = [float(sample(height, grid, x + np.sin(a) * reach, y + np.cos(a) * reach).max()) for a in angles]
+    return float(np.degrees(angles[int(np.argmin(drop))]))
+
+
+def find_spawn(height: np.ndarray, grid: Grid, features: list[dict] = ()) -> dict:
+    """A flat, dry spot 120-450 m from the centre that looks up at it.
+
+    Steep mountains may have none. Then it is the least steep spot nearby, which can be the summit itself.
+    """
     slope = ndimage.maximum_filter(slope_degrees(height, grid.spacing), 7)
     best = None
-    for radius in range(120, 460, 30):
-        for angle in np.radians(np.arange(0, 360, 10)):
-            x, y = focus[0] + radius * np.sin(angle), focus[1] + radius * np.cos(angle)
-            row, col = (int(round(float(v))) for v in grid.index(x, y))
-            if not (8 <= row < grid.size - 8 and 8 <= col < grid.size - 8) or slope[row, col] > 14 or height[row, col] < 0.5:
-                continue
-            # Prefer low ground (the view rises), then a middle distance.
-            score = float(height[row, col]) + abs(radius - 240) * 0.05
-            if not visible(height, grid, (x, y), focus):
-                score += 1000
-            if best is None or score < best[0]:
-                best = (score, x, y)
-    x, y = (best[1], best[2]) if best else (float(focus[0]), float(focus[1]) - 200)
-    heading = float(np.degrees(np.arctan2(focus[0] - x, focus[1] - y)) % 360)
-    return {"x": float(x), "y": float(y), "height": float(sample(height, grid, x, y)), "heading": heading}
+    for radius, x, y, row, col in _reaches(slope, grid, range(120, 460, 30)):
+        if slope[row, col] > 14 or height[row, col] < 0.5:
+            continue
+        # Prefer low ground (the view rises), then a middle distance.
+        score = float(height[row, col]) + abs(radius - 240) * 0.05
+        if not visible(height, grid, (x, y), (0.0, 0.0)):
+            score += 1000
+        if best is None or score < best[0]:
+            best = (score, x, y)
+    if best is None:
+        near = ndimage.uniform_filter(slope_degrees(height, grid.spacing), 5)
+        spots = [(float(near[row, col]) + radius * 0.01, x, y) for radius, x, y, row, col in _reaches(slope, grid, (0, *range(6, 460, 12))) if height[row, col] >= 0.5]
+        for item in features:
+            if item["kind"] == "highway" and item["type"] in WALKED and item["shape"] != "point" and len(item["points"]) > 1:
+                for x, y in _along(item["points"], 10.0):
+                    radius = float(np.hypot(x, y))
+                    if radius < 460:
+                        row, col = (int(round(float(v))) for v in grid.index(x, y))
+                        spots.append((float(near[row, col]) + radius * 0.01 - 12, float(x), float(y)))  # a trail is worth 12 degrees
+        best = min(spots) if spots else (0.0, 0.0, 0.0)
+    x, y = best[1], best[2]
+    if np.hypot(x, y) < 60:
+        heading = _open_heading(height, grid, x, y)
+    else:
+        heading = float(np.degrees(np.arctan2(-x, -y)) % 360)
+    return {"x": x, "y": y, "height": float(sample(height, grid, x, y)), "heading": heading}
 
 
 def hillshade(height: np.ndarray, spacing: float, azimuth: float = 315, altitude: float = 40) -> np.ndarray:

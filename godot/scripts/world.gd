@@ -57,17 +57,29 @@ func _build_terrain(near: Image) -> void:
 	terrain.collision_mode = Terrain3DCollision.DYNAMIC_GAME
 	add_child(terrain)
 	terrain.material.world_background = Terrain3DMaterial.NONE
-	terrain.material.auto_shader_enabled = true
+	var ground: Dictionary = package.info.get("ground", {})
+	terrain.material.auto_shader_enabled = ground.is_empty()
 	# Project from the side on cliffs, otherwise the pattern stretches.
 	terrain.material.projection_enabled = true
 	terrain.material.dual_scaling_enabled = true
 	terrain.material.macro_variation_enabled = true
 	terrain.material.set_shader_param("auto_slope", 1.6)
 	terrain.material.set_shader_param("blend_sharpness", 0.9)
-	terrain.assets.set_texture_asset(0, _texture("Rock", "rock023", 0.08))
-	terrain.assets.set_texture_asset(1, _texture("Grass", "ground037", 0.12))
 	var corner := -half_extent()
-	terrain.data.import_images([near, null, null], Vector3(corner, 0, corner), 0.0, 1.0)
+	if ground.is_empty():
+		# A package from before the ground analysis: grass on flat land, rock on slopes.
+		terrain.assets.set_texture_asset(0, _texture("Rock", "rock", 0.11))
+		terrain.assets.set_texture_asset(1, _texture("Grass", "grass", 0.25))
+		terrain.data.import_images([near, null, null], Vector3(corner, 0, corner), 0.0, 1.0)
+		return
+	for i in ground.materials.size():
+		var material: Dictionary = ground.materials[i]
+		var asset := _texture(material.key, material.key, 1.0 / float(material.tile))
+		var factor: Array = material.factor
+		asset.albedo_color = Color(factor[0], factor[1], factor[2])
+		terrain.assets.set_texture_asset(i, asset)
+	var tint := package.picture(ground.tint)
+	terrain.data.import_images([near, package.raw_image(ground.control, int(package.info.near.size)), tint], Vector3(corner, 0, corner), 0.0, 1.0)
 
 
 func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureAsset:
@@ -76,6 +88,9 @@ func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureA
 	asset.albedo_texture = load("res://assets/terrain/%s_alb_ht.png" % file)
 	asset.normal_texture = load("res://assets/terrain/%s_nrm_rgh.png" % file)
 	asset.uv_scale = uv_scale
+	# Turn and shift the repeats, so the pattern does not show from far away.
+	asset.detiling_rotation = 0.35
+	asset.detiling_shift = 0.35
 	return asset
 
 
@@ -90,6 +105,11 @@ func _build_backdrop(far: Image) -> void:
 	material.set_shader_parameter("spacing", spacing)
 	material.set_shader_parameter("near_half", half_extent())
 	material.set_shader_parameter("snow_line", _snow_line(package.info.lat))
+	var colours: Image = package.picture(package.info.ground.far_colour) if package.info.has("ground") else null
+	material.set_shader_parameter("has_colours", colours != null)
+	if colours != null:
+		colours.generate_mipmaps()
+		material.set_shader_parameter("colours", ImageTexture.create_from_image(colours))
 	var cells := (side - 1) / BACKDROP_CHUNKS
 	var width := cells * spacing
 	var mesh := PlaneMesh.new()

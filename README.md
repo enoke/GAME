@@ -25,6 +25,32 @@
 
 地名太普通時可能找到別的地方，請改用座標。
 
+第一次使用要先下載共用的地面材質（約 220 MB）：
+
+```
+.venv\Scripts\python -m worldgen materials
+```
+
+一個新地點約需 1 到 2 分鐘。完成後在遊戲按 Tab 就能選到。
+
+## 依據從哪裡來
+
+程式同時向這些公開來源要資料：
+
+| 內容 | 來源 | 抓不到時 |
+|---|---|---|
+| 地形 | 各國測量資料、ArcticDEM／REMA、Copernicus | 改用 Copernicus 30 公尺 |
+| 地表分類 | ESA WorldCover | 由照片推估比例，再依坡度與高度分布；沒有照片就用氣候帶預設 |
+| 顏色 | Sentinel-2 衛星影像與照片 | 只用照片，或材質的預設色 |
+| 河流、步道、建物 | OpenStreetMap | 由地形推算河道 |
+| 照片 | Wikimedia Commons，不夠時用地名搜尋，再不夠用 Openverse | 略過 |
+| 植物 | GBIF | 略過 |
+
+每個場景的 `report.html` 列出採用的照片、顏色與信心程度，用瀏覽器打開即可。
+`scene.json` 的 `evidence` 記錄每項實際來源，`missing` 記錄這次沒抓到的項目，重新執行 `build` 會再試一次。
+
+照片在這台電腦上分析，不會上傳。使用的 SegFormer 模型授權只允許非商業用途。
+
 ## 結構
 
 - `worldgen/`：下載資料並產生場景包，放在 `data/scenes/<地點>/`

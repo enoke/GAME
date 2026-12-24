@@ -30,10 +30,17 @@ static func open(name: String) -> ScenePackage:
 
 
 func height_image(layer: String) -> Image:
-	var meta: Dictionary = info[layer]
-	var side := int(meta.size)
-	var bytes := FileAccess.get_file_as_bytes(folder.path_join(meta.file))
+	return raw_image(info[layer].file, int(info[layer].size))
+
+
+## 32 bits per cell. The control map is integer data, but Terrain3D also wants it in this format.
+func raw_image(file: String, side: int) -> Image:
+	var bytes := FileAccess.get_file_as_bytes(folder.path_join(file))
 	if bytes.size() != side * side * 4:
-		push_error("Unexpected size of " + str(meta.file))
+		push_error("Unexpected size of " + file)
 		return null
 	return Image.create_from_data(side, side, false, Image.FORMAT_RF, bytes)
+
+
+func picture(file: String) -> Image:
+	return Image.load_from_file(folder.path_join(file))

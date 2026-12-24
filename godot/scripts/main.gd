@@ -80,7 +80,7 @@ func _add_keys() -> void:
 func _add_sky() -> void:
 	sun.rotation_degrees = Vector3(-34, 38, 0)
 	sun.light_color = Color(1.0, 0.95, 0.87)
-	sun.light_energy = 1.5
+	sun.light_energy = 4.2
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 700.0
 	sun.directional_shadow_split_1 = 0.04
@@ -90,7 +90,7 @@ func _add_sky() -> void:
 	add_child(sun)
 	var sky_material := PhysicalSkyMaterial.new()
 	sky_material.turbidity = 3.0
-	sky_material.energy_multiplier = 2.6
+	sky_material.energy_multiplier = 3.2
 	sky_material.ground_color = Color(0.22, 0.24, 0.2)
 	var sky := Sky.new()
 	sky.sky_material = sky_material
@@ -99,7 +99,9 @@ func _add_sky() -> void:
 	look.sky = sky
 	look.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	look.tonemap_mode = Environment.TONE_MAPPER_AGX
-	look.tonemap_exposure = 1.35
+	look.tonemap_exposure = 1.7
+	# Ground colours are real reflectance (grass is about 0.08), so the light has to be strong.
+	look.ambient_light_sky_contribution = 1.0
 	look.ssao_enabled = true
 	look.ssao_radius = 2.0
 	look.fog_enabled = true
