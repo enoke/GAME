@@ -71,7 +71,7 @@ def _along(points: list, step: float = 1.0) -> np.ndarray:
     return np.stack([np.interp(at, length, line[:, 0]), np.interp(at, length, line[:, 1])], 1)
 
 
-def lay_paths(height: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarray:
+def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndarray | None = None) -> np.ndarray:
     """Level the ground across paths and roads and even it out along them, so they can be walked."""
     spots, levels, widths = [], [], []
     for item in features:
@@ -79,6 +79,9 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarra
             continue
         line = _along(item["points"])
         inside = np.abs(line).max(1) < grid.half - 200
+        if wet is not None:  # a path across water is a bridge or a pier
+            row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(line[:, 0], line[:, 1]))
+            inside &= ~wet[row, col]
         if inside.sum() < 4:
             continue
         level = ndimage.gaussian_filter1d(sample(height, grid, line[:, 0], line[:, 1]), 5, mode="nearest")

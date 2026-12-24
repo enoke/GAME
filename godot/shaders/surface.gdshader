@@ -14,6 +14,7 @@ const float NEUTRAL = 0.30;
 const vec2 BAY = vec2(2.8, 3.3);
 
 varying vec3 world;
+varying flat vec3 tint;  // not blended, so numbers drawn from it stay the same over a whole wall
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -27,6 +28,7 @@ float noise(vec2 p) {
 
 void vertex() {
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	tint = COLOR.rgb;
 }
 
 void fragment() {
@@ -55,7 +57,7 @@ void fragment() {
 	float specular = 0.4;
 	vec3 light = COLOR.rgb * glow;
 	if (windows && UV.y > 0.0) {
-		float style = fract(dot(COLOR.rgb, vec3(91.7, 57.3, 33.1)));
+		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1)));
 		vec2 cell = floor(UV / BAY);
 		vec2 at = fract(UV / BAY);
 		vec2 half_size = vec2(mix(0.20, 0.42, style), mix(0.24, 0.36, fract(style * 7.0)));
@@ -64,15 +66,15 @@ void fragment() {
 		vec2 width = fwidth(UV / BAY);
 		float blur = clamp(max(width.x, width.y) * 1.5, 0.004, 0.5);
 		float glass = smoothstep(blur, -blur, max(off.x, off.y));
-		float frame = smoothstep(0.035 + blur, 0.035 - blur, abs(max(off.x, off.y))) * step(blur, 0.12);
-		float chance = hash(cell + floor(COLOR.rg * 400.0));
+		float frame = smoothstep(0.035 + blur, 0.035 - blur, abs(max(off.x, off.y))) * step(blur, 0.05);
+		float chance = hash(cell + floor(tint.rg * 400.0));
 		vec3 pane = mix(vec3(0.015, 0.02, 0.026), vec3(0.10, 0.095, 0.085), step(0.72, chance) * 0.7);
 		colour = mix(colour, colour * 0.55 + 0.04, frame);
 		colour = mix(colour, pane, glass * (1.0 - frame * 0.8));
 		rough = mix(rough, 0.07, glass);
 		specular = mix(specular, 0.6, glass);
 		n = normalize(mix(n, normalize(NORMAL), glass));
-		light += glass * night * step(0.55, hash(cell * 1.7 + 3.0 + floor(COLOR.gb * 300.0))) * vec3(1.0, 0.72, 0.42) * 0.9;
+		light += glass * night * step(0.55, hash(cell * 1.7 + 3.0 + floor(tint.gb * 300.0))) * vec3(1.0, 0.66, 0.34) * (0.10 + 0.16 * hash(cell + 9.0));
 	}
 	ALBEDO = clamp(colour, 0.0, 0.95);
 	ROUGHNESS = rough;

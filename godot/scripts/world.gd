@@ -7,6 +7,7 @@ const BACKDROP_CHUNKS := 8
 var package: ScenePackage
 var terrain: Terrain3D
 var models: Models
+var lakes: Lakes
 var _far: Image
 
 
@@ -20,6 +21,9 @@ func build(source: ScenePackage) -> bool:
 	_build_backdrop(far)
 	if package.info.get("sea", false):
 		_build_sea()
+	lakes = Lakes.new()
+	add_child(lakes)
+	lakes.build(package)
 	models = Models.new()
 	add_child(models)
 	models.build(package)
@@ -31,7 +35,7 @@ func ground(x: float, z: float) -> float:
 	if absf(x) > edge or absf(z) > edge:
 		return _backdrop_height(x, z)
 	# get_height() snaps to the corner of a cell; this one follows the slope.
-	return terrain.data.get_surface_height(Vector3(x, 0, z))
+	return maxf(terrain.data.get_surface_height(Vector3(x, 0, z)), lakes.floor_at(x, z) if lakes != null else -INF)
 
 
 func _backdrop_height(x: float, z: float) -> float:
@@ -93,8 +97,8 @@ func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureA
 	asset.normal_texture = load("res://assets/terrain/%s_nrm_rgh.png" % file)
 	asset.uv_scale = uv_scale
 	# Turn and shift the repeats, so the pattern does not show from far away.
-	asset.detiling_rotation = 0.35
-	asset.detiling_shift = 0.35
+	asset.detiling_rotation = 0.08
+	asset.detiling_shift = 0.25
 	return asset
 
 

@@ -8,6 +8,7 @@ import zlib
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw
 from scipy import ndimage
+from scipy.spatial import cKDTree
 from shapely import STRtree
 from shapely.geometry import Polygon
 
@@ -42,7 +43,7 @@ def linear(name: str, fallback: str) -> tuple:
         rgb = None
     rgb = rgb or ImageColor.getrgb(fallback)
     # Tagged colours are often pure screen colours. No wall is that bright or that vivid.
-    value = to_linear(np.array(rgb[:3]) / 255) * 0.8
+    value = to_linear(np.array(rgb[:3]) / 255) * 0.62
     grey = value.mean()
     return tuple(float(v) for v in np.clip(grey + (value - grey) * 0.8, 0.02, 0.75))
 
@@ -93,10 +94,15 @@ def guess_heights(found: list[Outline]) -> None:
     """Unknown heights follow the known neighbours, else the use and size of the building."""
     known = [o for o in found if o.high and o.item["kind"] == "building"]
     tree = STRtree([o.shape.centroid for o in known]) if len(known) >= 8 else None
-    for o in found:
+    middles = np.array([o.shape.centroid.coords[0] for o in found]).reshape(-1, 2)
+    crowd = [len(near) for near in cKDTree(middles).query_ball_point(middles, 200)] if found else []
+    for o, neighbours in zip(found, crowd):
         if o.high and o.high > o.low:
             continue
-        levels = LEVELS.get(o.kind) or (1 if o.shape.area < 35 else 2 if o.shape.area < 160 else 3)
+        # In the country a large building is a barn, in a town it is a block.
+        country = neighbours < 40
+        levels = LEVELS.get(o.kind) or (1 if o.shape.area < (200 if country else 35) else 2 if country or o.shape.area < 160 else 3)
+        levels = min(levels, 2) if country and o.kind not in ("church", "hotel", "apartments") else levels
         height = levels * STOREY
         if tree is not None and o.kind not in ("garage", "garages", "shed", "hut", "kiosk", "roof", "greenhouse") and o.shape.area > 40:
             near = [known[i].high for i in tree.query(o.shape.centroid.buffer(180)) if known[i].high < 60]

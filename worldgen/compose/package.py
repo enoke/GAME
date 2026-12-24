@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy import ndimage
 
 from ..colour import encode
 from ..config import BLEND_WIDTH, FAR_SIZE, FAR_SPACING, NEAR_SIZE, NEAR_SPACING, SCENES_DIR
@@ -20,7 +21,7 @@ from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import buildings, drainage, ground, guess, report, terrain
+from . import buildings, drainage, ground, guess, lakes, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -92,8 +93,11 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     log(f"      {data.source}, datum shift {data.datum_shift:.1f} m, filled {data.filled:.1%}")
 
     log("[2/4] composing terrain")
-    near = terrain.blend_edges(terrain.roughen(data.near, near_grid, data.resolution), near_grid, data.far, far_grid, BLEND_WIDTH)
-    far = data.far.copy()
+    # Lakes are recognised by their level surface, so look before relief is added; dig before the seam is closed.
+    waters = lakes.find(data.near, near_grid, found.get("cover"), data.far, far_grid, found.get("far_cover"), found.get("map", ()),
+                        found.get("satellite"), found.get("far_satellite"), place.name if "water" in place.kind else "")
+    far = lakes.carve(data.far, far_grid, waters)
+    near = terrain.blend_edges(lakes.carve(terrain.roughen(data.near, near_grid, data.resolution), near_grid, waters), near_grid, far, far_grid, BLEND_WIDTH)
     # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it.
     sea = float((data.far == 0).mean()) > 0.002
     if sea:
@@ -102,7 +106,12 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
 
     log("[3/4] composing the ground")
     origin = fill_in(found, near, near_grid, far, far_grid, place.lat)
-    near = terrain.lay_paths(near, near_grid, found["map"])
+    wet = np.zeros(near.shape, bool)
+    for lake in waters:
+        found["cover"][lake["near"]] = landcover.WATER
+        found["far_cover"][lake["far"]] = landcover.WATER
+        wet |= lake["near"]
+    near = terrain.lay_paths(near, near_grid, found["map"], wet)
     famous = landmarks.inside(frame, near_grid.half)
     for landmark in famous:
         if hasattr(landmark, "site"):
@@ -110,9 +119,11 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
             near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
     houses = buildings.outlines(found["map"], near_grid.half, lambda f: any(m.replaces(f) for m in famous))
     blocked = buildings.mask(houses, near_grid)
-    spawn = terrain.find_spawn(near, near_grid, found["map"], blocked)
+    spawn = lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked | wet)
     seen = found.get("photos")
     reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"])
+    # The colour of water is not that of its bed, and it reaches a few metres over the shore.
+    reflect = np.where(ndimage.binary_dilation(found["cover"] == landcover.WATER, iterations=6)[..., None], np.nan, reflect)
     share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
     table = ground.palette(share, reflect, (seen or {}).get("colours", {}))
     local = ground.colours(share, reflect, table)
@@ -122,6 +133,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     folder = scenes_dir / slug(place.name)
     folder.mkdir(parents=True, exist_ok=True)
     near.astype("<f4").tofile(folder / "near.r32")
+    shown = lakes.export(folder, waters, near, near_grid, far, far_grid)
     canopy = float(np.median((near - terrain.sample(far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())))[400:-400:30, 400:-400:30]))
     far = terrain.tuck_under(far, far_grid, near, near_grid)
     far.astype("<f4").tofile(folder / "far.r32")
@@ -150,7 +162,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "sea": sea,
         "spawn": spawn,
         "ground": {"control": "control.u32", "tint": "tint.png", "far_colour": "far_colour.png", "materials": materials},
-        "models": models, "features": "features.json", "plants": (plants or {}).get("plants", []),
+        "models": models, "lakes": shown, "features": "features.json", "plants": (plants or {}).get("plants", []),
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }

@@ -12,6 +12,7 @@ var sun := DirectionalLight3D.new()
 var look := Environment.new()
 var sky_material := PhysicalSkyMaterial.new()
 var altitude := 0.0
+var _night_sky: ImageTexture
 
 
 func _ready() -> void:
@@ -24,7 +25,7 @@ func _ready() -> void:
 	add_child(sun)
 	sky_material.turbidity = 3.0
 	sky_material.ground_color = Color(0.22, 0.24, 0.2)
-	sky_material.night_sky = _stars()
+	_night_sky = _stars()
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	look.background_mode = Environment.BG_SKY
@@ -91,8 +92,9 @@ func update() -> void:
 		sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	sun.basis = Basis.looking_at(-to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
 	sky_material.energy_multiplier = 3.2
+	sky_material.night_sky = _night_sky if altitude < -3.0 else null
 	# Eyes open up when it gets dark, though not enough to turn night into day.
-	var adapted := lerpf(3.0, 1.0, smoothstep(-4.0, 22.0, altitude))
+	var adapted := lerpf(3.0, 1.0, smoothstep(-4.0, 22.0, altitude)) * lerpf(1.0, 0.82, smoothstep(35.0, 65.0, altitude))
 	look.tonemap_exposure = 1.7 * brightness * adapted
 	look.ambient_light_color = Color(0.30, 0.42, 0.75)
 	look.ambient_light_sky_contribution = lerpf(1.0, 0.0, dark)
@@ -104,15 +106,15 @@ func update() -> void:
 
 ## A dark blue sky with stars, for the hours without sun.
 static func _stars() -> ImageTexture:
-	var picture := Image.create(2048, 1024, false, Image.FORMAT_RGB8)
-	picture.fill(Color(0.035, 0.05, 0.10))
+	var picture := Image.create(4096, 2048, false, Image.FORMAT_RGB8)
+	picture.fill(Color(0.05, 0.065, 0.11))
 	var dice := RandomNumberGenerator.new()
 	dice.seed = 7
-	for i in 2600:
+	for i in 4500:
 		# Even on the sphere, so fewer rows near the poles.
-		var row := int(acos(dice.randf_range(-1.0, 1.0)) / PI * 1023.0)
-		var shine := pow(dice.randf(), 4.0) * 0.8 + 0.2
-		picture.set_pixel(dice.randi_range(0, 2047), row, Color(shine, shine, minf(1.0, shine * 1.08)))
+		var row := int(acos(dice.randf_range(-1.0, 1.0)) / PI * 2047.0)
+		var shine := pow(dice.randf(), 5.0) * 0.6 + 0.16
+		picture.set_pixel(dice.randi_range(0, 4095), row, Color(shine, shine, minf(1.0, shine * 1.08)))
 	return ImageTexture.create_from_image(picture)
 
 

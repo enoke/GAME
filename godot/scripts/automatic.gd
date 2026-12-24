@@ -68,7 +68,8 @@ func _look() -> void:
 func _shots() -> void:
 	var spawn: Dictionary = main.world.package.info.spawn
 	await _save("1_spawn")
-	await _view("2_overview", Vector3(spawn.x * 3.0, 140, -spawn.y * 3.0), Vector3.ZERO)
+	var limit: float = main.world.half_extent() - 100.0
+	await _view("2_overview", Vector3(clampf(spawn.x * 3.0, -limit, limit), 140, clampf(-spawn.y * 3.0, -limit, limit)), Vector3.ZERO)
 	await _view("3_top", Vector3(40, 3, 60), Vector3(-300, 0, 1500))
 	await _view("4_inland", Vector3(-200, 60, 500), Vector3(600, 0, -1900))
 	main.player.place(spawn.x, -spawn.y, spawn.heading)

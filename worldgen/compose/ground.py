@@ -17,6 +17,7 @@ from .terrain import noise, slope_degrees
 COUNT = len(MATERIALS)
 RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
+NARROW = ("asphalt", "paving", "path")  # too narrow for the satellite, which sees the grass beside them
 PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
@@ -237,7 +238,7 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
         default = np.array(material.albedo, np.float32)
         area = known & (share[index] > 0.6)
         pixels = int(area.sum())
-        seen = pixels >= 300
+        seen = pixels >= 300 and material.key not in NARROW
         base = np.median(colour[area], axis=0) if seen else default
         # Cliffs and woods look darker from space than they are, because of their own shadows.
         floor = 0.6 if material.key in ("rock", "forest") else 0.2
@@ -270,7 +271,8 @@ def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.nda
     seen = np.array([m["satellite_rgb"] or m["rgb"] for m in table], np.float32)
     expected = np.tensordot(share, chosen, (0, 0))
     gain = np.tensordot(share, np.clip(chosen / np.maximum(seen, 1e-3), 0.5, 2.0), (0, 0))
-    local = reflect[..., :3] * gain
+    made = sum(share[INDEX[key]] for key in NARROW)[..., None]
+    local = reflect[..., :3] * gain * (1 - made) + expected * made
     known = np.isfinite(local)
     reach = ndimage.uniform_filter(known[..., 0].astype(np.float32), 15)[..., None]
     return np.where(known, expected + (np.nan_to_num(local) - expected) * ramp(reach, 0.5, 1.0), expected).astype(np.float32)
