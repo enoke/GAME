@@ -77,6 +77,11 @@ func build(source: ScenePackage) -> bool:
 	cover.build(terrain, package.info.ground.materials, absf(package.info.lat) < 38.0)
 	terrain.data.maps_changed.connect(func() -> void: cover.refresh())
 	_famous = package.info.landmarks.duplicate(true)
+	indoors = Indoors.new()
+	add_child(indoors)
+	for entry: Dictionary in _famous:
+		if entry.has("indoors"):
+			indoors.add(package.folder.path_join(entry.indoors), Vector3(entry.x, 0, -entry.y))
 	var order := squares.keys()
 	var spawn := Vector2(package.info.spawn.x, -package.info.spawn.y)
 	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return _away(a, spawn) < _away(b, spawn))
@@ -338,6 +343,7 @@ func follow(spot: Vector3, at_once := false) -> void:
 		_plan(spot)
 	_plan_solid(spot, at_once)
 	models.solidify(spot, 1000 if at_once else 1)
+	indoors.follow(spot, at_once)
 	trees.follow(spot, at_once)
 	trees.solidify(spot)
 	cover.follow(spot, ground(spot.x, spot.z))

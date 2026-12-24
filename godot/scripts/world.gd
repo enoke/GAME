@@ -11,6 +11,7 @@ var lakes: Lakes
 var streams: Streams
 var trees: Trees
 var cover: GroundCover
+var indoors: Indoors
 var backdrop: ShaderMaterial
 var _far: Image
 
@@ -37,6 +38,11 @@ func build(source: ScenePackage) -> bool:
 	models = Models.new()
 	add_child(models)
 	models.build(package)
+	indoors = Indoors.new()
+	add_child(indoors)
+	for entry: Dictionary in package.info.get("models", []):
+		if entry.has("indoors"):
+			indoors.add(package.folder.path_join(entry.indoors), Vector3.ZERO)
 	trees = Trees.new()
 	Trees.reach.z = 6000.0  # the whole square, or the far shore would show bare ground
 	add_child(trees)
@@ -57,6 +63,7 @@ func build(source: ScenePackage) -> bool:
 ## Everything that depends on where the player is.
 func follow(spot: Vector3, at_once := false) -> void:
 	models.solidify(spot, 1000 if at_once else 1)
+	indoors.follow(spot, at_once)
 	trees.follow(spot, at_once)
 	trees.solidify(spot)
 	if streams != null:

@@ -16,6 +16,7 @@ func _ready() -> void:
 	var started := Time.get_ticks_msec()
 	_check("scene loads", await main.travel(scene))
 	print("load time: %d ms" % (Time.get_ticks_msec() - started))
+	main.title.get_parent().visible = not options.has("clean")
 	print("gpu: ", RenderingServer.get_video_adapter_name(), "  viewport: ", get_viewport().get_visible_rect().size)
 	for task: String in str(options.get("tasks", "shots")).split(","):
 		print("== ", task)
@@ -38,8 +39,9 @@ func _frames(count: int) -> void:
 func _save(name: String) -> void:
 	await _frames(24)
 	await RenderingServer.frame_post_draw
-	var path := str(options.get("out", "user://")).path_join(name + ".png")
-	_check("saved " + name, get_viewport().get_texture().get_image().save_png(path) == OK)
+	var path := str(options.get("out", "user://")).path_join(name)
+	var picture := get_viewport().get_texture().get_image()
+	_check("saved " + name, (picture.save_jpg(path + ".jpg", 0.93) if options.has("clean") else picture.save_png(path + ".png")) == OK)
 
 
 func _view(name: String, from: Vector3, to: Vector3) -> void:
@@ -56,7 +58,8 @@ func _view(name: String, from: Vector3, to: Vector3) -> void:
 	player.camera.rotation = Vector3.ZERO
 
 
-## Pictures from chosen spots: --at="name,x,height,z,x,height,z[,hour[,weather]];..." from one point to another, heights above ground.
+## Pictures from chosen spots: --at="name,x,height,z,x,height,z[,hour[,weather[,month[,fov]]]];..." from one point to another, heights above
+## ground. --clean leaves out the writing on the screen and saves .jpg, for comparing with photographs.
 func _look() -> void:
 	for spot: String in str(options.get("at", "")).split(";", false):
 		var part := spot.split(",")
@@ -66,9 +69,106 @@ func _look() -> void:
 		if n.size() > 6:
 			main.daylight.hour = n[6]
 			main.daylight.weather = int(n[7]) if n.size() > 7 else 0
+			main.daylight.month = int(n[8]) if n.size() > 8 else main.daylight.month
 			main.daylight.update()
+		main.player.camera.fov = n[9] if n.size() > 9 else 68.0
 		await _view(part[0], Vector3(n[0], n[1], n[2]), Vector3(n[3], n[4], n[5]))
 	main.daylight.arrive(main.daylight.latitude)
+
+
+## Pictures inside houses: --inside="name,house,floor,x,y,height,direction,pitch[,hour[,weather]];..." in metres and degrees of the house.
+func _inside() -> void:
+	var player: Player = main.player
+	player.set_physics_process(false)
+	for shot: String in str(options.get("inside", "")).split(";", false):
+		var part := shot.split(",")
+		var house := _house(part[1])
+		if house.is_empty():
+			_check("house " + part[1], false)
+			continue
+		var n: Array[float] = []
+		for value in part.slice(2):
+			n.append(float(value))
+		if n.size() > 6:
+			main.daylight.hour = n[6]
+			main.daylight.weather = int(n[7]) if n.size() > 7 else 0
+			main.daylight.update()
+		var about: Dictionary = LandFile.open(house.path).about
+		var z := 0.0
+		for storey: Dictionary in about.levels:
+			if int(storey.floor) == int(n[0]):
+				z = storey.z
+		var eye: Vector3 = house.place * Vector3(n[1], z + n[3], -n[2])
+		var ahead: Vector3 = house.place.basis * Vector3(cos(deg_to_rad(n[4])), tan(deg_to_rad(n[5])), -sin(deg_to_rad(n[4])))
+		player.position = eye - Vector3.UP * Player.EYE
+		player.rotation = Vector3.ZERO
+		player.camera.look_at(eye + ahead)
+		main.world.follow(eye, true)
+		main.daylight.seen_from(eye.y, main.world.ground(eye.x, eye.z), true)
+		await _save(part[0])
+		print("    ", main.world.indoors.where())
+		player.camera.rotation = Vector3.ZERO
+	main.daylight.arrive(main.daylight.latitude)
+
+
+func _house(name: String) -> Dictionary:
+	for house: Dictionary in main.world.indoors.houses:
+		if house.entry.name == name or house.entry.key == name:
+			return house
+	return {}
+
+
+## Walks through houses with the key for forward held down: in at the door, into a room, up all stairs. --houses=name,name or nothing for all.
+func _indoors() -> void:
+	var player: Player = main.player
+	var chosen: Array = main.world.indoors.houses
+	if options.has("houses"):
+		chosen = chosen.filter(func(house: Dictionary) -> bool: return house.entry.name in str(options.houses).split(","))
+	Engine.time_scale = 6.0
+	Engine.physics_ticks_per_second = 480
+	Engine.max_physics_steps_per_frame = 48
+	var bad := 0
+	var metres := 0.0
+	for house: Dictionary in chosen:
+		var tour: Array = LandFile.open(house.path).about.tour
+		if tour.is_empty():
+			bad += 1
+			print("  no way into ", house.entry.name)
+			continue
+		var first: Vector3 = house.place * Vector3(tour[0][0], 0, -tour[0][1])
+		main.world.follow(first + Vector3.UP * Player.EYE, true)
+		player.place(first.x, first.z, 0.0)
+		player.position.y = maxf(player.position.y, first.y + 0.2)
+		var stuck := 0
+		for i in 30:
+			await get_tree().physics_frame
+		_press(KEY_W, true)
+		var before := player.position
+		for step: Array in tour.slice(1):
+			var goal: Vector3 = house.place * Vector3(step[0], step[2], -step[1])
+			var budget := int(480.0 / 6.0 * (Vector2(goal.x - player.position.x, goal.z - player.position.z).length() / 2.4 + 1.6))
+			var there := false
+			for i in budget:
+				var way := goal - player.position
+				if Vector2(way.x, way.z).length() < 0.22 and absf(way.y) < 1.0:
+					there = true
+					break
+				player.rotation.y = atan2(-way.x, -way.z)
+				await get_tree().physics_frame
+			metres += before.distance_to(goal)
+			before = goal
+			if not there:
+				stuck += 1
+				var at: Vector3 = house.back * player.position
+				if stuck < 4:
+					print("  %s: stuck at (%.1f, %.1f) height %.2f before (%.1f, %.1f) height %.2f" % [house.entry.name, at.x, -at.z, at.y, step[0], step[1], step[2]])
+				player.position = goal + Vector3.UP * 0.05
+				player.velocity = Vector3.ZERO
+		_press(KEY_W, false)
+		bad += 1 if stuck > 0 else 0
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = 120
+	_check("walked %.0f m through %d houses, stuck in %d" % [metres, chosen.size(), bad], bad == 0)
 
 
 func _shots() -> void:

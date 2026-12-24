@@ -22,7 +22,7 @@ def _half(shape: Polygon, a, b) -> Polygon:
 
 
 def _floor(m: K.Campus, shape: Polygon) -> float:
-    return float(np.median(m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)))
+    return K.level(m, shape)
 
 
 def library(m: K.Campus, shape: Polygon) -> None:

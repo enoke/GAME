@@ -32,6 +32,22 @@ viewer={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+room_place={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+room_size={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+lamplight={
+"type": "float",
+"value": 0.8
+}
+skylight={
+"type": "vec3",
+"value": Vector3(1, 1, 1)
+}
 sunward={
 "type": "vec3",
 "value": Vector3(0, 1, 0)

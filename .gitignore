@@ -6,7 +6,7 @@ data/scenes/
 data/models/
 data/maps/
 data/regions/
-data/.*-lock/
+data/.*
 godot/assets/terrain/*.png
 godot/assets/terrain/*.import
 godot/assets/walls/
@@ -16,6 +16,7 @@ godot/assets/plants/
 !/tools/*.py
 godot/.godot/
 shots/
+godot/addons/terrain_3d/bin/~*
 godot/check.gd
 godot/check.gd.uid
 data/*.log

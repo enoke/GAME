@@ -6,6 +6,8 @@ centre may lie anywhere. Outlines run counter-clockwise; for a side a -> b the o
 
 from __future__ import annotations
 
+import zlib
+from contextlib import contextmanager
 from functools import lru_cache
 
 import numpy as np
@@ -14,6 +16,8 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 
 from ...geo import LocalFrame
+from ...indoors import shell
+from ...indoors.house import Door, House, Side, Volume
 from ...lettering import outlines
 from ...lettering import write as _write
 from ...mesh import Mesh
@@ -30,6 +34,7 @@ PURPLE, NAVY, RED, GOLD = (0.115, 0.018, 0.130), (0.030, 0.045, 0.075), (0.46, 0
 ROOF, SOLAR, WATER, RUST = (0.20, 0.195, 0.185), (0.020, 0.032, 0.075), (0.040, 0.062, 0.040), (0.20, 0.060, 0.025)
 
 
+CUT = 0.3  # how far the ground stays below a floor
 FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
 
 
@@ -81,6 +86,23 @@ class Campus(Mesh):
         self._foot, self._turn = spots[0], (spots[1:] - spots[0]) / 500.0
         self._back = np.linalg.inv(self._turn)
         self._ground = ground
+        self.houses: list[House] = []  # what the insides are made from
+        self.open: House | None = None  # the one that is being built
+
+    @contextmanager
+    def house(self, name: str, shape: Polygon, kind: str = "teaching", **spec):
+        """Walls that block() raises in here enclose rooms. facade() tells their windows, door() the ways in."""
+        x, y = np.round(np.array(shape.centroid.coords[0]) / 4)
+        self.open = house = House(f"{zlib.crc32(f'{name}{x:.0f}{y:.0f}'.encode()):08x}", name, kind, spec)
+        since = {key: len(parts) for key, parts in self.groups.items()}
+        yield house
+        if house.volumes and not house.doors:
+            way_in(self, house)
+        self.open = None
+        if house.volumes:
+            self.houses.append(house)
+            if not self.far:
+                shell.open_up(self, house, since)
 
     def add(self, vertices, faces, surface, colour=(0.5, 0.5, 0.5), **options):
         v = np.asarray(vertices, float).reshape(-1, 3)
@@ -325,6 +347,9 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
         face(0, length, top, top + parapet, 0, surface, band or wall)
         return
     count = max(1, round(length / bay))
+    if m.open is not None:
+        edge = np.array([corner, *(length * k / count + s * pier / 2 for k in range(1, count) for s in (-1, 1)), length - corner]).reshape(-1, 2)
+        m.open.sides.append(Side(a, b, np.array([(s0, s1, base + (i - down) * sh + (0.12 if ground and i == down else sill), base + (i - down + 1) * sh - head) for i in range(storeys + down) for s0, s1 in edge]), depth))
     wide = count * panes * 2.8
     face(0, length, low, top, depth, "office", glass, [(0, 0), (wide, 0), (wide, (storeys + down) * 3.3), (0, (storeys + down) * 3.3)])
     band = band or wall
@@ -357,6 +382,57 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
                 m.quad((*p, z0), (*q, z0), (*q, top), (*p, top), surface, tint)
 
 
+def level(m: Campus, shape: Polygon) -> float:
+    """Height of the ground floor of a house: the middle height of the terrain around it.
+
+    cuts() takes away the earth that rises above that. The heights around a house whose ground has been cut end in a
+    flat top just below its floor, so the same house gets the same floor before and after.
+    """
+    ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
+    top = float(np.percentile(ground, 97))
+    base = top + CUT if (np.abs(ground - top) < 0.04).mean() > 0.25 else float(np.median(ground))
+    if m.open is not None:
+        m.open.grounds.append((shape, base))
+    return base
+
+
+def cuts(m: Campus) -> list[dict]:
+    """Places where the terrain must not rise above the floors of the houses that were built, and before their doors."""
+    result = []
+    for house in m.houses:
+        for shape, base in house.grounds:
+            ring = Polygon(shape.exterior).buffer(2.6, join_style="mitre").simplify(0.5)
+            rise = max(0.0, float(m.at(*np.asarray(ring.exterior.coords)[:, :2].T).max()) - base)
+            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut"})
+        for door in house.doors:
+            base = min((b for _, b in house.grounds), key=lambda b: abs(b - door.z), default=door.z)
+            out, side = outward(door.heading), rightward(door.heading) * (door.width / 2 + 1.2)
+            ring = [door.place - side - out, door.place + side - out, door.place + side + out * 6.5, door.place - side + out * 6.5]
+            result.append({"ring": m.scene(np.array(ring)).tolist(), "height": min(door.z, base) - CUT, "fade": 4.0, "only": "cut"})
+    return result
+
+
+def way_in(m: Campus, house: House) -> None:
+    """A plain entrance for a house whose builder gave it none: in the middle of a long side, where the ground is not far from the floor."""
+    low = min(v.base for v in house.volumes)
+    volume = max((v for v in house.volumes if v.base < low + 1.0), key=lambda v: v.shape.area)
+    ring, best = corners(volume.shape), None
+    for a, b in zip(ring, np.roll(ring, -1, 0)):
+        long = float(np.hypot(*(b - a)))
+        if long < 1.6:
+            continue
+        p = (a + b) / 2
+        ahead = p + outward(compass(a, b)) * 3.0
+        if any(v.shape.contains(Point(ahead)) for v in house.volumes):
+            continue
+        score = min(long, 30.0) - 6.0 * abs(m.at(*ahead) - volume.base)
+        if best is None or score > best[0]:
+            best = score, p, long
+    if best is not None:
+        small = volume.shape.area < 200
+        entrance(m, volume.shape, *best[1], volume.base, volume.sh, min(best[2] - 1.0, 1.4 if small else 3.0), 1.0 if small else 1.8, min(volume.sh - 0.35, 2.6), PALE, posts_=False, wing=0.5)
+
+
 def corners(shape: Polygon, simplify: float = 0.35) -> np.ndarray:
     return np.asarray(orient(shape.simplify(simplify)).exterior.coords)[:-1, :2]
 
@@ -372,15 +448,18 @@ def front(shape: Polygon, heading: float, simplify: float = 0.35, near=None) -> 
     return max(sides, key=lambda s: np.hypot(*(s[1] - s[0]))) if near is None else min(sides, key=lambda s: LineString(s).distance(Point(near)))
 
 
-def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float | None = None, foot: float | None = None, roof=ROOF, blank=(), sides=(), down: int | None = None, simplify: float = 0.35, **style) -> tuple[float, float]:
+def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float | None = None, foot: float | None = None, roof=ROOF, blank=(), sides=(), down: int | None = None, simplify: float = 0.35, inside: bool = True, **style) -> tuple[float, float]:
     """A whole building over an outline. Returns the height of its lowest floor above ground and of its roof.
 
     blank lists the directions of walls without windows, sides pairs of a direction and a style of its own.
     With foot the building stands on another one, otherwise its walls reach below the lowest ground.
+    inside=False keeps it free of rooms.
     """
     shape = orient(shape.simplify(simplify))
     ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
-    base = float(np.median(ground)) if base is None else base
+    base = level(m, shape) if base is None else base
+    if m.open is not None and inside:
+        m.open.volumes.append(Volume(shape, base, storeys, sh))
     if foot is None:
         down = max(0, int((base - float(ground.min())) / sh + 0.25)) if down is None else down
         foot = min(float(ground.min()) - 1.0, base - down * sh)
@@ -417,8 +496,11 @@ def plate(m: Mesh, a, b, shape, out: float, back: float, surface: str, colour, *
             m.add(np.concatenate([place(p, back), place(p, out)]), np.concatenate([np.c_[i, i + 1, i + k + 1], np.c_[i, i + k + 1, i + k]]), surface, colour, **options)
 
 
-def entrance(m: Campus, shape: Polygon, x: float, y: float, base: float, sh: float = 3.6, width: float = 6.0, deep: float = 3.0, high: float = 3.2, colour=WHITE, surface: str = "plaster", posts_: bool = True, frame=DARK, wing: float = 1.2, step=CONCRETE) -> tuple[np.ndarray, float, float]:
-    """A door in the side of a building that is nearest to (x, y), with a roof over it and steps down to the ground. Returns its place, heading and floor."""
+def entrance(m: Campus, shape: Polygon, x: float, y: float, base: float, sh: float = 3.6, width: float = 6.0, deep: float = 3.0, high: float = 3.2, colour=WHITE, surface: str = "plaster", posts_: bool = True, frame=DARK, wing: float = 1.2, step=CONCRETE, up: int = 0) -> tuple[np.ndarray, float, float]:
+    """A door in the side of a building that is nearest to (x, y), with a roof over it and steps down to the ground. Returns its place, heading and floor.
+
+    up is the storey it leads to, for a door on the uphill side.
+    """
     line = orient(shape).exterior
     s = line.project(Point(x, y))
     p = np.asarray(line.interpolate(s).coords[0])
@@ -426,8 +508,7 @@ def entrance(m: Campus, shape: Polygon, x: float, y: float, base: float, sh: flo
     heading = compass(a, b)
     out, side = outward(heading), rightward(heading)
     reach = deep + 1.6
-    ahead = m.at(*(p + out * reach))
-    z = base + max(0, int(np.ceil((ahead - base - 0.7) / sh))) * sh  # on the uphill side the way in is one storey higher
+    z = base + up * sh
     door(m, *(p + out * 0.02), heading, width, z, min(high - 0.4, 2.7), frame)
     stairs(m, *p, heading, width + wing, z + 0.02, "concrete", step, landing=reach)
     slab(m, rect(*(p + out * deep / 2), width + wing, deep, heading + 180), z + high, z + high + 0.45, surface, colour)
@@ -500,7 +581,10 @@ def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: flo
 
 
 def door(m: Mesh, x: float, y: float, heading: float, width: float, z: float, height: float = 2.6, frame=DARK, leaves: int = 4) -> None:
-    """A glass door in front of a wall, facing heading."""
+    """A glass door in front of a wall, facing heading. In a house it becomes an opening that one can walk through."""
+    if getattr(m, "open", None) is not None:
+        m.open.doors.append(Door(np.array([x, y], float), heading, width, z, height, not m.open.doors, frame))
+        return
     if getattr(m, "far", False):
         return
     out, side = outward(heading), rightward(heading)

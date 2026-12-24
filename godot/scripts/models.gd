@@ -4,7 +4,7 @@ extends Node3D
 
 const SOLID_RANGE := 140.0
 const PLAIN := {
-	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
+	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "doorway": [0.06, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
 	"floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
 }
 
@@ -81,6 +81,8 @@ func _surface(key: String) -> ShaderMaterial:
 	var picture := "res://assets/%s/%s_alb_ht.png" % [folder, file]
 	material.set_shader_parameter("windows", kinds.get(key, 0))
 	material.set_shader_parameter("floodlight", 1.0 if key == "floodlit" else 0.0)
+	material.set_shader_parameter("glazed", key == "office" or key == "glass" or key == "doorway")
+	material.set_shader_parameter("doorway", key == "doorway")
 	if ResourceLoader.exists(picture):
 		material.set_shader_parameter("textured", true)
 		material.set_shader_parameter("albedo_height", load(picture))

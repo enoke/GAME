@@ -145,6 +145,9 @@ func update() -> void:
 	look.ambient_light_energy = lerpf(1.0, 0.22, dark)
 	look.background_energy_multiplier = 1.0
 	_apply_weather(to_sun, dark)
+	# Lamps in a house look the same by day and by night, because eyes get used to them. What falls in through windows follows the sky.
+	RenderingServer.global_shader_parameter_set("lamplight", 0.62 * brightness / look.tonemap_exposure)
+	RenderingServer.global_shader_parameter_set("skylight", Vector3(0.86, 0.94, 1.0) * smoothstep(-7.0, 25.0, altitude) * lerpf(1.35, 0.8, WEATHER[weather][1]))
 	if is_inside_tree():
 		get_tree().call_group("night", "set_night", dark)
 

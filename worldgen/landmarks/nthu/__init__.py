@@ -8,7 +8,7 @@ from shapely.geometry import Polygon
 from shapely.prepared import prep
 
 from ...mesh import Mesh
-from . import buildings, garden, gate, grounds, lake, north, planting, south
+from . import buildings, garden, gate, grounds, lake, north, planting, rooms, south
 from . import kit as K
 
 NAME = "國立清華大學"
@@ -75,8 +75,9 @@ def amend(features: list[dict]) -> None:
 
 
 def site(frame, ground, features) -> list[dict]:
-    m = K.Campus(frame, ground)
-    return lake.site(m, features) + grounds.sites(m) + garden.sites(m)
+    m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
+    _houses(plain, features)
+    return lake.site(m, features) + grounds.sites(m) + garden.sites(m) + K.cuts(plain)
 
 
 def trees(frame, features) -> list[dict]:
@@ -90,10 +91,13 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
             continue
         shape = m.shape(f)
         special = {**north.LOOKS, **south.LOOKS}.get(name)
+        label, kind, own = rooms.use(name, f["tags"])
         if special:
-            special(m, shape)
+            with m.house(label, shape, kind, **own):
+                special(m, shape)
         elif name in buildings.TABLE:
-            buildings.raise_block(m, shape, buildings.TABLE[name], name)
+            with m.house(label, shape, kind, **own):
+                buildings.raise_block(m, shape, buildings.TABLE[name], name)
     for make in south.UNMAPPED:
         make(m)
 

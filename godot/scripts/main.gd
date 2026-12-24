@@ -13,6 +13,7 @@ var title := Label.new()
 var status := Label.new()
 var places := ItemList.new()
 var air := AudioStreamPlayer.new()
+var _heading := ["", ""]
 
 
 func _ready() -> void:
@@ -75,7 +76,7 @@ func travel(scene: String, place := "") -> bool:
 		await get_tree().physics_frame
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	player.set_physics_process(true)
-	title.text = "%s\n%s" % [package.info.name, place if place != "" else package.info.label]
+	_heading = [package.info.name, place if place != "" else package.info.label]
 	return true
 
 
@@ -166,7 +167,9 @@ func _physics_process(_delta: float) -> void:
 ## The wind grows with the height above the ground and above the sea, and with the speed of the flight.
 func _blow(spot: Vector3, level: float) -> void:
 	var free := smoothstep(2.0, 120.0, spot.y - level) * 0.5
-	var share := clampf(0.10 + free + smoothstep(300.0, 3000.0, spot.y) * 0.45 + smoothstep(15.0, 200.0, player.speed) * 0.35, 0.0, 1.0)
+	if not world.indoors.here.is_empty():
+		free = 0.0
+	var share := (0.25 if not world.indoors.here.is_empty() else 1.0) * clampf(0.10 + free + smoothstep(300.0, 3000.0, spot.y) * 0.45 + smoothstep(15.0, 200.0, player.speed) * 0.35, 0.0, 1.0)
 	air.volume_db = lerpf(air.volume_db, linear_to_db(share) - 10.0, 0.05)
 	if not air.playing:
 		air.play()
@@ -179,5 +182,7 @@ func _process(delta: float) -> void:
 		if hours != 0.0 or bright != 0.0:
 			daylight.shift(hours, 0, bright)
 		var mode := ("快速飛行" if player.running else "飛行") if player.flying else ("跑步" if player.running else "步行")
+		var inside := world.indoors.where()
+		title.text = "%s\n%s" % [_heading[0], inside if inside != "" else _heading[1]]
 		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   C 天氣   －、＝ 亮度   R 還原光線   V 畫質：%s\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
 			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe(), Quality.NAMES[Quality.level]]

@@ -132,7 +132,10 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     for landmark in famous:
         if hasattr(landmark, "site"):
             before = near
-            near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
+            try:
+                near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
+            except LookupError as error:  # the edge of the map may cut off what it looks for
+                log(f"      ground of {landmark.NAME} not shaped: {error}")
     houses = buildings.outlines(found["map"], near_grid.half, lambda f: any(m.replaces(f) for m in famous))
     built = build_landmarks(famous, frame, near, near_grid, found["map"], log)
     # Nobody should start inside a building or a landmark, under a bridge or in a closed yard.

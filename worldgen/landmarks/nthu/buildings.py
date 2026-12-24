@@ -16,7 +16,7 @@ WARD = dict(bay=3.4, pier=1.5, sill=1.0, head=0.7, depth=0.35, parapet=1.1)
 OLD_WHITE, WARM, SAND, ASH = (0.50, 0.49, 0.45), (0.46, 0.41, 0.34), (0.40, 0.33, 0.25), (0.24, 0.235, 0.225)
 GREEN_ROOF, SHEET, RED_ROOF = (0.085, 0.115, 0.050), (0.42, 0.42, 0.41), (0.26, 0.085, 0.055)
 
-# name: storeys, metres per storey, look; door: a point in front of the entrance; label: words over it.
+# name: storeys, metres per storey, look; door: a point in front of the entrance; letters: words beside it; up: the storey it leads to.
 TABLE: dict[str, dict] = {
     "第一綜合大樓: 行政大樓": dict(storeys=3, sh=3.7, look=dict(RIBBON, bay=5.4, sill=1.2, head=0.9), door=(14, 455), wide=7.0),
     "第四綜合大樓": dict(storeys=2, sh=3.8, look=dict(wall=OLD_WHITE, bay=4.0, pier=0.5, sill=1.1, head=0.7, depth=0.55, band=K.CREAM), door=(192, 566), wide=6.0),
@@ -48,7 +48,7 @@ TABLE: dict[str, dict] = {
     "新齋": dict(storeys=5, sh=3.3, look=dict(WARD, wall=(0.36, 0.26, 0.21), surface="brick"), door=(-155, 112), wide=5.0),
     "仁齋": dict(storeys=4, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0, pier=1.0), door=(150, 116), wide=4.0),
     "實齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0, pier=1.0), door=(70, 118), wide=4.0),
-    "實齋交誼廳": dict(storeys=2, sh=3.4, look=dict(WARD, wall=OLD_WHITE, bay=4.0, pier=0.8), door=(18, 104), wide=4.0),
+    "實齋交誼廳": dict(storeys=2, sh=3.4, look=dict(WARD, wall=OLD_WHITE, bay=4.0, pier=0.8), door=(18, 104), wide=4.0, up=1),
     "信齋A": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 60), wide=3.4),
     "信齋B": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 50), wide=3.4),
     "信齋C": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(82, 46), wide=3.4),
@@ -78,7 +78,7 @@ def raise_block(m: K.Campus, shape: Polygon, spec: dict, name: str) -> tuple[flo
         if box.geom_type == "Polygon" and box.area > 8:
             K.slab(m, box, top, top + 3.4, surface, wall)
     if "door" in spec:
-        place, heading, z = K.entrance(m, shape, *spec["door"], base, spec["sh"], spec.get("wide", 4.0), spec.get("deep", 2.6), min(3.2, spec["sh"] - 0.2), wall, surface)
+        place, heading, z = K.entrance(m, shape, *spec["door"], base, spec["sh"], spec.get("wide", 4.0), spec.get("deep", 2.6), min(3.2, spec["sh"] - 0.2), wall, surface, up=spec.get("up", 0))
         words, size = spec.get("letters", (name, 0.0))
         if size:
             K.write(m, words, (*(place + 0.08 * K.outward(heading) + 0.62 * spec.get("wide", 4.0) * K.rightward(heading)), z + 5.6), heading, size, surface="gold", colour=K.GOLD, font="kai", vertical=True)

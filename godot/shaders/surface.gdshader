@@ -12,6 +12,10 @@ uniform float glow = 0.0;
 uniform float floodlight = 0.0;
 instance uniform float lit = 0.0;  // lamps that shine on a whole landmark
 uniform float night = 0.0;
+uniform bool glazed = false;  // glass lets the sun into the house that the player is in
+uniform bool doorway = false;  // stands for an open door as long as nobody is near
+global uniform vec4 room_place;  // middle, cosine and sine of that house
+global uniform vec4 room_size;  // half its width and depth, lowest and highest point
 const float NEUTRAL = 0.30;
 const vec2 BAY = vec2(2.8, 3.3);
 
@@ -34,6 +38,16 @@ float noise(vec2 p) {
 void vertex() {
 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	tint = COLOR.rgb;
+	if (glazed && IN_SHADOW_PASS && room_size.x > 0.0) {
+		vec2 d = world.xz - room_place.xy;
+		vec2 at = abs(vec2(d.x * room_place.z - d.y * room_place.w, d.x * room_place.w + d.y * room_place.z));
+		if (at.x < room_size.x && at.y < room_size.y && world.y > room_size.z && world.y < room_size.w) {
+			VERTEX = vec3(0.0);
+		}
+	}
+	if (doorway && distance(world, CAMERA_POSITION_WORLD) < 42.0) {
+		VERTEX = vec3(uintBitsToFloat(0x7FC00000u));  // one lost corner takes the whole triangle away
+	}
 }
 
 void fragment() {
