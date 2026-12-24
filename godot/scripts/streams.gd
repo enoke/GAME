@@ -22,6 +22,9 @@ func build(package: ScenePackage, heights: Texture2D, colours: Texture2D) -> voi
 		_river.shader = load("res://shaders/river.gdshader")
 		_river.set_shader_parameter("ripples", Lakes._ripple_texture())
 		_river.set_shader_parameter("heights", heights)
+		if package.info.water.has("colour"):
+			var tone: Array = package.info.water.colour
+			_river.set_shader_parameter("water_colour", Vector3(tone[0], tone[1], tone[2]))
 		_river.set_shader_parameter("colours", colours)
 		_river.set_shader_parameter("has_colours", colours != null)
 		_river.set_shader_parameter("grid_size", float(package.info.far.size))

@@ -91,7 +91,10 @@ void fragment() {
 	// a little mirrored sky as well, which is taken off here.
 	float solid = 1.0 - (1.0 - cover) * (1.0 - fresnel);
 	vec3 body = max(water_colour - 0.008, vec3(0.002)) * mix(1.2, 0.72, clamp(depth / 5.0, 0.0, 1.0));
-	float foam = clamp(UV.x, 0.0, 1.0) * smoothstep(0.50, 0.66, mix(rough.x * 0.6 + rough.y * 0.4, 0.5 + chop.x * 0.45 + chop.y * 0.25 + large.x * 0.35, step(speed, 1.0)) + (white - 0.35) * 0.22);
+// Foam gathers in patches that break up on their way. UV.x is about the share of the water that it covers.
+	float patches = texture(ripples, (p - flow * (one - 0.5) / 0.35) / 11.0).x * (1.0 - abs(one * 2.0 - 1.0)) + texture(ripples, (p - flow * (two - 0.5) / 0.35) / 11.0 + 0.37).x * (1.0 - abs(two * 2.0 - 1.0));
+	float broken = (patches - 0.5) * 1.5 + (rough.x - 0.5) * 0.9 + (chop.x + chop.y) * 0.22;
+	float foam = smoothstep(-0.06, 0.20, broken + (white - 0.62) * 0.75) * smoothstep(0.0, 0.35, white);
 	ALBEDO = body * (1.0 - fresnel) * cover / max(solid, 0.001);
 	NORMAL = normalize((VIEW_MATRIX * vec4(normal, 0.0)).xyz);
 	ROUGHNESS = mix(0.05, 0.22, smoothstep(30.0, 2500.0, away)) + gust * 0.05;

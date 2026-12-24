@@ -90,7 +90,10 @@ def falling(level: np.ndarray) -> np.ndarray:
                 for one in fewer:
                     insort(more, one)
             pools.append(((more[(len(more) - 1) // 2] + more[len(more) // 2]) / 2, more))
-    return np.concatenate([np.full(len(members), middle) for middle, members in pools]) if pools else np.zeros(0)
+    if not pools:
+        return np.zeros(0)
+    # Rounded off, so that the water runs down between two levels and does not jump.
+    return ndimage.gaussian_filter1d(np.concatenate([np.full(len(members), middle) for middle, members in pools]), 1.5, mode="nearest")
 
 
 def plan(features: list[dict], height, fall: bool = False) -> dict:
@@ -178,6 +181,19 @@ class Local:
         self.falls = [f | {"x": f["x"] - east, "y": f["y"] - north} for f in whole.get("falls", ()) if max(abs(f["x"] - east), abs(f["y"] - north)) < reach + f["radius"]]
         self.wide = [move(s) for s in whole["wide"] if s.intersects(window)]
         self.still = [s | {"shape": move(s["shape"])} for s in whole["still"] if s["shape"].intersects(window)]
+
+
+def tone(photos: dict) -> list[float]:
+    """Colour of deep running water: blue green unless photographs show that it is grey or brown here."""
+    usual = np.array([0.015, 0.04, 0.04])
+    seen = photos.get("water")
+    if not seen:
+        return usual.tolist()
+    # Foam and the mirrored sky take most colour out of a photograph, so only a part of its hue counts.
+    hue = np.array([seen["red_green"], 1.0, seen["blue_green"]])
+    weight = 0.8 * seen["photos"] / (seen["photos"] + 6) * float(np.clip((seen["red_green"] - 0.55) / 0.35, 0, 1))
+    mixed = np.exp(np.log(usual / usual[1]) * (1 - weight) + np.log(hue) * weight)
+    return [round(float(v), 4) for v in mixed / mixed.mean() * usual.mean()]
 
 
 def _lost(course: dict, run: np.ndarray) -> np.ndarray:
@@ -347,7 +363,7 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         vertices.append(v), foam.append(f), flow.append(w), faces.append(triangles + count)
         count += len(v)
 
-    courses, tangents = [], []
+    courses, tangents, drops = [], [], []
     for course in local.lines:
         path = _along(course["path"], 5.0)
         if len(path) < 2:
@@ -360,6 +376,7 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         ahead /= np.maximum(np.hypot(*ahead.T), 1e-6)[:, None]
         courses.append(path), tangents.append(ahead)
         fall = np.maximum(-np.gradient(top) / 5.0, 0)
+        drops.append(np.where(ndimage.binary_dilation(np.append(cliff, False), iterations=2), 0, ndimage.gaussian_filter1d(fall, 5.0, mode="nearest")))
         speed = np.clip(0.35 + 3.2 * np.sqrt(fall), 0.3, 3.0)
         side = np.column_stack([-ahead[:, 1], ahead[:, 0]]) * (course["width"] / 2 + 1.8)
         # The course is wet over its whole width only where no wider water covers it.
@@ -389,21 +406,22 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         cr, cc = corner // 100000, corner % 100000
         gr, gc = np.minimum(a + cr * SHEET, grid.size - 1), np.minimum(a + cc * SHEET, grid.size - 1)
         x, y = grid.x()[gc], grid.y()[gr]
-        way = np.zeros((len(x), 2))
+        way, steep = np.zeros((len(x), 2)), np.zeros(len(x))
         if courses:
             line, tangent = np.concatenate(courses), np.concatenate(tangents)
             away, which = cKDTree(line).query(np.column_stack([x, y]))
             moving = _mask(shapely.union_all(local.wide), grid) if local.wide else np.zeros(level.shape, bool)
             moving = ndimage.binary_dilation(moving, iterations=6)[gr, gc]
-            way = np.column_stack([tangent[which, 0], -tangent[which, 1]]) * np.where(moving, 0.8, 0.0)[:, None]
+            steep = np.concatenate(drops)[which] * moving
+            way = np.column_stack([tangent[which, 0], -tangent[which, 1]]) * np.where(moving, np.clip(0.8 + 25 * steep, 0.8, 2.6), 0.0)[:, None]
         at = lambda dr, dc: np.searchsorted(corner, (r + dr) * 100000 + c + dc)
         top = filled[gr, gc]
         triangles = np.concatenate([np.column_stack([at(0, 0), at(0, 1), at(1, 1)]), np.column_stack([at(0, 0), at(1, 1), at(1, 0)])])
-        white, close = np.zeros(len(x)), np.zeros(len(x), bool)
+        white, close = np.clip((steep - 0.03) / 0.15, 0, 0.5), np.zeros(len(x), bool)
         for one in local.falls:
             drop = one["top"] - one["foot"]
             away = np.hypot(x - one["x"] - one["ahead"][0] * 0.2 * drop, y - one["y"] - one["ahead"][1] * 0.2 * drop)
-            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.15 - away / (0.75 * drop + 8), 0, 1), 0))
+            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.1 - away / (0.5 * drop + 7), 0, 1), np.clip(0.75 - np.hypot(x - one["x"], y - one["y"]) / (1.2 * drop + 15), 0, 0.6)))  # the pool below, the rapids above
             close |= away < one["radius"]
         fine = close[triangles].any(1) | (np.ptp(top[triangles], axis=1) > 2)
         put(np.column_stack([x, y, top]), white, way, triangles[~fine])

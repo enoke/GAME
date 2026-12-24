@@ -18,7 +18,7 @@ COUNT = len(MATERIALS)
 RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
 NARROW = ("asphalt", "paving", "path", "sett")  # too narrow for the satellite, which sees the grass beside them
-PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
+PHOTO_GROUPS = {"grass": ("grass", "plant"), "moss": ("grass", "grass", "grass", "plant", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
 KIN = (("grass", "moss", "forest"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
@@ -264,6 +264,24 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     return out
 
 
+def doubtful_woods(cover: np.ndarray, height: np.ndarray, grid: Grid) -> np.ndarray:
+    """Land cover without the "woods" that are only the dark side of a ravine: small, steep, and with no other trees around."""
+    trees = cover == lc.TREE
+    if not trees.any():
+        return cover
+    around = ndimage.gaussian_filter(trees[::8, ::8].astype(np.float32), 500 / grid.spacing / 8)
+    if around.max() < 1e-6:
+        return cover
+    patch, count = ndimage.label(ndimage.binary_closing(trees, iterations=3) | trees)
+    number = np.arange(1, count + 1)
+    size = ndimage.sum_labels(trees, patch, number) * grid.spacing**2
+    slope = ndimage.mean(slope_degrees(ndimage.gaussian_filter(height, 2.0), grid.spacing), patch, number)
+    where = np.array(ndimage.center_of_mass(patch > 0, patch, number)).reshape(-1, 2) / 8
+    near = ndimage.map_coordinates(around, where.T, order=1, mode="nearest")
+    wrong = (size < 40000) & (slope > 24) & (near < 0.10)
+    return np.where(np.concatenate([[False], wrong])[patch] & trees, lc.GRASS, cover).astype(cover.dtype)
+
+
 def control_map(share: np.ndarray) -> np.ndarray:
     """Pack the two strongest materials per vertex into the bit layout of Terrain3D."""
     order = np.argpartition(share, COUNT - 2, axis=0)[-2:]
@@ -288,7 +306,9 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
     colour = reflect[..., :3]
     known = np.isfinite(colour).all(2)
     result = []
-    areas = [known & (share[index] > 0.6) for index in range(COUNT)]
+    # Under a closed cover of plants the satellite does not see the stone or the soil.
+    bare = vegetation_index(reflect) < 0.4 if reflect.shape[-1] > 3 else known
+    areas = [known & (share[index] > 0.6) & (bare if material.key in KIN[1] else True) for index, material in enumerate(MATERIALS)]
     medians = {m.key: np.median(colour[area], axis=0) for m, area in zip(MATERIALS, areas) if area.sum() >= 300 and (m.key not in NARROW or m.key == "paving" and area.sum() > 20000)}  # squares and yards of a whole town are wide enough
     for index, material in enumerate(MATERIALS):
         default = np.array(material.albedo, np.float32)
@@ -304,11 +324,11 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
         groups = [photos[g] for g in PHOTO_GROUPS.get(material.key, ()) if g in photos]
         hue, count = np.log(np.maximum(base / max(base[1], 1e-4), 1e-3)), 0
         if groups:
-            count = sum(g["photos"] for g in groups)
+            count = sum(photos[g]["photos"] for g in set(PHOTO_GROUPS[material.key]) if g in photos)
             photo = np.log([[g["red_green"], 1.0, max(g["blue_green"], 0.35)] for g in groups])
             photo = np.average(photo, axis=0, weights=[g["photos"] for g in groups])
             # The satellite image averages the whole year. Photos show the green season.
-            weight = 0.6 * count / (count + 5)
+            weight = (0.85 if material.key in KIN[0] and photo[0] < hue[0] else 0.6) * count / (count + 5)
             hue = hue * (1 - weight) + photo * weight
         elif seen and material.key in ("grass", "moss", "forest"):
             # Without photos the yearly average may show autumn or dry colours. Lean towards summer.
@@ -343,6 +363,10 @@ def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.nda
         grown = (stony * 0.85 * ramp(fill(vegetation_index(reflect), 0.0), 0.35, 0.6))[..., None]
         light = (luminance(np.nan_to_num(local)) / np.maximum(luminance(expected), 1e-3))[..., None]
         local = local * (1 - grown) + expected * np.clip(light, 0.7, 1.3) * grown
+    # Plants of one kind differ in brightness more than in hue. A yearly average mixes in the dry weeks of some fields.
+    living = 0.55 * sum(share[i] for i, m in enumerate(table) if m["key"] in KIN[0])[..., None]
+    light = (luminance(np.nan_to_num(local)) / np.maximum(luminance(expected), 1e-3))[..., None]
+    local = local * (1 - living) + np.where(np.isfinite(local), expected * light, 0) * living
     known = np.isfinite(local)
     reach = ndimage.uniform_filter(known[..., 0].astype(np.float32), 15)[..., None]
     return np.where(known, expected + (np.nan_to_num(local) - expected) * ramp(reach, 0.5, 1.0), expected).astype(np.float32)

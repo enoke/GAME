@@ -118,6 +118,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
 
     log("[3/4] composing the ground")
     origin = fill_in(found, near, near_grid, far, far_grid, place.lat)
+    found["cover"] = ground.doubtful_woods(found["cover"], near, near_grid)
     wet = np.zeros(near.shape, bool)
     for lake in waters:
         found["cover"][lake["near"]] = landcover.WATER
@@ -171,6 +172,8 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     Image.fromarray(ground.tint(local, share, table, near_grid), "RGBA").save(folder / "tint.png", compress_level=3)
     Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
     flowing = write_water(folder, running, near, near_grid, log) if running else None
+    if flowing:
+        flowing["colour"] = water.tone((seen or {}).get("colours", {}))
     models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
     trees = planting.scatter(near, near_grid, share, found["cover"], found["satellite"], found["map"], walled, place.lat, chosen_trees(famous, frame, found["map"], log))
