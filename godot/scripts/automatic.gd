@@ -76,7 +76,7 @@ func _shots() -> void:
 	main.player.set_physics_process(true)
 
 
-## Out and back in the three gentlest directions that lie apart from each other.
+## Out and back in the three directions that can be walked furthest, up to 120 m, and lie apart from each other.
 func _routes(start: Vector2) -> Array:
 	var space := get_viewport().find_world_3d().direct_space_state
 	main.world.models.solidify(Vector3(start.x, main.world.ground(start.x, start.y), start.y))
@@ -86,26 +86,36 @@ func _routes(start: Vector2) -> Array:
 	for i in 36:
 		var way := Vector2.from_angle(i * TAU / 36)
 		var steepest := 0.0
+		var reach := 0.0
 		for d in range(0, 120, 2):
 			var a := start + way * d
 			var b := a + way * 2.0
-			steepest = maxf(steepest, absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0)
+			var steep := absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0
 			for side: float in [-0.5, 0.5]:
 				var shift := way.orthogonal() * side
 				var from := Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + 1.2, a.y + shift.y)
 				var to := Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + 1.2, b.y + shift.y)
 				if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 0xFFFFFFFF, [main.player.get_rid()])):
-					steepest = 9.0  # a wall is in the way
-		options.append([steepest, way])
-	options.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+					steep = 9.0  # a wall is in the way
+			# The player climbs 52 degrees. A path across a steeper side is no path either.
+			var aside := way.orthogonal() * 1.0
+			var across := absf(main.world.ground(b.x + aside.x, b.y + aside.y) - main.world.ground(b.x - aside.x, b.y - aside.y)) / 2.0
+			if steep > 0.75 or Vector2(steep, across).length() > 1.0:
+				reach -= 4.0
+				break
+			steepest = maxf(steepest, steep)
+			reach = d + 2.0
+		options.append([reach, steepest, way])
+	options.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
 	var goals: Array[Vector2] = []
 	var chosen: Array[Vector2] = []
 	for option: Array in options:
-		var way: Vector2 = option[1]
-		if chosen.size() < 3 and chosen.all(func(c: Vector2) -> bool: return absf(c.angle_to(way)) > 0.6):
+		var way: Vector2 = option[2]
+		if chosen.size() < 3 and option[0] >= 10.0 and chosen.all(func(c: Vector2) -> bool: return absf(c.angle_to(way)) > 0.6):
 			chosen.append(way)
-			goals.append_array([start + way * 120.0, start])
-			print("  route towards %.0f degrees, steepest %.0f degrees" % [rad_to_deg(way.angle()), rad_to_deg(atan(option[0]))])
+			goals.append_array([start + way * option[0], start])
+			print("  route of %.0f m towards %.0f degrees, steepest %.0f degrees" % [option[0], rad_to_deg(way.angle()), rad_to_deg(atan(option[1]))])
+	_check("there is somewhere to walk", not goals.is_empty())
 	return goals
 
 
@@ -128,10 +138,15 @@ func _walk() -> void:
 			var spot := player.position
 			var depth: float = spot.y - main.world.ground(spot.x, spot.z)
 			if depth < worst:
-				worst = depth
 				var query := PhysicsRayQueryParameters3D.create(spot + Vector3.UP * 20, spot + Vector3.DOWN * 20)
 				query.exclude = [player.get_rid()]
 				var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
+				# On a sharp edge ground() and the triangles of the terrain differ. What counts is the solid surface.
+				if hit:
+					depth = maxf(depth, spot.y - hit.position.y)
+				if depth >= worst:
+					continue
+				worst = depth
 				worst_note = "at (%.1f, %.1f): body %.2f, ground() %.2f, collision surface %.2f, floor angle %.0f" % [
 					spot.x, spot.z, spot.y, spot.y - depth, hit.position.y if hit else NAN, rad_to_deg(player.get_floor_angle())]
 			here = Vector2(player.position.x, player.position.z)
