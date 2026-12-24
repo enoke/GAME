@@ -11,7 +11,7 @@ from .http import request_json
 
 SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
 KEYS = ("waterway", "natural", "highway", "building", "landuse", "leisure", "amenity", "tourism", "building:part", "man_made", "historic", "barrier")
-TAGS = KEYS + ("name", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel", "layer", "location", "building:part", "building:material", "building:colour", "building:facade:colour", "building:facade:material",
+TAGS = KEYS + ("name", "ruins", "historic", "religion", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel", "layer", "location", "building:part", "building:material", "building:colour", "building:facade:colour", "building:facade:material",
                "building:min_level", "min_height", "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "wikidata", "name:en")
 # Large areas are relations. Woods are left out: theirs can cover a whole mountain range.
 RELATIONS = "water|sand|beach|shingle|scree|bare_rock|glacier|wetland"

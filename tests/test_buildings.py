@@ -39,8 +39,8 @@ def test_parts_replace_the_whole_and_carry_their_levels():
     assert len(found) == 2 and top == pytest.approx(50) and found[1].low == 20
 
 
-def test_replaced_and_ruined_buildings_are_left_out():
-    found = buildings.outlines([house(0, 0), house(50, 0, name="Tower"), house(100, 0, building="ruins"), house(5000, 0)], GRID.half, lambda f: f["tags"].get("name") == "Tower")
+def test_replaced_and_demolished_buildings_are_left_out():
+    found = buildings.outlines([house(0, 0), house(50, 0, name="Tower"), house(100, 0, building="demolished"), house(5000, 0)], GRID.half, lambda f: f["tags"].get("name") == "Tower")
     assert len(found) == 1
 
 
@@ -93,10 +93,25 @@ def test_backdrop_meets_the_terrain_at_its_border():
 
 def test_temple_has_wooden_walls_and_no_office_windows():
     ring = [[0, 0], [30, 0], [30, 20], [0, 20], [0, 0]]
-    item = {"kind": "building", "type": "temple", "shape": "area", "points": ring, "tags": {"building": "temple", "height": "15"}}
+    item = {"kind": "building", "type": "temple", "shape": "area", "points": ring, "tags": {"building": "temple", "religion": "buddhist", "height": "15"}}
     found = buildings.outlines([item], 1000)
     mesh = buildings.build(found, np.zeros((GRID.size, GRID.size), np.float32), GRID)
     surfaces = {key[0] for key in mesh.groups}
     assert "wood" in surfaces and not surfaces & {"facade", "office"}
     low, high = mesh.bounds()
     assert high[2] == pytest.approx(15, abs=0.1) and low[0] < -0.5  # the roof reaches beyond the wall
+
+
+def test_ruin_is_a_hollow_low_wall():
+    mesh = buildings.build(buildings.outlines([house(0, 0, 20, 12, building="yes", ruins="yes")], GRID.half), FLAT, GRID)
+    assert {key[0] for key in mesh.groups} == {"stone_blocks"}
+    points = np.concatenate([part[0] for parts in mesh.groups.values() for part in parts])
+    assert points[:, 2].max() < 13.1
+    assert (np.abs(points[:, 0] - 0.7) < 0.01).any()  # an inner face
+
+
+def test_building_reaches_up_to_the_dome_it_carries():
+    features = [house(0, 0, 40, 40, building="church"), house(10, 10, 10, 10, kind="building:part", building__part="yes", min_height="30", height="38", roof__shape="dome")]
+    found = buildings.outlines(features, GRID.half)
+    buildings.guess_heights(found)
+    assert max(o.high for o in found if o.low == 0) >= 30

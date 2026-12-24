@@ -25,8 +25,8 @@ PLASTER = ["#d8cbb2", "#cfb98f", "#c98f62", "#b8a894", "#dcd6c8", "#a89f92", "#c
 MODERN = ["#b9bab6", "#8f9496", "#c9c5ba", "#a39a8c", "#6f767a", "#d9d8d2", "#7d6a5c", "#9aa3a8"]
 ROOF_FLAT, ROOF_TILE, ROOF_METAL = "#6d6b66", "#9a5237", "#5a5f61"
 WALLS = {"brick": "brick", "stone": "stone_blocks", "sandstone": "stone_blocks", "limestone": "stone_blocks", "marble": "marble", "wood": "wood", "timber_framing": "plaster", "metal": "painted_metal"}
-SACRED = {"temple", "shrine", "pagoda"}  # timber halls: tiled roofs with wide eaves, no rows of windows
-SKIP = {"no", "ruins", "demolished", "construction", "underground"}
+TIMBER_FAITHS = {"buddhist", "shinto", "taoist", "confucian", "chinese_folk"}
+SKIP = {"no", "demolished", "construction", "underground"}
 
 
 def number(text) -> float | None:
@@ -61,6 +61,10 @@ class Outline:
         self.roof = number(self.tags.get("roof:height"))
         levels = number(self.tags.get("building:levels"))
         self.high = number(self.tags.get("height")) or (levels * STOREY + (number(self.tags.get("roof:levels")) or 0) * 2.5 if levels else None)
+        self.ruin = self.kind == "ruins" or self.tags.get("ruins", "no") != "no" or self.tags.get("historic") in ("ruins", "archaeological_site")
+        # Halls of East Asia: timber, tiled roofs with wide eaves, no rows of windows. A temple in Rome is something else.
+        self.sacred = not self.ruin and (self.kind in ("shrine", "pagoda") or self.kind == "temple" and self.tags.get("religion") in TIMBER_FAITHS)
+        self.carries = 0.0  # the lowest part that rests on this building, such as a dome
         self.seed = zlib.crc32(repr(item["points"][0]).encode())
 
 
@@ -81,6 +85,7 @@ def outlines(features: list[dict], half: float, replaced=lambda f: False) -> lis
             inside = [parts[i] for i in tree.query(house.shape) if house.shape.buffer(0.5).contains(parts[i].shape)]
             if sum(p.shape.area for p in inside) < 0.6 * house.shape.area:
                 kept.append(house)
+                house.carries = min((p.low for p in inside if p.low > 0.5), default=0.0)
             for part in inside:
                 for key in ("building:colour", "roof:colour", "building:material", "building:levels"):
                     if key in house.tags:
@@ -100,6 +105,9 @@ def guess_heights(found: list[Outline]) -> None:
     for o, neighbours in zip(found, crowd):
         if o.high and o.high > o.low:
             continue
+        if o.ruin:
+            o.high = o.low + 1.2 + 1.8 * (o.seed % 100) / 100
+            continue
         # In the country a large building is a barn, in a town it is a block.
         country = neighbours < 40
         levels = LEVELS.get(o.kind) or (1 if o.shape.area < (200 if country else 35) else 2 if country or o.shape.area < 160 else 3)
@@ -109,7 +117,7 @@ def guess_heights(found: list[Outline]) -> None:
             near = [known[i].high for i in tree.query(o.shape.centroid.buffer(180)) if known[i].high < 60]
             if len(near) >= 3:
                 height = float(np.median(near)) * (0.75 + 0.5 * (o.seed % 100) / 100)
-        o.high = o.low + max(2.6, height)
+        o.high = max(o.low + max(2.6, height), o.carries)
 
 
 def _roof(mesh: Mesh, o: Outline, ring: np.ndarray, eaves: float, top: float, surface: str, colour) -> None:
@@ -160,7 +168,12 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
         floor = float(np.median(ground))
         foot = float(ground.min()) - 1.0 if o.low <= 0.5 else floor + o.low
         top = floor + o.high
-        sacred = o.kind in SACRED
+        if o.ruin and not (o.tags.get("height") or o.tags.get("roof:shape")):
+            inner = o.shape.buffer(-0.7)
+            holes = [r.exterior.coords for r in getattr(inner, "geoms", [inner]) if not r.is_empty and r.area > 4]
+            mesh.prism(o.shape.simplify(0.15).exterior.coords, foot, top, WALLS.get(o.tags.get("building:material", ""), "stone_blocks"), linear("", "#a08c72"), holes=holes)
+            continue
+        sacred = o.sacred
         old = sacred or o.kind in ("house", "detached", "farm", "church", "chapel", "cabin", "barn") or not dense
         tall = o.high - o.low > 22
         shades = MODERN if tall or (dense and o.seed % 3) else PLASTER
@@ -180,7 +193,7 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
             rise = o.roof or min(width * 0.35, (top - foot) * 0.45, 6.0)
             eaves = top - rise if o.tags.get("height") or o.tags.get("building:part") else top
             top = eaves + rise
-        windows = not sacred and material not in ("wood", "metal") and o.kind not in ("garage", "garages", "shed", "roof", "greenhouse", "barn", "hut") and eaves - foot > 3 and o.shape.area > 25
+        windows = not sacred and not o.ruin and material not in ("wood", "metal") and o.kind not in ("garage", "garages", "shed", "roof", "greenhouse", "barn", "hut") and eaves - foot > 3 and o.shape.area > 25
         surface = "facade" if windows and material in ("", "plaster", "concrete", "glass", "cement_block", "brick") else WALLS.get(material, "glass" if o.kind == "greenhouse" else "wood" if sacred else "plaster")
         if surface == "facade" and shades is MODERN and (tall or o.seed % 2):
             surface = "office"

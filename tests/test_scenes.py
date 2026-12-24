@@ -34,8 +34,8 @@ def test_package(folder):
     # Away from the border both sources agree on the overall height. Copernicus shows tree tops,
     # national surveys show the ground, so in a forest the detailed terrain lies lower.
     if "above_backdrop" in info["elevation"]:  # the backdrop under the terrain is lowered afterwards
-        fine_survey = not info["elevation"]["datum_shift"] and info["elevation"]["resolution"] < 30
-        assert (-28 if fine_survey else -3) < info["elevation"]["above_backdrop"] < 3
+        # Also where trees and roofs were taken off the coarse data.
+        assert (-3 if info["elevation"]["datum_shift"] else -28) < info["elevation"]["above_backdrop"] < 3
         assert (sample(far, far_grid, *np.meshgrid(x[400:-400:30], y[400:-400:30])) <= near[400:-400:30, 400:-400:30] + 0.5).mean() > 0.97
         return check_rest(folder, info, near, near_grid)
     canopy = 0 if info["elevation"]["datum_shift"] or info["elevation"]["resolution"] >= 30 else 25

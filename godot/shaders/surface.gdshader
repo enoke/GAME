@@ -42,6 +42,9 @@ void fragment() {
 	if (textured) {
 		vec2 uv = vec2(UV.x, -UV.y) / tile;
 		colour *= texture(albedo_height, uv).rgb / NEUTRAL;
+		// The same picture once more at another size and turned, so the repeats do not line up on large walls.
+		vec2 wide = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * uv * 0.17;
+		colour *= mix(1.0, dot(texture(albedo_height, wide).rgb, vec3(0.333)) / NEUTRAL, 0.45);
 		vec4 bump = texture(normal_rough, uv);
 		rough = bump.a;
 		// Tangents from the screen, because the files carry none.
