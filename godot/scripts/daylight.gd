@@ -4,7 +4,7 @@ extends Node3D
 
 const FULL_SUN := 4.2
 ## Name, share of the sky with clouds, how much of the sun comes through, haze (per metre).
-const WEATHER := [["晴時多雲", 0.40, 1.0, 0.000035], ["晴朗", 0.12, 1.0, 0.000025], ["多雲", 0.66, 0.72, 0.00005], ["陰天", 1.0, 0.13, 0.00009], ["有霧", 1.0, 0.16, 0.0055]]
+const WEATHER := [["晴時多雲", 0.30, 1.0, 0.000035], ["晴朗", 0.08, 1.0, 0.000025], ["多雲", 0.58, 0.75, 0.00005], ["陰天", 1.0, 0.13, 0.00009], ["有霧", 1.0, 0.16, 0.0055]]
 
 var latitude := 45.0
 var month := 7

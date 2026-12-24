@@ -171,7 +171,7 @@ func _make_materials() -> void:
 	_road.set_shader_parameter("stones", load("res://assets/terrain/gravel_alb_ht.png"))
 	var furniture := LandFile.open("res://assets/town/props.land")
 	for kind: String in STREET:
-		_furniture[kind] = _sheet(furniture, kind, {Mesh.ARRAY_NORMAL: "normal", Mesh.ARRAY_COLOR: "colour"})
+		_furniture[kind] = furniture.sheet(kind, {Mesh.ARRAY_NORMAL: "normal", Mesh.ARRAY_COLOR: "colour"})
 		var paint := ShaderMaterial.new()
 		paint.shader = load("res://shaders/prop.gdshader")
 		paint.set_shader_parameter("shine", STREET[kind][1])
@@ -225,9 +225,9 @@ func _read_square(key: Vector2i) -> Dictionary:
 	if file.has("level"):
 		result.level = file.raw("level").to_float32_array()
 	if file.has("water.vertex"):
-		result.water = _sheet(file, "water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
+		result.water = file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
 	if file.has("road.vertex"):
-		result.road = _sheet(file, "road", {Mesh.ARRAY_TEX_UV: "place", Mesh.ARRAY_CUSTOM0: "look"})
+		result.road = file.sheet("road", {Mesh.ARRAY_TEX_UV: "place", Mesh.ARRAY_CUSTOM0: "look"})
 	if file.has("solid"):
 		result.starts = file.raw("solid.starts").to_int32_array()
 		result.faces = file.raw("solid").to_vector3_array()
@@ -241,28 +241,6 @@ func _read_square(key: Vector2i) -> Dictionary:
 		if entry.has(kind):
 			result.models.append(Models.read(folder.path_join(entry[kind])))
 	return result
-
-
-static func _sheet(file: LandFile, name: String, extra: Dictionary) -> ArrayMesh:
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = file.raw(name + ".vertex").to_vector3_array()
-	arrays[Mesh.ARRAY_INDEX] = file.raw(name + ".index").to_int32_array()
-	var flags := 0
-	for kind: int in extra:
-		var raw := file.raw("%s.%s" % [name, extra[kind]])
-		if kind == Mesh.ARRAY_NORMAL:
-			arrays[kind] = raw.to_vector3_array()
-		elif kind == Mesh.ARRAY_COLOR:
-			arrays[kind] = raw.to_color_array()
-		elif kind == Mesh.ARRAY_CUSTOM0:
-			arrays[kind] = raw.to_float32_array()
-			flags = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-		else:
-			arrays[kind] = raw.to_vector2_array()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
-	return mesh
 
 
 ## Copies of street furniture, by cells of 256 m so that most of them can be left out of the picture.

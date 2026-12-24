@@ -283,12 +283,13 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 found["scooter"].append(_matrix(*q.T, level(q) + 0.05, facing, SCOOTERS[dice.integers(0, len(SCOOTERS), len(i))]))
         # Cars stand along the kerb.
         made = spots(road, 6.2, 4.0)
-        if made and width >= 6 and kind in ("residential", "unclassified", "tertiary", "secondary"):
+        flow = item["tags"].get("oneway") in ("yes", "1", "-1")
+        if made and width >= 6 and item["tags"].get("junction") not in ("roundabout", "circular") and kind in ("residential", "unclassified", "tertiary", "secondary"):
             p, way, away = made
             left = np.column_stack([-way[:, 1], way[:, 0]])
-            for hand in (-1.0, 1.0):
+            for hand in (-1.0,) if flow else (-1.0, 1.0):  # with one direction only at the right side
                 q = p + left * hand * (width / 2 - 1.05)
-                ok = here(q) & (dice.random(len(p)) < (0.42 if width < 9 else 0.20)) & (away > 9) & ~look(walled, q)
+                ok = here(q) & (dice.random(len(p)) < (0.34 if width < 9 else 0.14)) & (away > 9) & ~look(walled, q)
                 i = np.nonzero(ok)[0]
                 facing = way[i] * -hand
                 q = q[i] + dice.normal(0, 0.10, (len(i), 2))

@@ -35,13 +35,37 @@ static func peek(path: String, names: Array[String]) -> Dictionary:
 	return result
 
 
+## Whether there is something under this name. A list may also be there and empty.
 func has(name: String) -> bool:
-	return about.sections.has(name)
+	return about.sections.has(name) and int(about.sections[name][2]) > 0
 
 
 func raw(name: String) -> PackedByteArray:
 	var at: Array = about.sections[name]
 	return _open(_bytes.slice(_start + int(at[0]), _start + int(at[0]) + int(at[1])), at)
+
+
+## Triangles from the lists name.vertex, name.index and those named in extra.
+func sheet(name: String, extra: Dictionary) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = raw(name + ".vertex").to_vector3_array()
+	arrays[Mesh.ARRAY_INDEX] = raw(name + ".index").to_int32_array()
+	var flags := 0
+	for kind: int in extra:
+		var list := raw("%s.%s" % [name, extra[kind]])
+		if kind == Mesh.ARRAY_NORMAL:
+			arrays[kind] = list.to_vector3_array()
+		elif kind == Mesh.ARRAY_COLOR:
+			arrays[kind] = list.to_color_array()
+		elif kind == Mesh.ARRAY_CUSTOM0:
+			arrays[kind] = list.to_float32_array()
+			flags = Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+		else:
+			arrays[kind] = list.to_vector2_array()
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	return mesh
 
 
 static func _open(body: PackedByteArray, at: Array) -> PackedByteArray:

@@ -149,6 +149,26 @@ def streets(features: list[dict], grid: Grid) -> tuple[np.ndarray, np.ndarray]:
     return tuple((ndimage.distance_transform_edt(np.asarray(s) == 0) * grid.spacing).astype(np.float32) for s in sheets)
 
 
+def _triangles(shapes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Shapes cut into triangles, and the number of the shape that each belongs to. An outline that GEOS cannot cut is cleaned first."""
+    try:
+        return shapely.get_parts(shapely.constrained_delaunay_triangles(shapes), return_index=True)
+    except shapely.errors.GEOSException:
+        pass
+    parts, of = [], []
+    for number, shape in enumerate(shapes):
+        for ready in (lambda: shape, lambda: shapely.set_precision(shape, 0.05), lambda: shape.simplify(0.3).buffer(0), lambda: shape.convex_hull):
+            try:
+                found = shapely.get_parts(shapely.constrained_delaunay_triangles(ready()))
+                break
+            except shapely.errors.GEOSException:
+                continue
+        else:
+            continue
+        parts.append(found), of.append(np.full(len(found), number))
+    return np.concatenate(parts), np.concatenate(of)
+
+
 def build(houses: list[dict], height: np.ndarray, grid: Grid, features: list[dict], limit: float, cell: float = 512.0) -> dict:
     """Arrays for the game: {"parts": {(column, row): arrays}, "far": boxes for the distance, "solid": triangles to walk against}.
 
@@ -272,8 +292,7 @@ def build(houses: list[dict], height: np.ndarray, grid: Grid, features: list[dic
     # Flat roofs.
     flat = np.nonzero(mine & ~gabled)[0]
     if len(flat):
-        pieces = shapely.constrained_delaunay_triangles(shapes[flat])
-        triangles, of = shapely.get_parts(pieces, return_index=True)
+        triangles, of = _triangles(shapes[flat])
         corners = shapely.get_coordinates(shapely.orient_polygons(triangles)).reshape(-1, 4, 2)[:, :3]
         mineral = flat[of]
         level = (top - slab)[mineral]

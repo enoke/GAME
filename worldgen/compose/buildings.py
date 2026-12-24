@@ -70,11 +70,16 @@ class Outline:
         self.seed = zlib.crc32(repr(item["points"][0]).encode())
 
 
+def is_sunk(tags: dict) -> bool:
+    """Whether the map says that a building lies under the ground."""
+    return tags.get("location") == "underground" or str(tags.get("layer", "")).strip().startswith("-")
+
+
 def outlines(features: list[dict], half: float, replaced=lambda f: False) -> list[Outline]:
     """Buildings inside the terrain. Where a building is mapped in parts, the parts replace the whole."""
     whole, parts = [], []
     for item in features:
-        if item["kind"] not in ("building", "building:part") or item["shape"] != "area" or item["type"] in SKIP or item["tags"].get("location") == "underground" or replaced(item):
+        if item["kind"] not in ("building", "building:part") or item["shape"] != "area" or item["type"] in SKIP or is_sunk(item["tags"]) or replaced(item):
             continue
         outline = Outline(item)
         if outline.shape.is_empty or outline.shape.area < 6 or max(abs(v) for v in outline.shape.bounds) > half - 170:

@@ -54,6 +54,15 @@ def _mix(table: dict, degrees: np.ndarray) -> np.ndarray:
     return np.stack([np.interp(degrees, steps, rows[:, k]) for k in range(len(NAMES))], 1)
 
 
+def _around(field: np.ndarray, reach: int) -> np.ndarray:
+    """Mean within reach cells, worked out on a coarse copy."""
+    n = 16
+    coarse = field[:field.shape[0] // n * n, :field.shape[1] // n * n].reshape(field.shape[0] // n, n, -1, n).mean((1, 3))
+    smooth = ndimage.gaussian_filter(coarse, reach / n, mode="nearest")
+    at = (np.arange(field.shape[0]) - (n - 1) / 2) / n, (np.arange(field.shape[1]) - (n - 1) / 2) / n
+    return ndimage.map_coordinates(smooth, np.meshgrid(*at, indexing="ij"), order=1, mode="nearest").astype(np.float32)
+
+
 def _choose(shares: np.ndarray, dice: np.random.Generator) -> np.ndarray:
     limit = np.cumsum(shares, 1)
     return (dice.uniform(0, 1, len(shares))[:, None] * limit[:, -1:] > limit).sum(1).clip(0, len(NAMES) - 1)
@@ -121,8 +130,11 @@ def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray
     crop = ndimage.uniform_filter((cover == lc.CROP).astype(np.float32), 5)
     # In towns the satellite mixes trees with roofs, so a strong green there means trees.
     chance = 0.94 * ramp(wood, 0.25, 0.7)
-    chance = np.maximum(chance, grass * ramp(green, 0.55, 0.8) * np.where(built > 0.15, 0.30, 0.05) * (1 - 0.9 * crop))
-    chance = np.maximum(chance, heath * 0.10 * (1 - crop))
+    # Single trees in the open belong to land that has woods. Where the land cover knows none far and wide, wind, cold or sheep keep it bare.
+    wooded = ramp(_around((cover == lc.TREE).astype(np.float32), int(500 / grid.spacing)), 0.005, 0.10)
+    chance = np.maximum(chance, grass * ramp(green, 0.55, 0.8) * np.where(built > 0.15, 0.30, 0.05 * wooded) * (1 - 0.9 * crop))
+    chance = np.maximum(chance, heath * 0.10 * (1 - crop) * wooded)
+    chance = chance * (1 - ramp(np.hypot(*np.gradient(height.astype(np.float32), grid.spacing)), 1.3, 2.2))  # nothing holds on to a wall of rock
     chance[closed] = 0
     keep = dice.uniform(0, 1, len(x)) < at(chance, x, y)
     x, y = x[keep], y[keep]

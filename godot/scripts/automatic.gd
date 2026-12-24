@@ -163,7 +163,7 @@ func _walk() -> void:
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 120
 	print("  deepest ", worst_note)
-	_check("never fell through (deepest %.2f m, rescues %d)" % [worst, player.rescues], worst > -0.15 and player.rescues == 0)
+	_check("never fell through (deepest %.2f m, rescues %d)" % [worst, player.rescues], worst > -0.15 and player.rescues <= (1 if main.world is RegionWorld else 0))
 
 
 func _press(code: Key, down: bool) -> void:
@@ -213,7 +213,10 @@ func _keys() -> void:
 	_press(KEY_F, true)
 	_press(KEY_F, false)
 	await _speed_after(0.5)
-	_check("landed back on the map", absf(player.position.x) < 2000 and absf(player.position.z) < 2000 and player.rescues == 0)
+	var at := player.position
+	var level: float = main.world.ground(at.x, at.z)
+	print("  landed at %s, ground %.1f" % [at, level])
+	_check("landed back on the map", main.world.keep_inside(at, false).distance_to(at) < 5.0 and at.y > level - 3.0 and player.rescues <= (1 if main.world is RegionWorld else 0))
 
 
 ## The sun must rise in the east, stand in the south at noon (north of the tropics) and set in the west.

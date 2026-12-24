@@ -8,6 +8,7 @@ var package: ScenePackage
 var terrain: Terrain3D
 var models: Models
 var lakes: Lakes
+var streams: Streams
 var trees: Trees
 var cover: GroundCover
 var backdrop: ShaderMaterial
@@ -27,6 +28,12 @@ func build(source: ScenePackage) -> bool:
 	lakes = Lakes.new()
 	add_child(lakes)
 	lakes.build(package)
+	if package.info.has("water"):
+		streams = Streams.new()
+		add_child(streams)
+		var picture := package.picture(package.info.ground.far_colour)
+		picture.generate_mipmaps()
+		streams.build(package, ImageTexture.create_from_image(far), ImageTexture.create_from_image(picture))
 	models = Models.new()
 	add_child(models)
 	models.build(package)
@@ -52,6 +59,8 @@ func follow(spot: Vector3, at_once := false) -> void:
 	models.solidify(spot, 1000 if at_once else 1)
 	trees.follow(spot, at_once)
 	trees.solidify(spot)
+	if streams != null:
+		streams.follow(spot)
 	if cover != null:
 		cover.follow(spot, ground(spot.x, spot.z))
 
@@ -61,7 +70,7 @@ func ground(x: float, z: float) -> float:
 	if absf(x) > edge or absf(z) > edge:
 		return _backdrop_height(x, z)
 	# get_height() snaps to the corner of a cell; this one follows the slope.
-	return maxf(terrain.data.get_surface_height(Vector3(x, 0, z)), lakes.floor_at(x, z) if lakes != null else -INF)
+	return maxf(maxf(terrain.data.get_surface_height(Vector3(x, 0, z)), lakes.floor_at(x, z) if lakes != null else -INF), wade(x, z))
 
 
 func _backdrop_height(x: float, z: float) -> float:
@@ -81,8 +90,8 @@ func keep_inside(spot: Vector3, flying: bool) -> Vector3:
 
 
 ## The lowest a walker sinks in water that has no floor of its own.
-func wade(_x: float, _z: float) -> float:
-	return -INF
+func wade(x: float, z: float) -> float:
+	return streams.wade(x, z) if streams != null else -INF
 
 
 func half_extent() -> float:

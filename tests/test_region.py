@@ -235,3 +235,25 @@ def test_squares_of_a_region_share_their_edges():
     (_, left), (_, right) = region.square(-2, 1), region.square(-1, 1)
     assert left.origin[0] + left.x()[192 + CELLS] == right.origin[0] + right.x()[192]
     assert left.origin[0] + left.x()[192] == -2 * SIDE and SPACING * CELLS == SIDE
+
+
+def test_an_outline_that_cannot_be_cut_does_not_stop_a_square(monkeypatch):
+    cut = shapely.constrained_delaunay_triangles
+    odd = shapely.box(20, 0, 30, 9)
+
+    def fussy(shapes):
+        if any(s.equals_exact(odd, 0) for s in np.atleast_1d(shapes)):
+            raise shapely.errors.GEOSException("Unable to find shell join index with interior join line")
+        return cut(shapes)
+
+    monkeypatch.setattr(town.shapely, "constrained_delaunay_triangles", fussy)
+    triangles, of = town._triangles(np.array([shapely.box(0, 0, 10, 8), odd]))
+    assert shapely.area(triangles[of == 0]).sum() == pytest.approx(80)
+    assert shapely.area(triangles[of == 1]).sum() == pytest.approx(90, rel=0.02)
+
+
+def test_buildings_under_the_ground_are_left_out():
+    under = [house(0, 0, 10, 10) | {"tags": {"building": "yes", "layer": "-1"}}, house(20, 0, 10, 10) | {"tags": {"building": "yes", "location": "underground"}}, house(40, 0, 10, 10)]
+    from worldgen.compose import buildings
+
+    assert len(buildings.outlines(under, 1000)) == 1

@@ -8,6 +8,8 @@ const PLANT_SIDE := 32.0
 const TUFTS := 8192
 const PLANTS := 1100
 const STONES := 220
+const CRAG_SIDE := 48.0
+const CRAGS := 420
 const BLADES := 4
 ## Per ground material: height of the grass, share of the places taken, ferns (above 0) or silvergrass (below 0), stones.
 const GROWS := {
@@ -21,6 +23,7 @@ var reach := 90.0
 var _terrain: Terrain3D
 var _layers: Array[Dictionary] = []
 var _last := Vector2.INF
+var _rock := -1
 
 
 func build(terrain: Terrain3D, materials: Array, warm: bool) -> void:
@@ -33,6 +36,15 @@ func build(terrain: Terrain3D, materials: Array, warm: bool) -> void:
 		plants.set_shader_parameter("wild", 1.0 if warm else 0.0)
 	var stones := _add("res://shaders/stones.gdshader", GRASS_SIDE, _pebbles(), 60.0)
 	stones.set_shader_parameter("grain", load("res://assets/terrain/rock_alb_ht.png"))
+	for i in materials.size():
+		if materials[i].key == "rock":
+			_rock = i
+	if _rock >= 0:
+		var crags := _add("res://shaders/crags.gdshader", CRAG_SIDE, _blocks(), 320.0)
+		crags.set_shader_parameter("rock", _rock)
+		crags.set_shader_parameter("grain", load("res://assets/terrain/rock_alb_ht.png"))
+		crags.set_shader_parameter("relief", load("res://assets/terrain/rock_nrm_rgh.png"))
+		_layers[-1].steep = {}
 	var grows := []
 	var paint := []
 	for i in 16:
@@ -61,6 +73,8 @@ func refresh() -> void:
 	if _terrain == null:
 		return
 	for layer in _layers:
+		if layer.has("steep"):
+			layer.steep.clear()
 		var rid: RID = layer.material.get_rid()
 		RenderingServer.material_set_param(rid, "_vertex_spacing", _terrain.vertex_spacing)
 		RenderingServer.material_set_param(rid, "_region_size", float(_terrain.region_size))
@@ -90,7 +104,7 @@ func follow(spot: Vector3, ground: float) -> void:
 			for column in range(-steps, steps + 1):
 				var cell := Vector2i(middle) + Vector2i(column, row)
 				var box := Rect2(Vector2(cell) * side, Vector2.ONE * side)
-				if flat.clamp(box.position, box.end).distance_to(flat) < distance:
+				if flat.clamp(box.position, box.end).distance_to(flat) < distance and (not layer.has("steep") or _is_steep(layer.steep, cell, side)):
 					wanted[cell] = true
 		var spare: Array[MeshInstance3D] = []
 		for cell: Vector2i in nodes.keys():
@@ -104,16 +118,41 @@ func follow(spot: Vector3, ground: float) -> void:
 				if node == null:
 					node = MeshInstance3D.new()
 					node.material_override = layer.material
-					node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if layer.has("steep") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					add_child(node)
 				nodes[cell] = node
 				node.position = Vector3(cell.x * side, 0, cell.y * side)
 			var level := _terrain.data.get_height(Vector3((cell.x + 0.5) * side, 0, (cell.y + 0.5) * side))
 			node.custom_aabb = AABB(Vector3(-1, (level if not is_nan(level) else 0.0) - side * 1.5, -1), Vector3(side + 2, side * 3.0, side + 2))
+			if layer.has("steep"):
+				var span: Vector2 = layer.steep[cell]
+				node.custom_aabb = AABB(Vector3(-4, span.x - 6.0, -4), Vector3(side + 8, span.y - span.x + 12.0, side + 8))
 			var centre := Vector2(cell) * side + Vector2.ONE * side / 2.0
-			node.mesh = layer.mesh[_level(maxf(0.0, centre.distance_to(flat) - side * 0.71))] if layer.mesh is Array else layer.mesh
+			var gap := maxf(0.0, centre.distance_to(flat) - side * 0.71)
+			node.mesh = layer.mesh if layer.mesh is not Array else layer.mesh[int(gap > 40.0)] if layer.has("steep") else layer.mesh[_level(gap)]
 		for node in spare:
 			node.queue_free()
+
+
+## Whether a patch holds a wall of rock. Remembers its lowest and highest ground, or nothing.
+func _is_steep(known: Dictionary, cell: Vector2i, side: float) -> bool:
+	if not known.has(cell):
+		var span := Vector2(INF, -INF)
+		var found := false
+		var levels := PackedFloat32Array()
+		var n := int(side / 6.0) + 1
+		for i in n * n:
+			var place := Vector3((cell.x + float(i % n) / (n - 1)) * side, 0, (cell.y + float(i / n) / (n - 1)) * side)
+			var level := _terrain.data.get_height(place)
+			levels.append(level)
+			if is_nan(level):
+				continue
+			span = Vector2(minf(span.x, level), maxf(span.y, level))
+			for other: int in ([i - 1] if i % n > 0 else []) + ([i - n] if i >= n else []):
+				if absf(level - levels[other]) > 4.4 and (_terrain.data.get_control_base_id(place) == _rock or _terrain.data.get_control_overlay_id(place) == _rock):
+					found = true
+		known[cell] = span if found else null
+	return known[cell] != null
 
 
 static func _level(away: float) -> int:
@@ -199,13 +238,24 @@ static func _crosses() -> ArrayMesh:
 
 
 static func _pebbles() -> ArrayMesh:
-	if _meshes.has("pebbles"):
-		return _meshes.pebbles
+	if not _meshes.has("pebbles"):
+		_meshes.pebbles = _stones(STONES, 7, 4, 9)
+	return _meshes.pebbles
+
+
+## Large blocks, near and further away.
+static func _blocks() -> Array:
+	if not _meshes.has("blocks"):
+		_meshes.blocks = [_stones(CRAGS, 16, 9, 12), _stones(CRAGS, 8, 4, 12)]
+	return _meshes.blocks
+
+
+static func _stones(count: int, around: int, rings: int, faces: int) -> ArrayMesh:
 	var ball := SphereMesh.new()
 	ball.radius = 0.5
 	ball.height = 1.0
-	ball.radial_segments = 7
-	ball.rings = 4
+	ball.radial_segments = around
+	ball.rings = rings
 	var round_points: PackedVector3Array = ball.get_mesh_arrays()[Mesh.ARRAY_VERTEX]
 	var round_order: PackedInt32Array = ball.get_mesh_arrays()[Mesh.ARRAY_INDEX]
 	var dice := RandomNumberGenerator.new()
@@ -214,7 +264,7 @@ static func _pebbles() -> ArrayMesh:
 	for i in 6:
 		# Cut flat faces into the ball, which makes it look broken instead of worn.
 		var cuts: Array[Plane] = []
-		for k in 9:
+		for k in faces:
 			cuts.append(Plane(Vector3(dice.randfn(), dice.randfn(), dice.randfn()).normalized(), dice.randf_range(0.27, 0.42)))
 		var shape := round_points.duplicate()
 		for k in shape.size():
@@ -227,7 +277,7 @@ static func _pebbles() -> ArrayMesh:
 	var normals := PackedVector3Array()
 	var numbers := PackedVector2Array()
 	var order := PackedInt32Array()
-	for stone in STONES:
+	for stone in count:
 		var shape := shapes[stone % 6]
 		for k in range(0, round_order.size(), 3):
 			var a := shape[round_order[k]]
@@ -241,5 +291,4 @@ static func _pebbles() -> ArrayMesh:
 				points.append(corner)
 				normals.append(normal.normalized())
 				numbers.append(Vector2(stone, stone % 6))
-	_meshes.pebbles = _pack(points, PackedVector2Array(), numbers, normals, order)
-	return _meshes.pebbles
+	return _pack(points, PackedVector2Array(), numbers, normals, order)

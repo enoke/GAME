@@ -146,6 +146,14 @@ class Builder:
         gx, gy = np.meshgrid(grid.x() + grid.origin[0], grid.y() + grid.origin[1])
         urban = terrain.sample(self.plan["town"], self.wide, gx, gy)
         share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban)
+        if land["sea"].any():  # what the tide covers is wet sand and mud, without grass
+            shore = ndimage.binary_dilation(land["sea"][::8, ::8], iterations=100)
+            shore = np.repeat(np.repeat(shore, 8, 0), 8, 1)[:grid.size, :grid.size]
+            flat = shore * np.clip((1.3 - land["near"]) / 0.5, 0, 1) * np.isin(cover, (landcover.BARE, landcover.WETLAND, landcover.WATER, landcover.GRASS))
+            loose = [ground.INDEX[k] for k in ("grass", "moss", "soil", "gravel", "scree", "forest")]
+            moved = share[loose].sum(0) * flat
+            share[loose] *= 1 - flat
+            share[ground.INDEX["sand"]] += moved
         return share, reflect, mapped, others, urban
 
     def sample(self, column: int, row: int) -> tuple:

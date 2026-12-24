@@ -16,7 +16,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .. import landmarks
-from ..compose import buildings, ground, package, terrain
+from ..compose import buildings, ground, package, terrain, town
 from ..geo import Grid
 from ..materials import MATERIALS
 from ..sources import elevation_taiwan, houses_taiwan, landcover, osm
@@ -128,7 +128,7 @@ def _landmark(name: str) -> dict | None:
         mask = buildings.obstacles(model, at(gx, gy).astype(np.float32), grid, 2.0)
         np.savez_compressed(region.work / "ground" / f"{name}_solid.npz", mask=mask, column=round(x / SPACING) - size // 2, row=round(-y / SPACING) - size // 2)
         known = [frame.to_local(*p) for p in module.VIEW] if hasattr(module, "VIEW") else None
-        found = viewpoint(mask, grid, features, (low, high), known)
+        found = viewpoint(mask, grid, features, (low, high), known, _houses(frame, grid, features, mask))
         if found:
             entry["view"] = [round(float(v), 1) for v in np.asarray(found) + (x, y, x, y)]
         entry["sources"] = module.SOURCES
@@ -137,9 +137,21 @@ def _landmark(name: str) -> dict | None:
         return {"name": module.NAME, "key": name, "error": f"{type(error).__name__}: {error}"}
 
 
-def viewpoint(mask: np.ndarray, grid: Grid, features: list[dict], bounds, known=None) -> tuple | None:
+def _houses(frame, grid: Grid, features: list[dict], solid: np.ndarray) -> np.ndarray:
+    """Where ordinary houses stand around a landmark. Those in its place make way for it."""
+    houses = [f for f in features if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 2]
+    if houses_taiwan.covers(frame.lat, frame.lon):
+        houses += houses_taiwan.features(frame, grid.half)
+    near = ndimage.binary_dilation(solid, iterations=2)
+    inside = lambda f: near[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(*np.asarray(f["points"], float)[:, :2].T))].mean() > 0.4
+    return town.outlines_mask([f for f in houses if not inside(f)], grid, 0)
+
+
+def viewpoint(mask: np.ndarray, grid: Grid, features: list[dict], bounds, known=None, houses: np.ndarray | None = None) -> tuple | None:
     """Where to stand for a sight and what to look at, (x, y, x, y): the free place closest to the known one, or one on a road at a good distance."""
     free = ~ndimage.binary_dilation(mask, iterations=1)
+    if houses is not None:
+        free &= ~ndimage.binary_dilation(houses, iterations=1)
     if known:
         spot, sight = known
         if np.abs(spot).max() < grid.half:
@@ -164,9 +176,14 @@ def viewpoint(mask: np.ndarray, grid: Grid, features: list[dict], bounds, known=
             line = np.asarray(item["points"], float)[:, :2]
             for a, b in zip(line, line[1:]):
                 spots = a + (b - a) * np.linspace(0, 1, max(2, int(np.hypot(*(b - a)) / 6)))[:, None]
-                away, _ = tree.query(spots)
+                away, closest = tree.query(spots)
                 score = np.abs(away - wanted) + 0.15 * np.hypot(*(spots - middle).T)
                 score[away < 5] += 500
+                if houses is not None:  # nothing may stand in the way
+                    way = spots[:, None] + (solid[closest] - spots)[:, None] * np.linspace(0, 0.95, 24)[None, :, None]
+                    cells = tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(way[..., 0], way[..., 1]))
+                    score += 60 * houses[cells].any(1)
+                    score[~free[cells[0][:, 0], cells[1][:, 0]]] += 500
                 i = int(score.argmin())
                 if best is None or score[i] < best[0]:
                     best = float(score[i]), spots[i]
@@ -215,7 +232,8 @@ def build(name: str, areas: list[str], only: list[str] | None = None, squares: l
         region = Region.create(name, areas)
     wanted = squares or list(dict.fromkeys(s for area in only or region.areas for s in region.squares(area)))
     done = lambda s: (region.work / "squares" / f"{s[0]}_{s[1]}.json").exists()
-    todo = [s for s in wanted if force or squares or not done(s)]
+    stale = _changed(region)
+    todo = [s for s in wanted if force or squares or s in stale or not done(s)]
     say(f"[1/5] data for {len(todo)} squares of {SIDE / 1000:.3f} km")
     sources.download(region, log)
     sources.houses(region, todo, log)
@@ -246,10 +264,15 @@ def build(name: str, areas: list[str], only: list[str] | None = None, squares: l
         say("[3/5] landmarks")
         entries = _landmarks(region, pool, todo, force, say)
         say(f"[4/5] {len(todo)} squares")
-        waiting, finished = [pool.submit(_dress, s) for s in todo], 0
+        waiting, finished, broken = {pool.submit(_dress, s): s for s in todo}, 0, []
         for job in as_completed(waiting):
-            entry = job.result()
             finished += 1
+            try:
+                entry = job.result()
+            except Exception as error:  # the others are still worth having; this one is tried again next time
+                broken.append(waiting[job])
+                say(f"      square {waiting[job]} failed: {type(error).__name__}: {error}")
+                continue
             for message in entry["messages"]:
                 log(message)
             if finished % 10 == 0 or finished == len(todo):
@@ -257,8 +280,22 @@ def build(name: str, areas: list[str], only: list[str] | None = None, squares: l
     say("[5/5] the view into the distance")
     distance(region, log)
     describe(region, entries)
-    say(f"ready: {region.folder}")
+    say(f"ready: {region.folder}" + (f", but {len(broken)} squares failed: {broken}" if broken else ""))
     return region.folder
+
+
+def _reached(region: Region, module) -> set:
+    """The squares that a landmark touches."""
+    x, y = region.frame.to_local(*module.POSITION)
+    reach = getattr(module, "REACH", REACH)
+    return {(c, r) for c in range(int(np.floor((x - reach) / SIDE)), int(np.floor((x + reach) / SIDE)) + 1) for r in range(int(np.floor((-y - reach) / SIDE)), int(np.floor((-y + reach) / SIDE)) + 1)}
+
+
+def _changed(region: Region) -> set:
+    """Squares with a landmark that is new or was worked on since they were built."""
+    path = region.work / "landmarks.json"
+    ready = {e["key"]: e.get("stamp") for e in json.loads(path.read_text("utf-8"))} if path.exists() else {}
+    return {s for m in landmarks.everything() if ready.get(m.__name__.rsplit(".", 1)[-1]) != _stamp(m) for s in _reached(region, m)}
 
 
 def _landmarks(region: Region, pool, todo: list, force: bool, say) -> list[dict]:

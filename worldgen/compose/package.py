@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
@@ -21,7 +22,7 @@ from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import bare_earth, bridges, buildings, drainage, ground, guess, lakes, planting, report, terrain
+from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, terrain, water
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -122,6 +123,9 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         found["cover"][lake["near"]] = landcover.WATER
         found["far_cover"][lake["far"]] = landcover.WATER
         wet |= lake["near"]
+    near, running = run_water(found["map"], near, near_grid, far, far_grid, wet, data.resolution, log)
+    if running:
+        wet |= running["wet"]
     near = terrain.lay_paths(near, near_grid, found["map"], wet)
     for landmark in famous:
         if hasattr(landmark, "site"):
@@ -138,6 +142,8 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     wet_level = np.where(near <= SEA_FLOOR, 0.0, -np.inf) if sea else np.full(near.shape, -np.inf)
     for lake in waters:
         wet_level[lake["near"]] = lake["level"]
+    if running:
+        wet_level = np.where(running["wet"], running["level"], wet_level)
     views = [m.VIEW for m in built if hasattr(m, "VIEW")]
     spawn = terrain.view_spawn(near, near_grid, *(frame.to_local(*p) for p in views[0]), blocked) if views else None
     spawn = spawn or lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked)
@@ -150,6 +156,8 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
     table = ground.under_trees(table)
     local = ground.colours(share, reflect, table)
+    if running:
+        local = local * moisten(running, near_grid)[..., None]
 
     log("[4/4] writing scene package")
     folder = scenes_dir / slug(place.name)
@@ -162,6 +170,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     ground.control_map(share).astype("<u4").tofile(folder / "control.u32")
     Image.fromarray(ground.tint(local, share, table, near_grid), "RGBA").save(folder / "tint.png", compress_level=3)
     Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
+    flowing = write_water(folder, running, near, near_grid, log) if running else None
     models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
     trees = planting.scatter(near, near_grid, share, found["cover"], found["satellite"], found["map"], walled, place.lat, chosen_trees(famous, frame, found["map"], log))
@@ -191,12 +200,85 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }
+    if flowing:
+        scene["water"] = flowing
     write_credits(folder / "credits.csv", data.credits, origin, plants, seen, famous)
     write_preview(folder / "preview.png", near, near_grid, far, far_grid, spawn)
     report.write(folder / "report.html", scene, seen, plants, ground_picture(near, near_grid, share, local))
     # Written last: its presence means the package is complete.
     (folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), "utf-8")
     return folder
+
+
+def run_water(features: list[dict], near: np.ndarray, grid: Grid, far: np.ndarray, far_grid: Grid, still: np.ndarray, resolution: float, log) -> tuple[np.ndarray, dict | None]:
+    """Cut the beds of rivers and brooks and raise the walls of waterfalls. still: lakes, which have been dug already."""
+    def height(x, y):  # rivers come from beyond the detailed ground
+        inside = np.maximum(np.abs(x), np.abs(y)) < grid.half - 4
+        return np.where(inside, terrain.sample(near, grid, x, y), terrain.sample(far, far_grid, x, y))
+
+    try:
+        whole = water.plan(features, height, fall=True)
+    except Exception as error:
+        log(f"      running water left out: {type(error).__name__}: {error}")
+        return near, None
+    whole["still"] = []
+    whole["wide"] = [s for s in whole["wide"] if not (still.any() and _share(s, still, grid) > 0.5)]
+    local = water.Local(whole, grid)
+    if not local.lines and not local.wide:
+        return near, None
+    fresh, level, wet = water.apply(local, near, grid, None, cut=resolution > 5)
+    # The seam to the distant ground stays as it is, and so do the lakes.
+    row = np.minimum(np.arange(grid.size), np.arange(grid.size)[::-1])
+    edge = np.clip(np.minimum(row[:, None], row[None]) * grid.spacing / 40.0, 0, 1)
+    keep = ndimage.binary_dilation(still, iterations=2) if still.any() else still
+    fresh = np.where(keep, near, near + (fresh - near) * edge).astype(near.dtype)
+    wet = wet & ~keep & (level > fresh + 0.03)
+    if local.falls:
+        log("      waterfalls: " + ", ".join(f"{f['name'] or '?'} {f['top'] - f['foot']:.0f} m" for f in local.falls[:6]))
+    return fresh, {"local": local, "level": np.where(wet, level, water.DRY).astype(np.float32), "wet": wet}
+
+
+def _share(shape, mask: np.ndarray, grid: Grid) -> float:
+    inside = water._mask(shape, grid)
+    return float(mask[inside].mean()) if inside.any() else 0.0
+
+
+def moisten(running: dict, grid: Grid) -> np.ndarray:
+    """Wet stones are darker: along the water and where a waterfall throws its spray."""
+    away = ndimage.distance_transform_edt(~running["wet"]) * grid.spacing if running["wet"].any() else np.full(running["wet"].shape, 1e3)
+    damp = 0.38 * np.exp(-((away / 4.0) ** 2))
+    x, y = grid.x(), grid.y()
+    for fall in running["local"].falls:
+        drop = fall["top"] - fall["foot"]
+        middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
+        damp = np.maximum(damp, 0.42 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
+    return (1 - damp).astype(np.float32)
+
+
+def write_water(folder: Path, running: dict, near: np.ndarray, grid: Grid, log) -> dict:
+    """Sheets of water, curtains of the waterfalls, the level to wade in and the courses that can be heard."""
+    from ..region import files
+
+    local, level, wet = running["local"], running["level"], running["wet"]
+    everything = (slice(0, grid.size),) * 2
+    sections, notes = {}, []
+    if (sheet := water.surface(local, level, wet, None, grid, everything, near)):
+        sections |= {f"water.{k}": v for k, v in sheet.items()}
+    if local.falls and (curtains := falls.sheets(local.falls, lambda x, y: terrain.sample(near, grid, x, y), shapely.union_all(local.wide) if local.wide else None)):
+        sections |= {f"fall.{k}": v for k, v in curtains[0].items()}
+        notes = curtains[1]
+    n = grid.size // 4
+    sections["level"] = level.reshape(n, 4, n, 4).max((1, 3)).astype("<f4")
+    places = []
+    for course in local.lines:
+        path, top = course["path"][::2], course["level"][::2]
+        fall = np.clip(-np.gradient(top) / 20 / 0.12, 0, 1) if len(top) > 1 else np.zeros(len(top))
+        inside = (np.abs(path) < grid.half).all(1)
+        places.append(np.column_stack([path[:, 0], top, -path[:, 1], np.clip(0.25 + fall, 0, 1), fall * 0, fall * 0])[inside])
+    if places and sum(map(len, places)):
+        sections["course"] = np.concatenate(places).astype("<f4")
+    files.write(folder / "water.land", sections, {"kind": "water"})
+    return {"file": "water.land", "falls": notes}
 
 
 def build_landmarks(famous: list, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], log) -> dict:
@@ -268,6 +350,8 @@ def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, 
         log(f"      {count} bridges, {decks.triangles:,} triangles")
     for landmark, model in built.items():
         key = landmark.__name__.rsplit(".", 1)[-1]
+        if not model.triangles:  # it only corrects the map
+            continue
         try:
             model.write(target / f"{key}.glb")
             entry = {"name": landmark.NAME, "file": f"models/{key}.glb", "triangles": model.triangles, "floodlight": getattr(landmark, "FLOODLIGHT", 0.0)}

@@ -8,7 +8,8 @@ from worldgen.compose.terrain import sample
 from worldgen.config import SCENES_DIR
 from worldgen.geo import Grid
 
-SCENES = sorted(p.parent for p in SCENES_DIR.glob("*/scene.json"))
+# Regions consist of squares and have checks of their own.
+SCENES = sorted(p.parent for p in SCENES_DIR.glob("*/scene.json") if "near" in json.loads(p.read_text("utf-8")))
 
 
 def load(folder, layer):
