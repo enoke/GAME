@@ -65,7 +65,7 @@ func _walk() -> void:
 	var spawn: Dictionary = main.world.package.info.spawn
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	Engine.time_scale = 4.0
-	Engine.physics_ticks_per_second = 240
+	Engine.physics_ticks_per_second = 360
 	Engine.max_physics_steps_per_frame = 32
 	player.rescues = 0
 	var worst := 0.0
@@ -75,7 +75,7 @@ func _walk() -> void:
 	for goal: Vector2 in [start * 0.5, start + away, start + away.rotated(1.2), start]:
 		player.walk_to = goal
 		var here := Vector2.ZERO
-		for i in 240 * 60:
+		for i in 360 * 60:
 			await get_tree().physics_frame
 			var spot := player.position
 			var depth: float = spot.y - main.world.ground(spot.x, spot.z)
@@ -92,9 +92,59 @@ func _walk() -> void:
 		_check("walked to (%d, %d), stopped %.1f m away" % [goal.x, goal.y, here.distance_to(goal)], here.distance_to(goal) < 4.0)
 	player.walk_to = null
 	Engine.time_scale = 1.0
-	Engine.physics_ticks_per_second = 60
+	Engine.physics_ticks_per_second = 120
 	print("  deepest ", worst_note)
 	_check("never fell through (deepest %.2f m, rescues %d)" % [worst, player.rescues], worst > -0.15 and player.rescues == 0)
+
+
+func _press(code: Key, down: bool) -> void:
+	var key := InputEventKey.new()
+	key.physical_keycode = code
+	key.keycode = code
+	key.pressed = down
+	Input.parse_input_event(key)
+
+
+func _speed_after(seconds: float) -> float:
+	for i in int(seconds * 120):
+		await get_tree().physics_frame
+	return main.player.speed
+
+
+## Presses real key events, so a broken key shows up here.
+func _keys() -> void:
+	var player: Player = main.player
+	var spawn: Dictionary = main.world.package.info.spawn
+	player.place(spawn.x, -spawn.y, spawn.heading + 180.0)
+	_press(KEY_W, true)
+	var walk := await _speed_after(0.8)
+	_press(KEY_SHIFT, true)
+	var run := await _speed_after(0.8)
+	_press(KEY_SHIFT, false)
+	_press(KEY_W, false)
+	await _speed_after(0.5)
+	for down: bool in [true, false, true]:
+		_press(KEY_W, down)
+		await _speed_after(0.05)
+	var tapped := await _speed_after(0.8)
+	_press(KEY_F, true)
+	_press(KEY_SPACE, true)
+	var fly := await _speed_after(1.0)
+	_press(KEY_SPACE, false)
+	_press(KEY_SHIFT, true)
+	var fast := await _speed_after(1.0)
+	print("  walk %.1f, Shift %.1f, double tap %.1f, fly %.0f, fast fly %.0f m/s" % [walk, run, tapped, fly, fast])
+	_check("speeds", walk > 2 and run > 9 and tapped > 9 and fly > 90 and fast > 550)
+	for i in 120 * 6:
+		await get_tree().physics_frame
+	var out := maxf(absf(player.position.x), absf(player.position.z))
+	_check("flew %.1f km out, above the ground" % (out / 1000), out > 3000 and player.position.y >= main.world.ground(player.position.x, player.position.z))
+	for code: Key in [KEY_SHIFT, KEY_W, KEY_F]:
+		_press(code, false)
+	_press(KEY_F, true)
+	_press(KEY_F, false)
+	await _speed_after(0.5)
+	_check("landed back on the map", absf(player.position.x) < 2000 and absf(player.position.z) < 2000 and player.rescues == 0)
 
 
 func _bench() -> void:

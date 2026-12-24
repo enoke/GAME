@@ -9,7 +9,8 @@
 | 按鍵 | 動作 |
 |---|---|
 | W A S D | 走 |
-| Shift | 跑 |
+| Shift，或連按兩下 W | 跑（飛行時為快速飛行） |
+| 滑鼠滾輪 | 調整速度，0.25 到 8 倍 |
 | Space | 跳（飛行時上升） |
 | F | 切換飛行，Ctrl 下降 |
 | Tab | 換到另一個已生成的地點 |
@@ -29,6 +30,6 @@
 - `worldgen/`：下載資料並產生場景包，放在 `data/scenes/<地點>/`
 - `godot/`：讀取場景包的 Godot 4.8 專案，地形用 Terrain3D 1.1
 - `tests/`：`.venv\Scripts\python -m pytest`
-- 畫面與走路測試：`tools\godot\Godot_v4.8-stable_win64_console.exe --path godot -- --automatic --scene=skogafoss --out=<資料夾> --tasks=bench,shots,walk`
+- 畫面與走路測試：`tools\godot\Godot_v4.8-stable_win64_console.exe --path godot -- --automatic --scene=skogafoss --out=<資料夾> --tasks=bench,shots,walk,keys`
 
 資料來源與授權記錄在每個場景包的 `credits.csv`。

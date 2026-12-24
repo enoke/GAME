@@ -6,6 +6,7 @@ const BACKDROP_CHUNKS := 8
 
 var package: ScenePackage
 var terrain: Terrain3D
+var _far: Image
 
 
 func build(source: ScenePackage) -> bool:
@@ -22,12 +23,29 @@ func build(source: ScenePackage) -> bool:
 
 
 func ground(x: float, z: float) -> float:
+	var edge := half_extent() - 4.0
+	if absf(x) > edge or absf(z) > edge:
+		return _backdrop_height(x, z)
 	# get_height() snaps to the corner of a cell; this one follows the slope.
 	return terrain.data.get_surface_height(Vector3(x, 0, z))
 
 
+func _backdrop_height(x: float, z: float) -> float:
+	var side := int(package.info.far.size)
+	var at := Vector2(x, z) / float(package.info.far.spacing) + Vector2.ONE * (side / 2)
+	var cell := Vector2i(at.floor()).clampi(0, side - 2)
+	var part := at - Vector2(cell)
+	var top := lerpf(_far.get_pixel(cell.x, cell.y).r, _far.get_pixel(cell.x + 1, cell.y).r, part.x)
+	var bottom := lerpf(_far.get_pixel(cell.x, cell.y + 1).r, _far.get_pixel(cell.x + 1, cell.y + 1).r, part.x)
+	return maxf(lerpf(top, bottom, part.y), 0.0 if package.info.get("sea", false) else -INF)
+
+
 func half_extent() -> float:
 	return package.info.near.size * package.info.near.spacing / 2.0
+
+
+func backdrop_extent() -> float:
+	return (package.info.far.size - 1) * package.info.far.spacing / 2.0
 
 
 func _build_terrain(near: Image) -> void:
@@ -62,6 +80,7 @@ func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureA
 
 
 func _build_backdrop(far: Image) -> void:
+	_far = far
 	var side := int(package.info.far.size)
 	var spacing := float(package.info.far.spacing)
 	var material := ShaderMaterial.new()

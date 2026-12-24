@@ -152,5 +152,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(_delta: float) -> void:
 	if world != null and player.world != null:
-		status.text = "%d fps   海拔 %d m   %s\nWASD 走  Shift 跑  Space 跳  F 飛行  Tab 換地點  Esc 離開" % [
-			Engine.get_frames_per_second(), int(player.position.y), "飛行" if player.flying else "步行"]
+		var mode := ("快速飛行" if player.running else "飛行") if player.flying else ("跑步" if player.running else "步行")
+		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
+			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace]
