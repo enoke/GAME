@@ -21,7 +21,7 @@ from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import buildings, drainage, ground, guess, lakes, report, terrain
+from . import bare_earth, buildings, drainage, ground, guess, lakes, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -93,10 +93,15 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     log(f"      {data.source}, datum shift {data.datum_shift:.1f} m, filled {data.filled:.1%}")
 
     log("[2/4] composing terrain")
+    if data.resolution >= 30 and "cover" in found:
+        data.near = bare_earth.bare_ground(data.near, near_grid, found["cover"], found.get("map", ()))
     # Lakes are recognised by their level surface, so look before relief is added; dig before the seam is closed.
     waters = lakes.find(data.near, near_grid, found.get("cover"), data.far, far_grid, found.get("far_cover"), found.get("map", ()),
                         found.get("satellite"), found.get("far_satellite"), place.name if "water" in place.kind else "")
-    far = lakes.carve(data.far, far_grid, waters)
+    still = data.far == 0
+    for lake in waters:
+        still |= lake["far"]
+    far = lakes.carve(terrain.settle(data.far, far_grid, data.near, near_grid, still), far_grid, waters)
     near = terrain.blend_edges(lakes.carve(terrain.roughen(data.near, near_grid, data.resolution), near_grid, waters), near_grid, far, far_grid, BLEND_WIDTH)
     # Copernicus stores open sea as exactly zero. Lower it so the water plane covers it.
     sea = float((data.far == 0).mean()) > 0.002

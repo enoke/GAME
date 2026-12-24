@@ -66,3 +66,26 @@ def test_level_site_and_backdrop():
     far = np.full((65, 65), 40.0, np.float32)
     tucked = terrain.tuck_under(far, far_grid, FLAT, GRID)
     assert tucked[32, 32] == 10 and tucked[0, 0] == 40
+
+
+def test_houses_and_tree_tops_are_taken_off_but_the_hill_stays():
+    from worldgen.compose.bare_earth import bare_ground
+
+    x, y = np.meshgrid(GRID.x(), GRID.y())
+    hill = (40 * np.exp(-(x ** 2 + y ** 2) / (2 * 350 ** 2)) + 100).astype(np.float32)
+    houses = ((x % 60 < 30) & (y % 60 < 34) & (np.abs(x) < 500) & (np.abs(y) < 500)).astype(np.float32) * 14
+    cover = np.where((np.abs(x) < 500) & (np.abs(y) < 500), 50, 30).astype(np.uint8)
+    done = bare_ground(hill + houses, GRID, cover)
+    town = cover == 50
+    assert np.abs(np.mean((done - hill)[town])) < 2.5 and np.mean((hill + houses - hill)[town]) > 3.5
+    assert np.abs(done - hill)[np.hypot(x, y) > 850].max() < 0.5
+
+
+def test_backdrop_meets_the_terrain_at_its_border():
+    far_grid = Grid(129, 60.0)
+    far = np.full((129, 129), 22.0, np.float32)
+    fixed = np.zeros(far.shape, bool)
+    fixed[64, 100] = True
+    done = terrain.settle(far, far_grid, FLAT, GRID, fixed)
+    border = int(64 + GRID.half / 60)
+    assert done[64, border] == pytest.approx(10, abs=0.8) and done[64, 128] == pytest.approx(22, abs=0.5) and done[64, 100] == 22

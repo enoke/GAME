@@ -116,6 +116,26 @@ def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray
     return result.astype(np.float32)
 
 
+def settle(far: np.ndarray, far_grid: Grid, near: np.ndarray, near_grid: Grid, fixed: np.ndarray, reach: float = 1800) -> np.ndarray:
+    """Bring the backdrop to the level of the detailed terrain around their common border.
+
+    The backdrop shows tree tops and roofs, the terrain may show the ground. fixed marks water, which keeps its height.
+    """
+    gx, gy = np.meshgrid(far_grid.x(), far_grid.y())
+    out = np.maximum(np.abs(gx), np.abs(gy)) - near_grid.half
+    known = (out < -far_grid.spacing) & (out > -700) & ~fixed
+    if known.sum() < 50:
+        return far
+    middle = ndimage.uniform_filter(near, max(1, int(far_grid.spacing / near_grid.spacing)))
+    gap = np.zeros_like(far)
+    gap[known] = np.clip(sample(middle, near_grid, gx[known], gy[known]) - far[known], -40, 40)
+    weight = ndimage.gaussian_filter(known.astype(np.float32), 5)
+    gap = ndimage.gaussian_filter(gap, 5) / np.maximum(weight, 1e-4)
+    row, col = ndimage.distance_transform_edt(weight < 0.02, return_distances=False, return_indices=True)
+    t = np.clip(1 - np.maximum(out, 0) / reach, 0, 1)
+    return np.where(fixed, far, far + ndimage.gaussian_filter(gap[row, col], 3) * t * t * (3 - 2 * t)).astype(np.float32)
+
+
 def tuck_under(far: np.ndarray, far_grid: Grid, near: np.ndarray, near_grid: Grid) -> np.ndarray:
     """Lower the backdrop below the detailed terrain, or tree tops in it would stick out of the ground."""
     result = far.copy()
