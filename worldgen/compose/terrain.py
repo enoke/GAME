@@ -213,14 +213,23 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
 
 
 def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:
-    """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order."""
+    """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order. "only": "cut" lowers it and never fills."""
     result = height.copy()
     for site in sites:
-        sheet = Image.new("L", (grid.size, grid.size))
-        ImageDraw.Draw(sheet).polygon([(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in site["ring"])], fill=1)
+        spots = np.array([grid.index(x, y) for x, y in site["ring"]], float)
+        reach = int(site.get("fade", 0.0) / grid.spacing) + 3  # nothing changes beyond the fade
+        (r0, c0), (r1, c1) = (np.clip(v, 0, grid.size).astype(int) for v in (spots.min(0) - reach, spots.max(0) + reach + 1))
+        if r1 <= r0 or c1 <= c0:
+            continue
+        sheet = Image.new("L", (int(c1 - c0), int(r1 - r0)))
+        ImageDraw.Draw(sheet).polygon([(float(c - c0), float(r - r0)) for r, c in spots], fill=1)
+        if sheet.getbbox() is None:
+            continue
         away = ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing
         t = np.clip(1 - away / max(site.get("fade", 0.0), 1e-6), 0, 1)
-        result += (site["height"] - result) * (t * t * (3 - 2 * t))
+        part = result[r0:r1, c0:c1]
+        change = site["height"] - part
+        part += (np.minimum(change, 0) if site.get("only") == "cut" else change) * (t * t * (3 - 2 * t))
     return result.astype(np.float32)
 
 

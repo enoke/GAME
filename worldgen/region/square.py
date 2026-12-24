@@ -148,6 +148,7 @@ class Builder:
         urban = terrain.sample(self.plan["town"], self.wide, gx, gy)
         share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban)
         falls.bare(share, land["near"], grid, land["water"].falls)
+        ground.bed(share, land["wet"] & ~land["sea"])
         if land["sea"].any():  # what the tide covers is wet sand and mud, without grass
             shore = ndimage.binary_dilation(land["sea"][::8, ::8], iterations=100)
             shore = np.repeat(np.repeat(shore, 8, 0), 8, 1)[:grid.size, :grid.size]

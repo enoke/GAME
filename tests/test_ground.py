@@ -179,3 +179,12 @@ def test_every_material_has_a_colour_in_the_report():
     from worldgen.compose.package import CHART
 
     assert len(CHART) == len(MATERIALS)
+
+
+def test_stones_lie_under_water():
+    share = np.zeros((ground.COUNT, 32, 32), np.float32)
+    share[INDEX["forest"]] = 1
+    wet = np.zeros((32, 32), bool)
+    wet[10:20, 10:20] = True
+    ground.bed(share, wet)
+    assert np.allclose(share.sum(0), 1) and share[INDEX["gravel"], 15, 15] > 0.95 and share[INDEX["forest"], 2, 2] == 1

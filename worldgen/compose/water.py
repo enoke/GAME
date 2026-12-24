@@ -314,7 +314,9 @@ def apply(local: Local, height: np.ndarray, grid: Grid, sea: np.ndarray | None =
         elif mask.any():
             _dig(height, level, wet, mask, float(np.percentile(height[mask], 25)) - 0.3, 1.5, 0.12, spacing)
     for pool in sorted(local.still, key=lambda p: -p["shape"].area):
-        _dig(height, level, wet, _mask(pool["shape"], grid), pool["level"], pool["deepest"], 0.16, spacing)
+        spot = pool["shape"].centroid
+        walled = any(np.hypot(spot.x - f["x"], spot.y - f["y"]) < f["radius"] for f in local.falls)  # the wall behind the pool stays upright
+        _dig(height, level, wet, _mask(pool["shape"], grid), pool["level"], pool["deepest"], 0.16, spacing, cut=not walled)
     if sea is not None and sea.any():
         away = ndimage.distance_transform_edt(np.pad(sea, 100, mode="edge"))[100:-100, 100:-100] * spacing
         away = ndimage.gaussian_filter(away.astype(np.float32), 2)

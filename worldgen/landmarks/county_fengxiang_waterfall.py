@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 from shapely.geometry import LineString, Polygon
 
-from ..compose import water
+from ..compose import falls, water
 from ..mesh import Mesh
 from . import _county_mountains as M
 from . import _county_south as S
@@ -27,7 +27,7 @@ SOURCES = [
 ]
 AHEAD = np.array([0.994, -0.11])  # the way the water runs
 BRINK = np.array([16.6, -2.7])  # the middle of the fall, in metres from POSITION
-NODE = np.array([14.7, -6.0])  # where the map has the fall
+LEDGE, DROP = 293.0, 7.8  # the water comes out right under the bridge
 POOL = 285.6  # height of the pool, where the survey has the foot of the fall
 ROAD = [(11.4, 15.5), (9.6, -13.5)]  # the ends of the road bridge
 LOOKOUT = [(27.0, -52.0), (36.5, -31.0), (46.0, -11.5), (52.5, -3.5), (62.0, 3.5)]
@@ -174,7 +174,9 @@ def amend(features: list[dict]) -> None:
         return
     origin = np.asarray(fall["points"], float)[0, :2]
     features += [{"kind": kind, "type": sort, "shape": "area", "tags": {kind: sort, "landmark": KEY}, "points": (origin + ring).round(2).tolist()} for kind, sort, ring in (("landuse", "quarry", np.array(OPEN + OPEN[:1], float)), ("building", "yes", np.array(HOUSE + HOUSE[:1], float)))]
-    pool = origin + (BRINK - NODE) + _pool()
+    pool = origin + BRINK + _pool()
+    fall["points"] = [(origin + BRINK).round(2).tolist()]  # the coarse heights have the ledge on the wrong side of the road
+    fall["tags"] |= {falls.EXACT: str(LEDGE), "height": str(DROP)}
     features.append({"kind": "natural", "type": "water", "shape": "area", "tags": {"natural": "water", "landmark": KEY, water.LEVEL: str(POOL)}, "points": np.vstack([pool, pool[:1]]).round(2).tolist()})
 
 

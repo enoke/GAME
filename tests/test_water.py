@@ -129,3 +129,16 @@ def test_a_reservoir_younger_than_the_survey_is_filled_to_its_shore():
     assert level(basin) == pytest.approx(130, abs=1)
     assert level(basin, **{water.LEVEL: "128.5"}) == 128.5
     assert level(lambda x, y: np.where(np.maximum(np.abs(x), np.abs(y)) < 145, 125.0, 131.0)) == pytest.approx(125, abs=0.5)  # the survey saw the water
+
+
+def test_a_landmark_can_tell_where_the_ledge_is():
+    ground = valley()
+    told = features(height="40")
+    told[2]["points"], told[2]["tags"][falls.EXACT] = [[0.0, -16.0]], "58"
+    plan = water.plan(told, lambda x, y: sample(ground, GRID, x, y), fall=True)
+    after, level, wet = water.apply(water.Local(plan, GRID), ground, GRID, None, cut=False)
+    fall = plan["falls"][0]
+    assert fall["y"] == pytest.approx(-16, abs=1) and (fall["top"], fall["foot"]) == (58, 18)
+    middle = after[:, 128]
+    row = lambda y: int(round(float(GRID.index(np.array([0.0]), np.array([y]))[0][0])))
+    assert middle[row(-12)] > fall["top"] - 4 and middle[row(-24)] < fall["foot"] + 2

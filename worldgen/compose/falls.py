@@ -14,6 +14,7 @@ from .terrain import _along, sample
 
 LEDGE = 0.60  # share of the drop at which the wall stands
 WALL = 0.04   # half its thickness, as a share of the drop
+EXACT = "worldgen:ledge"  # tag with which a landmark tells how high the ledge lies, which is then right where the map has the fall
 
 
 def _number(text) -> float | None:
@@ -56,6 +57,8 @@ def find(features: list[dict], courses: list[dict], height, step: float, least: 
             if told and top - foot >= told * 0.97 or not told and reach > 14 and gained < 0.6:
                 break
             reach += 4
+        if told and (ledge := _number(item["tags"].get(EXACT))) is not None:
+            top, foot = ledge, ledge - told
         drop = top - foot
         if told and told > drop > told * 0.5:  # the pool is hollowed out deeper than the data shows
             foot, drop = top - told, told
@@ -64,11 +67,12 @@ def find(features: list[dict], courses: list[dict], height, step: float, least: 
         window = slice(max(middle - reach, 0), min(middle + reach, len(fine) - 1) + 1)
         share = (ground[window] - foot) / drop
         below = np.nonzero(share < LEDGE)[0]
-        at = window.start + (int(below[0]) if len(below) else reach)
+        exact = _number(item["tags"].get(EXACT))
+        at = middle if exact is not None else window.start + (int(below[0]) if len(below) else reach)
         ahead = fine[min(at + 8, len(fine) - 1)] - fine[max(at - 8, 0)]
         ahead = ahead / max(np.hypot(*ahead), 1e-6)
         result.append({"name": item["tags"].get("name", ""), "x": float(fine[at, 0]), "y": float(fine[at, 1]), "ahead": ahead.tolist(), "top": float(top), "foot": float(foot),
-                       "course": number, "run": float(run[at] / max(run[-1], 1) * (len(course["path"]) - 1)), "width": float(course["width"]), "radius": float(1.25 * drop + 18)})
+                       "course": number, "run": float(run[at] / max(run[-1], 1) * (len(course["path"]) - 1)), "width": float(course["width"]), "radius": float(1.25 * drop + 18), "exact": exact is not None})
     result.sort(key=lambda f: f["foot"] - f["top"])
     kept = []
     for fall in result:  # two entries for one and the same fall
@@ -100,6 +104,14 @@ def steepen(height: np.ndarray, grid: Grid, falls: list[dict]) -> np.ndarray:
         away = np.hypot(gx, gy) / fall["radius"]
         weight = 1 - np.clip((away - 0.55) / 0.45, 0, 1) ** 2 * (3 - 2 * np.clip((away - 0.55) / 0.45, 0, 1))
         drop = fall["top"] - fall["foot"]
+        if fall.get("exact"):
+            ahead, half = fall["ahead"], fall["width"] / 2
+            forward, beside = gx * ahead[0] + gy * ahead[1], np.abs(gy * ahead[0] - gx * ahead[1])
+            soft = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
+            near = soft((half + 11 - beside) / 8) * soft((forward + 20) / 8) * soft((1.5 * drop + 16 - forward) / 8)
+            target = np.where(forward < 0, np.maximum(part, fall["top"]), np.minimum(part, fall["foot"] + 0.3))
+            height[box] = (part + (target - part) * near).astype(height.dtype)
+            continue
         share = (ndimage.gaussian_filter(part, 1.5) - fall["foot"]) / drop
         inside = (share > 0) & (share < 1)
         target = fall["foot"] + _bent(share) * drop + (part - ndimage.gaussian_filter(part, 1.5)) * 0.5
@@ -121,7 +133,10 @@ def levels(ground: np.ndarray, breaks: list[dict], falling) -> np.ndarray:
             start = end
     for fall in breaks:
         k = int(np.floor(fall["run"]))
-        level[:k + 1] = np.maximum(level[:k + 1], fall["top"] - 0.05 * (fall["top"] - fall["foot"]) - 0.4)
+        lip = fall["top"] - 0.05 * (fall["top"] - fall["foot"]) - 0.4
+        level[:k + 1] = np.maximum(level[:k + 1], lip)
+        if fall.get("exact"):  # the survey may have the ground behind the ledge too high
+            level[:k + 1] = np.minimum(level[:k + 1], lip + 0.4 * np.arange(k, -1, -1.0) ** 2)
         if k + 1 < len(level):
             level[k + 1:] = np.minimum(level[k + 1:], fall["foot"] + 0.3)
     return level

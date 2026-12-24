@@ -264,6 +264,15 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     return out
 
 
+def bed(share: np.ndarray, wet: np.ndarray) -> None:
+    """Stones under water that is too narrow for the satellite, where grass and ferns would grow otherwise. Changes the shares in place."""
+    if wet.any():
+        under = np.minimum(ndimage.gaussian_filter(wet.astype(np.float32), 0.8) * 1.2, 1).astype(share.dtype)
+        under[under < 0.02] = 0
+        share *= 1 - under
+        share[INDEX["gravel"]] += under
+
+
 def doubtful_woods(cover: np.ndarray, height: np.ndarray, grid: Grid) -> np.ndarray:
     """Land cover without the "woods" that are only the dark side of a ravine: small, steep, and with no other trees around."""
     trees = cover == lc.TREE

@@ -19,6 +19,7 @@ from ..colour import encode
 from ..config import BLEND_WIDTH, FAR_SIZE, FAR_SPACING, NEAR_SIZE, NEAR_SPACING, SCENES_DIR
 from .. import landmarks
 from ..geo import Grid, LocalFrame
+from ..indoors import store as indoors
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
@@ -155,6 +156,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
     if running is not None:
         falls.bare(share, near, near_grid, running["local"].falls)
+        ground.bed(share, running["wet"])
     table = ground.palette(share, reflect, (seen or {}).get("colours", {}))
     distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
     table = ground.under_trees(table)
@@ -351,6 +353,9 @@ def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, 
             if hasattr(landmark, "build_far"):
                 landmark.build_far(frame, ground_at, features).write(target / f"{key}_far.glb")
                 entry |= {"far": f"models/{key}_far.glb", "switch": getattr(landmark, "SWITCH", 900.0)}
+            if getattr(model, "houses", None):
+                indoors.write(folder / "indoors" / key, model, log)
+                entry["indoors"] = f"indoors/{key}"
         except Exception as error:
             log(f"      landmark {landmark.NAME} failed: {type(error).__name__}: {error}")
             continue
