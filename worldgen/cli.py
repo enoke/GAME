@@ -25,6 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     cut = commands.add_parser("maps", help="cut a local copy of the map from a country file (.osm.pbf)")
     cut.add_argument("file")
     cut.add_argument("bounds", help="west,south,east,north in degrees")
+    region = commands.add_parser("region", help="build whole cities or counties, square by square")
+    region.add_argument("name", help="name of the region")
+    region.add_argument("areas", nargs="*", help="cities or counties that belong to it; needed the first time")
+    region.add_argument("--only", default="", help="build only these areas now, separated by commas")
+    region.add_argument("--squares", default="", help="build only these squares again: column,row;column,row")
+    region.add_argument("--force", action="store_true", help="build finished squares again")
     commands.add_parser("materials", help="download the ground textures that all scenes share")
     commands.add_parser("plants", help="grow the trees that all scenes share")
     args = parser.parse_args(argv)
@@ -39,6 +45,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "models":
         package.refresh(args.scene, args.only)
+        print(f"done in {time.time() - started:.1f} s")
+        return 0
+    if args.command == "region":
+        from .region import build as regions
+
+        chosen = [tuple(int(v) for v in s.split(",")) for s in args.squares.split(";") if s]
+        regions.build(args.name, args.areas, [a for a in args.only.split(",") if a] or None, chosen or None, args.force)
         print(f"done in {time.time() - started:.1f} s")
         return 0
     if args.command == "maps":

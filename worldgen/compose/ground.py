@@ -23,11 +23,24 @@ PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("ro
 KIN = (("grass", "moss", "forest"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
-ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
+ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 5, "tertiary_link": 5, "living_street": 4, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
          ("natural", "scree"): "scree", ("natural", "shingle"): "gravel", ("natural", "glacier"): "snow", ("natural", "wood"): "forest",
          ("landuse", "forest"): "forest", ("landuse", "meadow"): "grass", ("landuse", "grass"): "grass", ("natural", "grassland"): "grass",
          ("natural", "heath"): "moss", ("amenity", "parking"): "gravel", ("natural", "mud"): "soil", ("landuse", "farmland"): "grass", ("leisure", "park"): "grass", ("leisure", "garden"): "grass", ("leisure", "pitch"): "grass"}
+
+
+def road_width(item: dict) -> float:
+    """Metres from kerb to kerb: as mapped, else from the number of lanes, else as usual for its kind."""
+    tags = item["tags"]
+    for key, each, extra in (("width", 1.0, 0.0), ("lanes", 3.3, 1.6)):
+        try:
+            value = float(str(tags.get(key, "")).split()[0]) * each + extra
+        except (ValueError, IndexError):
+            continue
+        if 1.0 <= value <= 40:
+            return max(value, 5.0 if key == "lanes" else 1.0)
+    return ROAD_WIDTH.get(item["type"], 2)
 
 
 def ramp(value, low: float, high: float):
@@ -100,7 +113,7 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
         elif item["kind"] == "highway" and shape == "area" and item["type"] in ("pedestrian", "footway", "service", "platform"):
             pen("sett" if tags.get("surface") in SETTS else "paving" if item["type"] != "service" else "road").polygon(points, fill=255)
         elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel") and tags.get("bridge", "no") == "no":
-            width = ROAD_WIDTH.get(item["type"], 2)
+            width = road_width(item) if item["type"] in ROAD_WIDTH else 2
             surface = tags.get("surface", "")
             hard = surface in PAVED or (not surface and width > 4)
             name = "sett" if surface in SETTS else "paving" if surface == "paving_stones" else "road" if hard and width > 3 else "gravel_road" if width > 3 else "path"
@@ -116,8 +129,11 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
     return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
 
 
-def clear_haze(reflect: np.ndarray, cover: np.ndarray) -> np.ndarray:
-    """Remove cloud and snow remnants: far brighter than the same cover elsewhere, and not coloured like soil."""
+def clear_haze(reflect: np.ndarray, cover: np.ndarray, usual: dict[int, float] | None = None) -> np.ndarray:
+    """Remove cloud and snow remnants: far brighter than the same cover elsewhere, and not coloured like soil.
+
+    usual holds the brightness of every cover class in a larger region; without it this picture is its own measure.
+    """
     light = luminance(reflect[..., :3])
     pale = reflect[..., 2] > reflect[..., 0] * 0.72
     veil = np.zeros(light.shape, bool)
@@ -125,8 +141,9 @@ def clear_haze(reflect: np.ndarray, cover: np.ndarray) -> np.ndarray:
         if code in (lc.SNOW, lc.WATER, lc.BUILT):
             continue
         area = (cover == code) & np.isfinite(light)
-        if area.sum() > 200:
-            veil |= area & pale & (light > 1.45 * np.median(light[area]))
+        if usual is not None or area.sum() > 200:
+            level = np.median(light[area]) if usual is None else usual.get(int(code), 1.0)
+            veil |= area & pale & (light > 1.45 * level)
     # Lone bright cells are roofs or rocks. A veil covers a wide area, and its rim is thinner than its core.
     veil = ndimage.uniform_filter(veil.astype(np.float32), 31) > 0.35
     if not veil.any():
@@ -153,10 +170,11 @@ def hide_buildings(reflect: np.ndarray, grid: Grid, features: list[dict]) -> np.
     return cleaned
 
 
-def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0) -> np.ndarray:
+def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0, town=None) -> np.ndarray:
     """How much of each material lies at every vertex. Shape (materials, size, size), summing to one.
 
-    resolution is the real detail of the height data in metres.
+    resolution is the real detail of the height data in metres. town, 0 to 1, says how urban the place is;
+    without it the share of built-up land in this square decides.
     """
     slope = slope_degrees(ndimage.gaussian_filter(height, 1.0) if grid.spacing < 10 else height, grid.spacing)
     green = fill(vegetation_index(reflect), 0.55)
@@ -201,7 +219,9 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     out[INDEX["moss"]] += trees * 0.07 + scrub * 0.55
     out[INDEX["scree"]] += scrub * 0.45
     built = part(lc.BUILT)
-    town = ramp(float(built.mean()), 0.06, 0.2)  # yards in a town are paved, on a farm they are gravel
+    if town is None:
+        town = ramp(float(built.mean()), 0.06, 0.2)
+    # Yards in a town are paved, on a farm they are gravel.
     out[INDEX["paving"]] += built * (1 - lush) * town
     out[INDEX["gravel"]] += built * (1 - lush) * (1 - town)
     out[INDEX["grass"]] += built * lush
@@ -225,9 +245,11 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     cliff = cliff * (1 - 0.7 * part(lc.SNOW) * (1 - ramp(slope, 45, 60)))
     out *= 1 - cliff
     out[INDEX["rock"]] += cliff
-    # Where the map gives no surface, lanes and paths in a town are paved.
+    # Where the map gives no surface, lanes and paths in a town are paved, and brooks run between walls.
     street = np.clip(built * town * 1.5, 0, 1)
-    for name, target, paved in (("stream", "gravel", None), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "gravel", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
+    if "road" in marks and np.any(street > 0):  # asphalt reaches up to the houses
+        marks["road"] = np.maximum(marks["road"], ndimage.grey_dilation(marks["road"], size=(5, 5)) * street)
+    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "gravel", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
             out *= 1 - strength

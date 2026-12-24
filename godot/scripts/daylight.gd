@@ -3,11 +3,16 @@ extends Node3D
 ## Sun, sky and brightness. The sun stands where it really would for the latitude, month and time.
 
 const FULL_SUN := 4.2
+## Name, share of the sky with clouds, how much of the sun comes through, haze (per metre).
+const WEATHER := [["晴時多雲", 0.40, 1.0, 0.000035], ["晴朗", 0.12, 1.0, 0.000025], ["多雲", 0.66, 0.72, 0.00005], ["陰天", 1.0, 0.13, 0.00009], ["有霧", 1.0, 0.16, 0.0055]]
 
 var latitude := 45.0
 var month := 7
 var hour := 10.0
 var brightness := 1.0
+var weather := 0
+var clouds := Clouds.new()
+var _above := 0.0  ## 1 when the player stands above the clouds
 var sun := DirectionalLight3D.new()
 var look := Environment.new()
 var sky_material := PhysicalSkyMaterial.new()
@@ -16,6 +21,7 @@ var _night_sky: ImageTexture
 
 
 func _ready() -> void:
+	sun.add_to_group("sun")
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 700.0
 	sun.directional_shadow_split_1 = 0.04
@@ -47,6 +53,7 @@ func _ready() -> void:
 	var holder := WorldEnvironment.new()
 	holder.environment = look
 	add_child(holder)
+	add_child(clouds)
 	update()
 
 
@@ -56,6 +63,7 @@ func arrive(at_latitude: float) -> void:
 	month = 7 if latitude >= 0.0 else 1
 	hour = 10.0
 	brightness = 1.0
+	weather = 0
 	update()
 
 
@@ -63,6 +71,19 @@ func shift(hours: float, months: int, bright: float) -> void:
 	hour = fposmod(hour + hours, 24.0)
 	month = posmod(month - 1 + months, 12) + 1
 	brightness = clampf(brightness * pow(2.0, bright), 0.2, 5.0)
+	update()
+
+
+## Whoever climbs above the clouds has clear sky again.
+func seen_from(height: float) -> void:
+	var above := smoothstep(Clouds.BASE + 500.0, Clouds.BASE + 1100.0, height)
+	if absf(above - _above) > 0.02 or above != _above and (above == 0.0 or above == 1.0):
+		_above = above
+		update()
+
+
+func change_weather() -> void:
+	weather = (weather + 1) % WEATHER.size()
 	update()
 
 
@@ -104,8 +125,35 @@ func update() -> void:
 	look.ambient_light_sky_contribution = lerpf(1.0, 0.0, dark)
 	look.ambient_light_energy = lerpf(1.0, 0.22, dark)
 	look.background_energy_multiplier = 1.0
+	_apply_weather(to_sun, dark)
 	if is_inside_tree():
 		get_tree().call_group("night", "set_night", dark)
+
+
+func _apply_weather(to_sun: Vector3, dark: float) -> void:
+	var now: Array = WEATHER[weather]
+	var cover: float = now[1]
+	var grey := smoothstep(0.6, 1.0, cover) * (1.0 - _above)
+	var sunlight := sun.light_color * sun.light_energy
+	sun.light_energy *= lerpf(now[2], 1.0, _above)
+	sun.shadow_opacity = lerpf(1.0, 0.75, grey)
+	sky_material.turbidity = lerpf(3.0, 9.0, grey)
+	look.fog_density = lerpf(now[3], minf(now[3], 0.00004), _above)
+	look.adjustment_saturation = lerpf(1.22, 1.10, grey)
+	look.ambient_light_energy *= lerpf(1.0, 1.9, grey * (1.0 - dark))
+	look.tonemap_exposure *= lerpf(1.0, 1.35, grey * (1.0 - dark))
+	# What the clouds are lit with: sun from one side, blue sky from above.
+	var day := smoothstep(-6.0, 25.0, altitude)
+	var sky := Color(0.50, 0.60, 0.78) * lerpf(0.02, 1.05, day)
+	var haze := Color(0.70, 0.79, 0.92) * lerpf(0.03, 1.7, day)
+	var warm := smoothstep(14.0, 0.0, altitude) * smoothstep(-6.0, 0.0, altitude)
+	haze = haze.lerp(Color(1.0, 0.62, 0.38) * 0.9, warm * 0.6)
+	clouds.material.set_shader_parameter("cover", cover)
+	clouds.material.set_shader_parameter("to_sun", to_sun)
+	clouds.material.set_shader_parameter("sunlight", Vector3(sunlight.r, sunlight.g, sunlight.b) * 0.62)
+	clouds.material.set_shader_parameter("skylight", Vector3(sky.r, sky.g, sky.b))
+	clouds.material.set_shader_parameter("haze", Vector3(haze.r, haze.g, haze.b))
+	clouds.material.set_shader_parameter("density", lerpf(1.0, 0.55, grey))
 
 
 ## A dark blue sky with stars, for the hours without sun.
@@ -127,4 +175,4 @@ func night() -> float:
 
 
 func describe() -> String:
-	return "%d 月 %02d:%02d   太陽高度 %d°   亮度 ×%.1f" % [month, int(hour), int(fmod(hour, 1.0) * 60.0), roundi(altitude), brightness]
+	return "%d 月 %02d:%02d   太陽高度 %d°   %s   亮度 ×%.1f" % [month, int(hour), int(fmod(hour, 1.0) * 60.0), roundi(altitude), WEATHER[weather][0], brightness]

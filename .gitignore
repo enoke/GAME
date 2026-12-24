@@ -5,10 +5,16 @@ data/cache/
 data/scenes/
 data/models/
 data/maps/
+data/regions/
+data/.*-lock/
 godot/assets/terrain/*.png
 godot/assets/terrain/*.import
 godot/assets/walls/
 godot/assets/plants/
-tools/
+/tools/*
+!/tools/*.sh
+!/tools/*.py
 godot/.godot/
 shots/
+godot/check.gd
+godot/check.gd.uid

@@ -64,7 +64,14 @@ WALLS = [
     Material("roof_metal", "corrugated_iron_02", "金屬屋面", 2.0, (0.20, 0.21, 0.21), variety=0.2),
     Material("wood", "dark_wooden_planks", "木板", 2.0, (0.12, 0.08, 0.05), variety=0.5),
     Material("asphalt", "asphalt_02", "柏油", 4.0, (0.075, 0.075, 0.078), variety=0.2),
+    Material("rock", "dark_rock_02", "岩石", 6.0, (0.105, 0.098, 0.090)),
+    Material("bark", "pine_bark", "樹皮", 1.5, (0.10, 0.075, 0.055), variety=0.6),
     Material("cobble", "cobblestone_05", "石板路", 2.0, (0.15, 0.14, 0.12), variety=0.4),
+]
+# For towns of East Asia: yards and pavements are concrete there, not slabs of stone.
+TOWN = [
+    Material("concrete", "concrete_floor_worn_001", "水泥地", 4.0, (0.200, 0.195, 0.185), variety=0.3),
+    Material("sidewalk", "concrete_tiles_02", "人行道磚", 1.8, (0.220, 0.200, 0.185), variety=0.4),
 ]
 INDEX = {m.key: i for i, m in enumerate(MATERIALS)}
 
@@ -129,8 +136,8 @@ def install(log=print) -> None:
     FOLDER.mkdir(parents=True, exist_ok=True)
     WALL_FOLDER.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(pack, MATERIALS))
+        list(pool.map(pack, MATERIALS + TOWN))
         list(pool.map(lambda m: pack(m, WALL_FOLDER, 1024), WALLS))
-    listing = [{"key": m.key, "label": m.label, "tile": m.tile, "asset": m.asset, "url": f"https://polyhaven.com/a/{m.asset}", "license": "CC0"} for m in MATERIALS + WALLS]
+    listing = [{"key": m.key, "label": m.label, "tile": m.tile, "asset": m.asset, "url": f"https://polyhaven.com/a/{m.asset}", "license": "CC0"} for m in MATERIALS + TOWN + WALLS]
     (FOLDER / "materials.json").write_text(json.dumps(listing, ensure_ascii=False, indent=2), "utf-8")
     log(f"{len(MATERIALS)} ground and {len(WALLS)} wall textures ready in {FOLDER.parent}")

@@ -17,6 +17,7 @@ from rasterio.transform import Affine
 class Grid:
     size: int
     spacing: float
+    origin: tuple[float, float] = (0.0, 0.0)  # where the centre lies in a larger region, so that random patterns continue in the next square
 
     @property
     def half(self) -> float:
@@ -41,13 +42,19 @@ class Grid:
 
 
 class LocalFrame:
-    def __init__(self, lat: float, lon: float):
+    def __init__(self, lat: float, lon: float, shift: tuple[float, float] = (0.0, 0.0)):
+        """shift moves the centre by metres without turning the axes, so squares of one region fit together exactly."""
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError(f"not a valid position: {lat}, {lon}")
-        self.lat, self.lon = lat, lon
-        self.crs = CRS.from_proj4(f"+proj=tmerc +lat_0={lat} +lon_0={lon} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs")
+        self.base, self.shift = (lat, lon), shift
+        self.crs = CRS.from_proj4(f"+proj=tmerc +lat_0={lat} +lon_0={lon} +k=1 +x_0={-shift[0]} +y_0={-shift[1]} +ellps=WGS84 +units=m +no_defs")
         self._to = Transformer.from_crs("EPSG:4326", self.crs, always_xy=True)
         self._from = Transformer.from_crs(self.crs, "EPSG:4326", always_xy=True)
+        self.lat, self.lon = self.to_latlon(0.0, 0.0) if shift != (0.0, 0.0) else (lat, lon)
+
+    def moved(self, x: float, y: float) -> LocalFrame:
+        """The same frame with its centre at x, y."""
+        return LocalFrame(*self.base, (self.shift[0] + x, self.shift[1] + y))
 
     def to_local(self, lat, lon):
         return self._to.transform(lon, lat)

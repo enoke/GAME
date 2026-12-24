@@ -3,7 +3,7 @@ extends Node3D
 const KEYS := {
 	"forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT],
 	"run": [KEY_SHIFT], "jump": [KEY_SPACE], "sink": [KEY_CTRL], "fly": [KEY_F], "places": [KEY_TAB], "release": [KEY_ESCAPE],
-	"earlier": [KEY_Q], "later": [KEY_E], "month_back": [KEY_Z], "month_on": [KEY_X], "darker": [KEY_MINUS, KEY_KP_SUBTRACT], "brighter": [KEY_EQUAL, KEY_KP_ADD], "daylight_reset": [KEY_R],
+	"earlier": [KEY_Q], "later": [KEY_E], "month_back": [KEY_Z], "month_on": [KEY_X], "darker": [KEY_MINUS, KEY_KP_SUBTRACT], "brighter": [KEY_EQUAL, KEY_KP_ADD], "daylight_reset": [KEY_R], "weather": [KEY_C], "quality": [KEY_V],
 }
 
 var world: World
@@ -17,6 +17,7 @@ var places := ItemList.new()
 func _ready() -> void:
 	_add_keys()
 	add_child(daylight)
+	Quality.apply(get_viewport(), daylight)
 	add_child(player)
 	_add_hud()
 	var options := _options()
@@ -40,20 +41,26 @@ func _ready() -> void:
 
 
 ## Replace the current landscape while the game keeps running.
-func travel(scene: String) -> bool:
+func travel(scene: String, place := "") -> bool:
 	var package := ScenePackage.open(scene)
 	if package == null:
 		return false
 	title.text = "載入中…"
 	await get_tree().process_frame
+	await get_tree().process_frame
 	player.world = null
-	if world != null:
-		world.free()
-	world = World.new()
-	add_child(world)
-	if not world.build(package):
-		return false
+	if not (world is RegionWorld and world.package.info.name == package.info.name):  # a place in the same region needs no new world
+		if world != null:
+			world.free()
+		world = RegionWorld.new() if package.info.get("kind", "") == "region" else World.new()
+		add_child(world)
+		if not world.build(package):
+			return false
 	var spawn: Dictionary = package.info.spawn
+	for entry: Dictionary in package.info.get("places", []):
+		if entry.name == place:
+			spawn = entry
+	world.follow(Vector3(spawn.x, 0, -spawn.y), true)
 	player.world = world
 	daylight.arrive(package.info.lat)
 	player.place(spawn.x, -spawn.y, spawn.heading)
@@ -64,7 +71,7 @@ func travel(scene: String) -> bool:
 		await get_tree().physics_frame
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	player.set_physics_process(true)
-	title.text = "%s\n%s" % [package.info.name, package.info.label]
+	title.text = "%s\n%s" % [package.info.name, place if place != "" else package.info.label]
 	return true
 
 
@@ -95,21 +102,28 @@ func _add_hud() -> void:
 	title.position = Vector2(24, 18)
 	status.position = Vector2(24, 82)
 	places.position = Vector2(24, 230)
-	places.custom_minimum_size = Vector2(420, 320)
+	places.custom_minimum_size = Vector2(460, 320)
 	places.visible = false
 	places.item_activated.connect(func(index: int) -> void:
 		_show_places(false)
-		travel(places.get_item_text(index)))
+		var goal: Array = places.get_item_metadata(index)
+		travel(goal[0], goal[1]))
 	layer.add_child(places)
 
 
 func _show_places(on: bool) -> void:
 	places.visible = on
+	places.size = Vector2(460, get_viewport().get_visible_rect().size.y - 260)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if on else Input.MOUSE_MODE_CAPTURED
 	if on:
 		places.clear()
 		for entry in ScenePackage.list_names():
 			places.add_item(entry)
+			places.set_item_metadata(places.item_count - 1, [entry, ""])
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(ScenePackage.scenes_dir().path_join(entry).path_join("scene.json")))
+			for spot: Dictionary in parsed.get("places", []) if parsed is Dictionary else []:
+				places.add_item("　　" + str(spot.name))
+				places.set_item_metadata(places.item_count - 1, [entry, spot.name])
 		places.grab_focus()
 
 
@@ -122,6 +136,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		daylight.shift(0.0, 1, 0.0)
 	elif event.is_action_pressed("daylight_reset"):
 		daylight.arrive(daylight.latitude)
+	elif event.is_action_pressed("weather"):
+		daylight.change_weather()
+	elif event.is_action_pressed("quality"):
+		Quality.next(get_viewport(), daylight)
 	elif event.is_action_pressed("release"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -135,6 +153,7 @@ func _physics_process(_delta: float) -> void:
 	# One piece per step keeps the frame time even.
 	if world != null and player.world != null:
 		world.follow(player.camera.global_position)
+		daylight.seen_from(player.camera.global_position.y)
 
 
 func _process(delta: float) -> void:
@@ -144,5 +163,5 @@ func _process(delta: float) -> void:
 		if hours != 0.0 or bright != 0.0:
 			daylight.shift(hours, 0, bright)
 		var mode := ("快速飛行" if player.running else "飛行") if player.flying else ("跑步" if player.running else "步行")
-		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   －、＝ 亮度   R 還原光線\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
-			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe()]
+		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   C 天氣   －、＝ 亮度   R 還原光線   V 畫質：%s\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
+			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe(), Quality.NAMES[Quality.level]]

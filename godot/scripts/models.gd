@@ -16,12 +16,12 @@ var triangles := 0
 func build(package: ScenePackage) -> void:
 	add_to_group("night")
 	for entry: Dictionary in package.info.get("models", []):
-		var near := _load(package.folder.path_join(entry.file))
+		var near := read(package.folder.path_join(entry.file))
 		if near == null:
 			continue
 		add_child(near)
 		_light_up(near, float(entry.get("floodlight", 0.0)))
-		var far: Node3D = _load(package.folder.path_join(entry.far)) if entry.has("far") else null
+		var far: Node3D = read(package.folder.path_join(entry.far)) if entry.has("far") else null
 		if far != null:
 			add_child(far)
 			_light_up(far, float(entry.get("floodlight", 0.0)))
@@ -30,7 +30,21 @@ func build(package: ScenePackage) -> void:
 			_prepare(far, false, 0.0, float(entry.switch))
 
 
-func _load(path: String) -> Node3D:
+## Show a model that read() has loaded. It is seen between two distances, 0 for no limit.
+func put(model: Node3D, at: Vector3, until: float, from: float, floodlight: float) -> Node3D:
+	add_child(model)
+	model.position = at
+	_light_up(model, floodlight)
+	_prepare(model, from == 0.0, until, from)
+	return model
+
+
+func take_away(model: Node3D) -> void:
+	_waiting = _waiting.filter(func(node: MeshInstance3D) -> bool: return not model.is_ancestor_of(node))
+	model.queue_free()
+
+
+static func read(path: String) -> Node3D:
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(path, state) != OK:

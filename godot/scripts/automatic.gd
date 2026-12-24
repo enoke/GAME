@@ -8,6 +8,9 @@ var failures := 0
 
 
 func _ready() -> void:
+	if options.has("quality"):
+		Quality.level = int(options.quality)
+		Quality.apply(get_viewport(), main.daylight)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var scene: String = options.get("scene", "skogafoss")
 	var started := Time.get_ticks_msec()
@@ -42,16 +45,18 @@ func _save(name: String) -> void:
 func _view(name: String, from: Vector3, to: Vector3) -> void:
 	var player: Player = main.player
 	player.set_physics_process(false)
+	main.world.follow(from, true)
 	var base: float = main.world.ground(from.x, from.z)
 	player.position = Vector3(from.x, base + from.y, from.z)
 	player.rotation = Vector3.ZERO
 	player.camera.look_at(Vector3(to.x, main.world.ground(to.x, to.z) + to.y, to.z))
 	main.world.follow(player.camera.global_position, true)
+	main.daylight.seen_from(player.camera.global_position.y)
 	await _save(name)
 	player.camera.rotation = Vector3.ZERO
 
 
-## Pictures from chosen spots: --at="name,x,height,z,x,height,z[,hour];..." from one point to another, heights above ground.
+## Pictures from chosen spots: --at="name,x,height,z,x,height,z[,hour[,weather]];..." from one point to another, heights above ground.
 func _look() -> void:
 	for spot: String in str(options.get("at", "")).split(";", false):
 		var part := spot.split(",")
@@ -60,6 +65,7 @@ func _look() -> void:
 			n.append(float(value))
 		if n.size() > 6:
 			main.daylight.hour = n[6]
+			main.daylight.weather = int(n[7]) if n.size() > 7 else 0
 			main.daylight.update()
 		await _view(part[0], Vector3(n[0], n[1], n[2]), Vector3(n[3], n[4], n[5]))
 	main.daylight.arrive(main.daylight.latitude)

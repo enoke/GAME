@@ -149,12 +149,26 @@ def _mosaic(names: list[str]) -> tuple[np.ndarray, Affine]:
     return height, Affine(STEP, 0, west - STEP / 2, 0, -STEP, north + STEP / 2)
 
 
+whole: tuple[np.ndarray, Affine] | None = None  # the heights of a larger area, while a region is built
+
+
+def keep(bounds, path) -> None:
+    """Load the heights of a whole region once, and keep them in a file for the next time."""
+    global whole
+    if not path.exists():
+        height, transform = _mosaic(sheets(bounds))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path, height=height, transform=np.array(transform)[:6])
+    with np.load(path) as data:
+        whole = data["height"], Affine(*data["transform"])
+
+
 def read(frame: LocalFrame, grid: Grid) -> tuple[np.ndarray, float, str, dict]:
     """Heights on the local grid with NaN gaps, the resolution, the source name and its credit."""
     names = sheets(frame.bounds(grid.half + 100))
 
     def build() -> np.ndarray:
-        height, transform = _mosaic(names)
+        height, transform = whole or _mosaic(names)
         result = np.full((grid.size, grid.size), np.nan, np.float32)
         reproject(height, result, src_transform=transform, src_crs=CRS, src_nodata=np.nan,
                   dst_transform=grid.transform, dst_crs=frame.crs, dst_nodata=np.nan, resampling=Resampling.cubic)

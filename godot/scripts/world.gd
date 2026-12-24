@@ -74,6 +74,17 @@ func _backdrop_height(x: float, z: float) -> float:
 	return maxf(lerpf(top, bottom, part.y), 0.0 if package.info.get("sea", false) else -INF)
 
 
+## Where a player who left the map is put back.
+func keep_inside(spot: Vector3, flying: bool) -> Vector3:
+	var limit := backdrop_extent() - 2000.0 if flying else half_extent() - 60.0
+	return Vector3(clampf(spot.x, -limit, limit), spot.y, clampf(spot.z, -limit, limit))
+
+
+## The lowest a walker sinks in water that has no floor of its own.
+func wade(_x: float, _z: float) -> float:
+	return -INF
+
+
 func half_extent() -> float:
 	return package.info.near.size * package.info.near.spacing / 2.0
 
@@ -83,15 +94,26 @@ func backdrop_extent() -> float:
 
 
 func _build_terrain(near: Image) -> void:
+	var ground: Dictionary = package.info.get("ground", {})
+	_make_terrain(ground, package.info.near.spacing)
+	var corner := -half_extent()
+	if ground.is_empty():
+		terrain.data.import_images([near, null, null], Vector3(corner, 0, corner), 0.0, 1.0)
+		return
+	var tint := package.picture(ground.tint)
+	terrain.data.import_images([near, package.raw_image(ground.control, int(package.info.near.size)), tint], Vector3(corner, 0, corner), 0.0, 1.0)
+
+
+func _make_terrain(ground: Dictionary, spacing: float) -> void:
 	terrain = Terrain3D.new()
 	terrain.name = "Terrain"
 	terrain.free_editor_textures = false
-	terrain.vertex_spacing = package.info.near.spacing
+	terrain.vertex_spacing = spacing
 	terrain.region_size = Terrain3D.SIZE_1024
 	terrain.collision_mode = Terrain3DCollision.DYNAMIC_GAME
 	add_child(terrain)
+	terrain.region_size = Terrain3D.SIZE_1024  # once more: before it is in the tree, it only takes this for maps that are imported
 	terrain.material.world_background = Terrain3DMaterial.NONE
-	var ground: Dictionary = package.info.get("ground", {})
 	terrain.material.auto_shader_enabled = ground.is_empty()
 	# Project from the side on cliffs, otherwise the pattern stretches.
 	terrain.material.projection_enabled = true
@@ -99,22 +121,18 @@ func _build_terrain(near: Image) -> void:
 	terrain.material.macro_variation_enabled = true
 	terrain.material.set_shader_param("auto_slope", 1.6)
 	terrain.material.set_shader_param("blend_sharpness", 0.9)
-	var corner := -half_extent()
 	if ground.is_empty():
 		# A package from before the ground analysis: grass on flat land, rock on slopes.
 		terrain.assets.set_texture_asset(0, _texture("Rock", "rock", 0.11))
 		terrain.assets.set_texture_asset(1, _texture("Grass", "grass", 0.25))
-		terrain.data.import_images([near, null, null], Vector3(corner, 0, corner), 0.0, 1.0)
 		return
 	for i in ground.materials.size():
 		var material: Dictionary = ground.materials[i]
-		var asset := _texture(material.key, material.key, 1.0 / float(material.tile))
+		var asset := _texture(material.key, material.get("texture", material.key), 1.0 / float(material.tile))
 		var factor: Array = material.factor
 		# The plugin takes this for a screen colour and makes it linear. The factor is linear already.
 		asset.albedo_color = Color(factor[0], factor[1], factor[2]).linear_to_srgb()
 		terrain.assets.set_texture_asset(i, asset)
-	var tint := package.picture(ground.tint)
-	terrain.data.import_images([near, package.raw_image(ground.control, int(package.info.near.size)), tint], Vector3(corner, 0, corner), 0.0, 1.0)
 
 
 func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureAsset:
@@ -131,35 +149,44 @@ func _texture(label: String, file: String, uv_scale: float) -> Terrain3DTextureA
 
 func _build_backdrop(far: Image) -> void:
 	_far = far
-	var side := int(package.info.far.size)
-	var spacing := float(package.info.far.spacing)
+	var picture: Texture2D = null
+	if package.info.has("ground"):
+		var colours := package.picture(package.info.ground.far_colour)
+		colours.generate_mipmaps()
+		picture = ImageTexture.create_from_image(colours)
+	_make_backdrop(far, int(package.info.far.size), float(package.info.far.spacing), half_extent(), picture, Vector2(package.info.far.min, package.info.far.max))
+
+
+func _make_backdrop(far: Image, side: int, spacing: float, inner: float, colours: Texture2D, span: Vector2) -> void:
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/backdrop.gdshader")
 	material.set_shader_parameter("heights", ImageTexture.create_from_image(far))
 	material.set_shader_parameter("grid_size", side)
 	material.set_shader_parameter("spacing", spacing)
-	material.set_shader_parameter("near_half", half_extent())
+	material.set_shader_parameter("near_half", inner)
 	material.set_shader_parameter("snow_line", _snow_line(package.info.lat))
-	var colours: Image = package.picture(package.info.ground.far_colour) if package.info.has("ground") else null
 	material.set_shader_parameter("has_colours", colours != null)
 	if colours != null:
-		colours.generate_mipmaps()
-		material.set_shader_parameter("colours", ImageTexture.create_from_image(colours))
+		material.set_shader_parameter("colours", colours)
 	var cells := (side - 1) / BACKDROP_CHUNKS
 	var width := cells * spacing
 	var mesh := PlaneMesh.new()
 	mesh.size = Vector2(width, width)
-	mesh.subdivide_width = cells - 1
-	mesh.subdivide_depth = cells - 1
+	var fold := 1 if cells <= 128 else 2  # a large backdrop is far away and gets by with every other point
+	mesh.subdivide_width = cells / fold - 1
+	mesh.subdivide_depth = cells / fold - 1
 	mesh.material = material
 	backdrop = material
-	var low := float(package.info.far.min) - 20.0
-	mesh.custom_aabb = AABB(Vector3(-width / 2, low, -width / 2), Vector3(width, float(package.info.far.max) - low + 20.0, width))
+	var low := span.x - 20.0
+	mesh.custom_aabb = AABB(Vector3(-width / 2, low, -width / 2), Vector3(width, span.y - low + 20.0, width))
 	for row in BACKDROP_CHUNKS:
 		for column in BACKDROP_CHUNKS:
 			var chunk := MeshInstance3D.new()
 			chunk.mesh = mesh
 			chunk.position = Vector3(column - BACKDROP_CHUNKS / 2.0 + 0.5, 0, row - BACKDROP_CHUNKS / 2.0 + 0.5) * width
+			if maxf(absf(chunk.position.x), absf(chunk.position.z)) + width / 2.0 < inner - 2.0 * spacing:
+				chunk.free()
+				continue
 			chunk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(chunk)
 

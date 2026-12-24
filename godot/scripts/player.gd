@@ -74,9 +74,7 @@ func _toggle_flight() -> void:
 	velocity = Vector3.ZERO
 	if not flying:
 		# The detailed ground ends at the edge of the map.
-		var limit := world.half_extent() - 60.0
-		position.x = clampf(position.x, -limit, limit)
-		position.z = clampf(position.z, -limit, limit)
+		position = world.keep_inside(position, false)
 		position.y = maxf(position.y, world.ground(position.x, position.z) + 0.3)
 
 
@@ -116,12 +114,13 @@ func _physics_process(delta: float) -> void:
 
 
 func _stay_on_map() -> void:
-	var limit := world.backdrop_extent() - 2000.0 if flying else world.half_extent() - 60.0
-	position.x = clampf(position.x, -limit, limit)
-	position.z = clampf(position.z, -limit, limit)
+	position = world.keep_inside(position, flying)
 	var floor_height := world.ground(position.x, position.z)
 	if flying:
 		position.y = clampf(position.y, floor_height + 0.3, 12000.0)
+	elif position.y < world.wade(position.x, position.z):  # up to the chest in deep water
+		position.y = world.wade(position.x, position.z)
+		velocity.y = maxf(velocity.y, 0.0)
 	elif position.y < floor_height - 1.0:
 		position.y = floor_height + 0.3
 		velocity.y = 0.0

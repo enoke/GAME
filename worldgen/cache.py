@@ -8,6 +8,8 @@ import numpy as np
 
 from .config import CACHE_DIR, CACHE_LIMIT_BYTES
 
+keep_arrays = True  # switched off while a region is built, whose squares are used once and would fill the disk
+
 
 def path_for(kind: str, key: object, suffix: str) -> Path:
     digest = hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:20]
@@ -16,6 +18,8 @@ def path_for(kind: str, key: object, suffix: str) -> Path:
 
 
 def array(kind: str, key: object, build):
+    if not keep_arrays:
+        return build()
     path = path_for(kind, key, ".npy")
     if path.exists():
         path.touch()

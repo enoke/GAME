@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from worldgen.compose import bridges
+from worldgen.compose.terrain import sample
 from worldgen.geo import Grid
 
 GRID = Grid(1024, 2.0)
@@ -53,3 +54,18 @@ def test_tunnels_ruled_out_ways_and_the_outside_are_left_out():
     features = [way((0, 0), (50, 0), tunnel="yes"), way((0, 50), (50, 50), name="x"), way((3000, 0), (3100, 0))]
     mesh, count = bridges.build(features, FLAT, GRID, replaced=lambda f: f["tags"].get("name") == "x")
     assert count == 0 and not mesh.groups
+
+
+def test_parallel_fast_tracks_share_one_level():
+    """The map tags the tracks at the platforms as slow ones with another layer."""
+    grid = Grid(1025, 2.0)
+    ground = np.zeros((1025, 1025), np.float32)
+    track = lambda y, a, b, **tags: {"kind": "railway", "type": "rail", "shape": "line", "name": "", "points": [(a, y), (b, y)], "tags": {"bridge": "viaduct", "name": "台灣高速鐵路", **tags}}
+    features = [track(0, -900, 0, highspeed="yes"), track(0, 0, 900, highspeed="yes"), track(8, -900, 200, highspeed="no", layer="2"), track(8, 200, 900, layer="2")]
+    decks = bridges.plan(features, lambda x, y: sample(ground, grid, x, y), 1000)
+    levels = [float(z[np.abs(way.line[:, 0] - x).argmin()]) for x in (-300, 100, 400) for way, z in decks if np.abs(way.line[:, 0] - x).min() < 1]
+    assert len(levels) == 6
+    for a, b in zip(levels[::2], levels[1::2]):
+        assert abs(a - b) < 0.05
+    left, right = decks[0][1][-1], decks[1][1][0]
+    assert abs(left - right) < 0.1

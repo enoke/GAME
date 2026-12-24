@@ -3,25 +3,36 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from copy import copy
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from ..geo import Grid
 from ..mesh import Mesh
+from .ground import road_width
 from .terrain import _along, sample
 
 WIDTH = {"motorway": 10, "trunk": 10, "primary": 10, "secondary": 9, "tertiary": 8, "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "unclassified": 6, "residential": 6,
-         "service": 4.5, "pedestrian": 5, "track": 3.5, "steps": 2.5}
+         "service": 4.5, "pedestrian": 5, "track": 3.5, "steps": 2.5, "rail": 5.2, "light_rail": 4.6, "narrow_gauge": 4.0, "secondary_link": 6, "tertiary_link": 6, "living_street": 5}
 FOOT = 3.0
 CLEARANCE = 5.0  # metres above what lies below, per level
-SLOPE = {"steps": 0.5, "footway": 0.12, "path": 0.12, "cycleway": 0.08}
+SLOPE = {"steps": 0.5, "footway": 0.12, "path": 0.12, "cycleway": 0.08, "rail": 0.03, "light_rail": 0.04}
+RAILS = ("rail", "light_rail", "narrow_gauge")
 ASPHALT, PAVING, CONCRETE, RAIL = (0.075, 0.075, 0.078), (0.17, 0.16, 0.14), (0.30, 0.29, 0.27), (0.20, 0.20, 0.20)
 
 
 def is_bridge(item: dict) -> bool:
-    return item["kind"] == "highway" and item["shape"] == "line" and item["tags"].get("bridge") not in (None, "no") and not item["tags"].get("tunnel")
+    way = item["kind"] == "highway" or item["kind"] == "railway" and item["type"] in RAILS
+    return way and item["shape"] == "line" and item["tags"].get("bridge") not in (None, "no") and not item["tags"].get("tunnel")
+
+
+def is_fast(item: dict) -> bool:
+    """High speed rail. The tracks at its platforms are often tagged as slow ones."""
+    tags = item["tags"]
+    return item["kind"] == "railway" and (tags.get("highspeed") == "yes" or any(word in tags.get("name", "") for word in ("高速鐵路", "高鐵", "新幹線")))
 
 
 def _layer(item: dict) -> int:
@@ -44,7 +55,7 @@ class Way:
         stop = start + (int(np.argmin(inside[start:])) or len(line) - start) if inside.any() else start
         self.line, self.item = line[start:stop], item
         self.type, self.layer = item["type"], _layer(item)
-        self.width = WIDTH.get(self.type, FOOT)
+        self.width = max(WIDTH.get(self.type, FOOT), road_width(item) + 1.0 if "lanes" in item["tags"] else 0.0)
         self.length = float(len(self.line) - 1)
 
     @property
@@ -86,9 +97,9 @@ def profile(way: Way, level: dict, below) -> np.ndarray:
     away = np.minimum(d0 + at, d1 + at[-1] - at)
     under = below(way.line[:, 0], way.line[:, 1])
     reach = d0 + d1 + way.length
-    clear = min(CLEARANCE * way.layer, 0.12 * reach)
+    clear = min(12.0 if is_fast(way.item) else CLEARANCE * way.layer, 0.12 * reach)
     lifted = np.maximum(z0 + (z1 - z0) * t, under + np.minimum(clear, SLOPE.get(way.type, 0.07) * away))
-    smooth = gaussian_filter1d(lifted, 6, mode="nearest")
+    smooth = gaussian_filter1d(lifted, float(np.clip(way.length / 10, 6, 70)) if way.length > 200 else 6, mode="nearest")
     # The ends must stay where the neighbours meet them.
     return smooth + (lifted[0] - smooth[0]) * np.exp(-at / 6) + (lifted[-1] - smooth[-1]) * np.exp(-(at[-1] - at) / 6)
 
@@ -99,14 +110,58 @@ def build(features: list[dict], height: np.ndarray, grid: Grid, water=lambda x, 
     ways = [way for way in (Way(item, grid.half) for item in features if is_bridge(item) and not replaced(item)) if way.length >= 3]
     if not ways:
         return mesh, 0
-    roads = {_key(p) for item in features if item["kind"] == "highway" and item["shape"] == "line" and not is_bridge(item) for p in (item["points"][0], item["points"][-1])}
-    level = _levels(ways, roads, below)
-    for way in ways:
-        _deck(mesh, way, profile(way, level, below), below)
+    for way, z in _profiles(ways, features, below):
+        _deck(mesh, way, z, below)
     return mesh, len(ways)
 
 
-def _deck(mesh: Mesh, way: Way, z: np.ndarray, below) -> None:
+def _profiles(ways: list[Way], features: list[dict], below) -> list[tuple[Way, np.ndarray]]:
+    roads = {_key(p) for item in features if item["kind"] in ("highway", "railway") and item["shape"] == "line" and not is_bridge(item) for p in (item["points"][0], item["points"][-1])}
+    level = _levels(ways, roads, below)
+    return _side_by_side([(way, profile(way, level, below)) for way in ways])
+
+
+def _side_by_side(decks: list[tuple[Way, np.ndarray]], reach: float = 20.0) -> list[tuple[Way, np.ndarray]]:
+    """The tracks of a fast railway share one level, though the map draws each of them on its own."""
+    fast = [i for i, (way, _) in enumerate(decks) if is_fast(way.item)]
+    if len(fast) < 2:
+        return decks
+    decks = list(decks)
+    places = np.concatenate([decks[i][0].line[:, :2] for i in fast])
+    size = np.cumsum([0, *(len(decks[i][1]) for i in fast)])
+    tree = cKDTree(places)
+    near = tree.query_ball_point(places[::4], reach, return_sorted=False)
+    for _ in range(3):
+        heights = np.concatenate([decks[i][1] for i in fast])
+        even = np.array([heights[n].mean() for n in near])
+        for k, i in enumerate(fast):
+            a, b = size[k], size[k + 1]
+            at = np.arange((-a) % 4, b - a, 4)
+            if len(at) > 1:
+                decks[i] = decks[i][0], np.interp(np.arange(b - a), at, even[(a + at) // 4])
+    return decks
+
+
+def plan(features: list[dict], below, half: float) -> list[tuple[Way, np.ndarray]]:
+    """All bridges of a region with the height of their decks, so that one which crosses several squares fits together."""
+    return _profiles([way for way in (Way(item, half) for item in features if is_bridge(item)) if way.length >= 3], features, below)
+
+
+def piece(mesh: Mesh, way: Way, z: np.ndarray, below, limit: float, move: tuple[float, float], avoid=None) -> None:
+    """Draw the parts of a planned bridge whose middle lies in a square around move, in metres of that square."""
+    line = way.line - move
+    middle = (line[1:] + line[:-1]) / 2
+    inside = np.concatenate([[False], (middle >= -limit).all(1) & (middle < limit).all(1), [False]]).astype(int)
+    for first, last in zip(np.nonzero(np.diff(inside) == 1)[0], np.nonzero(np.diff(inside) == -1)[0]):
+        if last - first < 1:
+            continue
+        part = copy(way)
+        part.line, part.length = line[first:last + 1], float(last - first)
+        _deck(mesh, part, z[first:last + 1], below, int(first), avoid)
+
+
+def _deck(mesh: Mesh, way: Way, z: np.ndarray, below, start: int = 0, avoid=None) -> None:
+    """start is the metre of the whole bridge at which this part begins. avoid(x, y) tells where no pillar may stand."""
     foot = way.type in ("footway", "path", "steps", "cycleway", "pedestrian")
     thick = 0.45 if foot else 1.1
     # Few points on a straight, level deck and many on a curve.
@@ -141,9 +196,13 @@ def _deck(mesh: Mesh, way: Way, z: np.ndarray, below) -> None:
         strip(row(max(inner, outer), 0), row(max(inner, outer), rail), "concrete", RAIL if foot else CONCRETE, solid=False)
         strip(row(min(inner, outer), rail), row(min(inner, outer), 0), "concrete", RAIL if foot else CONCRETE, solid=False)
     gap = 24.0 if foot else 32.0
-    for at in np.arange(gap / 2, way.length, gap) if way.length > gap else ():
-        i = int(at)
+    for at in np.arange(gap / 2 + (gap * np.ceil(max(start - gap / 2, 0) / gap)), start + way.length, gap) if start + way.length > gap else ():
+        i = int(at) - start
+        if not 0 <= i < len(way.line):
+            continue
         x, y = way.line[i]
+        if avoid is not None and avoid(x, y):
+            continue
         foot_z = float(below(np.array([x]), np.array([y]))[0])
         if z[i] - foot_z < 3.2:
             continue

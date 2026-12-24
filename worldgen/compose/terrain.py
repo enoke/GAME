@@ -4,6 +4,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
+from scipy.special import ndtri
 
 from ..geo import Grid
 
@@ -87,7 +88,7 @@ def roughen(height: np.ndarray, grid: Grid, resolution: float, bare: np.ndarray 
         wave, seed = wave / 2, seed + 1
     # Beds of harder and softer rock, slightly tilted, stand out as ledges on cliffs.
     x, y = np.meshgrid(grid.x().astype(np.float32), grid.y().astype(np.float32))
-    bed = height * 0.93 + x * 0.30 + y * 0.18 + noise(grid, 90, 51) * 7
+    bed = height * 0.93 + (x + grid.origin[0]) * 0.30 + (y + grid.origin[1]) * 0.18 + noise(grid, 90, 51) * 7
     layers = np.zeros_like(height)
     for size, seed in ((26.0, 61), (11.0, 62)):
         profile = ndimage.gaussian_filter1d(np.random.default_rng(seed).uniform(-1, 1, 4096), 0.6)
@@ -97,11 +98,24 @@ def roughen(height: np.ndarray, grid: Grid, resolution: float, bare: np.ndarray 
 
 
 def noise(grid: Grid, wavelength: float, seed: int) -> np.ndarray:
-    """Smooth random field, roughly -1 to 1, with the given size of its patches in metres."""
-    cells = max(4, int(np.ceil(grid.size * grid.spacing / wavelength)) + 3)
-    field = np.random.default_rng(seed).normal(0, 0.5, (cells, cells)).astype(np.float32)
-    scale = (cells - 3) / grid.size
-    return np.asarray(Image.fromarray(field).resize((grid.size, grid.size), Image.BICUBIC, box=(1, 1, 1 + scale * grid.size, 1 + scale * grid.size)))
+    """Smooth random field, roughly -1 to 1, with the given size of its patches in metres. It continues in neighbouring squares."""
+    west, north = (grid.origin[0] - grid.half) / wavelength, -(grid.origin[1] + grid.half) / wavelength
+    column, row = int(np.floor(west)) - 3, int(np.floor(north)) - 3
+    side = grid.size * grid.spacing / wavelength
+    count = int(np.ceil(side)) + 8
+    field = _dice(np.arange(row, row + count)[:, None], np.arange(column, column + count)[None, :], seed)
+    left, top = west - column, north - row
+    return np.asarray(Image.fromarray(field).resize((grid.size, grid.size), Image.BICUBIC, box=(left, top, left + side, top + side)))
+
+
+def _dice(row: np.ndarray, column: np.ndarray, seed: int) -> np.ndarray:
+    """Normally spread random numbers that depend only on the place, half as wide as usual."""
+    with np.errstate(over="ignore"):
+        code = (row.astype(np.int64).astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ (column.astype(np.int64).astype(np.uint64) * np.uint64(0xC2B2AE3D27D4EB4F)) ^ np.uint64(seed * 0x165667B19E3779F9 & 0xFFFFFFFFFFFFFFFF)
+        for shift, factor in ((30, 0xBF58476D1CE4E5B9), (27, 0x94D049BB133111EB)):
+            code = (code ^ (code >> np.uint64(shift))) * np.uint64(factor)
+        code ^= code >> np.uint64(31)
+    return (0.5 * ndtri((code >> np.uint64(11)).astype(np.float64) / 2.0**53 * 0.9999 + 0.00005)).astype(np.float32)
 
 
 WALKED = {"path", "footway", "steps", "track", "bridleway", "cycleway", "pedestrian"}
@@ -147,6 +161,12 @@ def _join(height: np.ndarray, rows: np.ndarray, cols: np.ndarray, spacing: float
     return result
 
 
+def _half_width(item: dict) -> float:
+    from .ground import road_width  # imports this module
+
+    return road_width(item) / 2 + 0.8
+
+
 def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndarray | None = None) -> np.ndarray:
     """Level the ground across paths and roads and limit the rise along them, so they can be walked."""
     lines, dry, widths = [], [], []
@@ -162,7 +182,7 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
             continue
         lines.append(line)
         dry.append(inside)
-        widths.append(np.full(int(inside.sum()), 1.6 if item["type"] in WALKED else 3.5))
+        widths.append(np.full(int(inside.sum()), 1.6 if item["type"] in WALKED else max(3.5, _half_width(item))))
     if not lines:
         return height
     spots, widths = np.concatenate([line[inside] for line, inside in zip(lines, dry)]), np.concatenate(widths)

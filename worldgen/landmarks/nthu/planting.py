@@ -1,0 +1,61 @@
+"""Single trees that belong to the look of the campus: banyans at the gate, plum trees around the grave, cherry trees on the ridge."""
+
+from __future__ import annotations
+
+import numpy as np
+from shapely import STRtree
+from shapely.geometry import LineString, Point, Polygon
+
+from . import kit as K
+
+PLUM = Polygon([(-431, 222), (-405, 232), (-370, 262), (-330, 288), (-318, 304), (-330, 322), (-372, 300), (-410, 268), (-438, 250)])
+PLUM_GRAVE = Polygon(K.circle(-446.0, 196.0, 34.0, 24))
+CHERRY = Polygon(K.circle(-475.0, -311.0, 32.0, 24))
+GATE_ROAD = [(223, 626), (220, 623), (186, 578), (162, 547), (97, 460)]
+HALL_ROW = [(-13.0, 325.0), (-37.0, 350.0), (-68.0, 364.0)]  # 南洋杉 in front of the auditorium
+PINES = Polygon([(-34, 582), (-60, 541), (-46, 531), (-30, 545), (-22, 575)])
+PALMS = [(-22.0, 157.0), (-31.0, 163.0), (-40.0, 169.0), (-50.0, 175.0), (-60.0, 181.0), (-71.0, 189.0)]
+
+
+def name_trees(features: list[dict], shift: np.ndarray) -> None:
+    """The trees that the map shows around the clock are clipped junipers."""
+    for f in features:
+        if f["type"] == "tree" and f["shape"] == "point" and np.hypot(*(np.asarray(f["points"][0][:2]) - shift - (46.0, 458.0))) < 14:
+            f["tags"].setdefault("species", "Juniperus chinensis")
+            f["tags"].setdefault("height", "4")
+
+
+def trees(frame, features: list[dict]) -> list[dict]:
+    m, turn, result = K.Campus(frame, lambda x, y: np.zeros(np.shape(x))), np.random.default_rng(29), []
+    near = [f for f in features if np.hypot(*(m.points(f).mean(axis=0) - (-170, 130))) < 1100]
+    taken = [m.shape(f).buffer(2.5) for f in near if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 3]
+    taken += [LineString(m.points(f)).buffer(2.4) for f in near if f["kind"] == "highway" and f["shape"] == "line" and len(f["points"]) > 1]
+    taken += [m.shape(f) for f in near if f["kind"] == "highway" and f["shape"] == "area"]
+    blocked = STRtree(taken)
+
+    def plant(species: str, x: float, y: float, low: float, high: float) -> None:
+        if len(blocked.query(Point(x, y), predicate="intersects")) or any(np.hypot(x - q[0], y - q[1]) < 3.2 for q in placed[-80:]):
+            return
+        placed.append((x, y))
+        east, north = m.scene([x, y])
+        result.append({"species": species, "x": float(east), "y": float(north), "height": float(turn.uniform(low, high))})
+
+    placed: list[tuple] = []
+    line = K.along(GATE_ROAD, 1.0)
+    side = K.sideways(line)
+    for s in (-1, 1):
+        for i in range(8, len(line) - 4, 9):
+            plant("banyan", *(line[i] + side[i] * s * turn.uniform(6.5, 8.0)), 8, 11)
+    row = K.along(HALL_ROW, 4.6)
+    for x, y in row:
+        plant("cedar", x, y, 10, 14)
+    for x, y in PALMS:
+        plant("royal_palm", x, y, 6, 8)
+    for area, species, spacing, low, high in ((PLUM, "cherry", 6.0, 3.0, 4.5), (PLUM_GRAVE, "cherry", 7.5, 3.0, 4.5), (CHERRY, "cherry", 6.5, 4.0, 6.0), (PINES, "pine", 7.0, 8.0, 12.0)):
+        x0, y0, x1, y1 = area.bounds
+        for x in np.arange(x0, x1, spacing):
+            for y in np.arange(y0, y1, spacing):
+                p = (x + turn.uniform(-1.8, 1.8), y + turn.uniform(-1.8, 1.8))
+                if area.contains(Point(p)):
+                    plant(species, *p, low, high)
+    return result

@@ -46,7 +46,7 @@ func _exit_tree() -> void:
 
 
 ## data holds 257 start numbers and then the trees. corner is the north-west corner, y the level of the lowest tree.
-func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray) -> void:
+func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray, high := -1.0) -> void:
 	if _library == null or amount == 0:
 		return
 	var starts := data.slice(0, 257 * 4).to_int32_array()
@@ -67,9 +67,10 @@ func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray) -> 
 	material.set_shader_parameter("until", reach.z)
 	var holder := Node3D.new()
 	add_child(holder)
-	var highest := 0
-	for i in range(amount):
-		highest = maxi(highest, records.decode_u16(i * BLOCK + 4))
+	var highest := int(high * 16.0)
+	if high < 0.0:
+		for i in range(amount):
+			highest = maxi(highest, records.decode_u16(i * BLOCK + 4))
 	for cell in 16:
 		var first := starts[cell * 16]
 		var number := starts[cell * 16 + 16] - first

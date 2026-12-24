@@ -208,6 +208,6 @@ def write(path, parts: list[dict]) -> list[dict]:
         for part in parts:
             body = part["starts"].tobytes() + part["records"].tobytes()
             handle.write(body)
-            listing.append({k: part[k] for k in ("x", "z", "low", "count")} | {"at": at})
+            listing.append({k: part[k] for k in ("x", "z", "low", "count")} | {"high": round(int(part["records"]["y"].max()) / 16, 1), "at": at})
             at += len(body)
     return listing

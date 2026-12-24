@@ -12,6 +12,7 @@ Optional:
 
     def site(frame, ground, features) -> list[dict]    ground to level first, see terrain.level_sites
     def build_far(frame, ground, features) -> Mesh     a simple version for more than SWITCH metres away
+    REACH = 900.0                                      metres from POSITION to its farthest part, for whole regions
     VIEW = ((lat, lon), (lat, lon))                    where to stand at the start, and what to look at
     FLOODLIGHT = 0.5                                   how strongly lamps light it up after dark, 0 to 1
     def amend(features) -> None                        add missing tags to map features, or whole features, before
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import importlib
 import pkgutil
+import warnings
 
 from ..geo import LocalFrame
 
@@ -38,14 +40,19 @@ TREES = {"broadleaf": "闊葉樹（樟樹、台灣欒樹等）", "banyan": "榕�
          "cherry": "櫻花、梅花", "flame": "鳳凰木", "bamboo": "竹叢", "shrub": "灌木與綠籬"}
 
 
-def inside(frame: LocalFrame, half: float) -> list:
-    """Landmark modules whose position lies in the walkable square."""
+def everything() -> list:
+    """All landmark modules. One that cannot be loaded is left out with a warning."""
     found = []
     for entry in pkgutil.iter_modules(__path__):
         if entry.name.startswith("_"):  # shared parts, not a landmark
             continue
-        module = importlib.import_module(f"{__name__}.{entry.name}")
-        x, y = frame.to_local(*module.POSITION)
-        if max(abs(x), abs(y)) < half - 100:
-            found.append(module)
+        try:
+            found.append(importlib.import_module(f"{__name__}.{entry.name}"))
+        except Exception as error:
+            warnings.warn(f"landmark {entry.name} left out: {type(error).__name__}: {error}")
     return found
+
+
+def inside(frame: LocalFrame, half: float) -> list:
+    """Landmark modules whose position lies in the walkable square."""
+    return [module for module in everything() if max(abs(v) for v in frame.to_local(*module.POSITION)) < half - 100]

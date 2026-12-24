@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import rasterio
+import rasterio.windows
 from rasterio.enums import Resampling
 from rasterio.errors import RasterioIOError
 from rasterio.vrt import WarpedVRT
 
 from ..geo import Grid, LocalFrame
+
+# Copies of parts of remote files, by address. Used while a region is built, square by square.
+local: dict[str, str] = {}
 
 GDAL_ENV = dict(
     GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
@@ -34,11 +39,12 @@ def _overview_level(source, spacing: float) -> int | None:
 def _read_one(url: str, frame: LocalFrame, grid: Grid, bands, resampling, missing_ok: bool):
     with rasterio.Env(**GDAL_ENV):
         try:
-            source = rasterio.open(f"/vsicurl/{url}")
+            path = local.get(url) or f"/vsicurl/{url}"
+            source = rasterio.open(path)
             level = _overview_level(source, grid.spacing)
             if level is not None:
                 source.close()
-                source = rasterio.open(f"/vsicurl/{url}", OVERVIEW_LEVEL=level)
+                source = rasterio.open(path, OVERVIEW_LEVEL=level)
         except RasterioIOError as error:
             if missing_ok and ("404" in str(error) or "does not exist" in str(error)):
                 return None
@@ -61,3 +67,41 @@ def read(urls: list[str], frame: LocalFrame, grid: Grid, *, bands=(1,), resampli
                 block = np.where(valid(block), block, np.nan)
                 result = np.where(np.isnan(result), block, result)
     return result
+
+
+def copy(url: str, bounds, path: Path) -> bool:
+    """Save the part of a remote file inside west, south, east, north. False where the file does not exist."""
+    if path.exists():
+        return True
+    with rasterio.Env(**GDAL_ENV):
+        try:
+            source = rasterio.open(f"/vsicurl/{url}")
+        except RasterioIOError as error:
+            if "404" in str(error) or "does not exist" in str(error):
+                return False
+            raise
+        with source:
+            part = rasterio.windows.from_bounds(*bounds, transform=source.transform)
+            left, top = max(0, int(part.col_off)), max(0, int(part.row_off))
+            right, bottom = min(source.width, int(part.col_off + part.width) + 2), min(source.height, int(part.row_off + part.height) + 2)
+            if right <= left or bottom <= top:
+                return False
+            part = rasterio.windows.Window(left, top, right - left, bottom - top)
+            # Strips in parallel, because one long read uses a single connection.
+            step = 1024
+            rows = list(range(top, bottom, step))
+
+            def strip(row: int) -> np.ndarray:
+                with rasterio.Env(**GDAL_ENV), rasterio.open(f"/vsicurl/{url}") as again:
+                    return again.read(window=rasterio.windows.Window(part.col_off, row, part.width, min(step, bottom - row)))
+
+            with ThreadPoolExecutor(6) as pool:
+                data = np.concatenate(list(pool.map(strip, rows)), 1)
+            profile = {"driver": "GTiff", "width": data.shape[2], "height": data.shape[1], "count": data.shape[0], "dtype": data.dtype, "crs": source.crs, "nodata": source.nodata,
+                       "transform": source.window_transform(part), "tiled": True, "blockxsize": 256, "blockysize": 256, "compress": "deflate", "zlevel": 1}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial = path.with_name(path.name + ".partial")
+            with rasterio.open(partial, "w", **profile) as target:
+                target.write(data)
+            partial.replace(path)
+    return True

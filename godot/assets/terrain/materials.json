@@ -104,6 +104,22 @@
     "license": "CC0"
   },
   {
+    "key": "concrete",
+    "label": "水泥地",
+    "tile": 4.0,
+    "asset": "concrete_floor_worn_001",
+    "url": "https://polyhaven.com/a/concrete_floor_worn_001",
+    "license": "CC0"
+  },
+  {
+    "key": "sidewalk",
+    "label": "人行道磚",
+    "tile": 1.8,
+    "asset": "concrete_tiles_02",
+    "url": "https://polyhaven.com/a/concrete_tiles_02",
+    "license": "CC0"
+  },
+  {
     "key": "stone",
     "label": "石材",
     "tile": 3.0,
@@ -181,6 +197,22 @@
     "tile": 4.0,
     "asset": "asphalt_02",
     "url": "https://polyhaven.com/a/asphalt_02",
+    "license": "CC0"
+  },
+  {
+    "key": "rock",
+    "label": "岩石",
+    "tile": 6.0,
+    "asset": "dark_rock_02",
+    "url": "https://polyhaven.com/a/dark_rock_02",
+    "license": "CC0"
+  },
+  {
+    "key": "bark",
+    "label": "樹皮",
+    "tile": 1.5,
+    "asset": "pine_bark",
+    "url": "https://polyhaven.com/a/pine_bark",
     "license": "CC0"
   },
   {
