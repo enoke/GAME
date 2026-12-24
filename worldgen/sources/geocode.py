@@ -43,16 +43,50 @@ def region(lat: float, lon: float) -> tuple[str, ...]:
     return tuple(dict.fromkeys(n for n in names if n))[:2]
 
 
+PLACES = {"natural", "historic", "tourism", "man_made", "building", "place", "boundary", "leisure", "waterway", "landuse", "mountain_pass"}
+WIKIDATA = "https://www.wikidata.org/w/api.php"
+
+
+def _wikidata(text: str) -> Place | None:
+    """Famous places by their name in any language. OpenStreetMap often lacks the Chinese one."""
+    for language in ("zh", "en"):
+        params = {"action": "wbsearchentities", "search": text, "language": language, "uselang": "zh-tw", "format": "json", "limit": 5}
+        found = cache.document("wikisearch", params, lambda: request_json("GET", WIKIDATA, params=params)).get("search", [])
+        if not found:
+            continue
+        ids = [entry["id"] for entry in found]
+        params = {"action": "wbgetentities", "ids": "|".join(ids), "props": "claims|labels", "languages": "zh-tw|zh|en", "format": "json"}
+        entities = cache.document("wikientity", params, lambda: request_json("GET", WIKIDATA, params=params)).get("entities", {})
+        for key in ids:
+            claims = entities.get(key, {}).get("claims", {}).get("P625")
+            value = claims and claims[0].get("mainsnak", {}).get("datavalue", {}).get("value")
+            if value and value.get("globe", "").endswith("Q2"):  # on Earth
+                labels = {k: v["value"] for k, v in entities[key].get("labels", {}).items()}
+                name = labels.get("zh-tw") or labels.get("zh") or labels.get("en") or text
+                return Place(text, float(value["latitude"]), float(value["longitude"]), name, f"wikidata/{key}", tuple(dict.fromkeys(n for n in (labels.get("en"), name, text) if n)))
+    return None
+
+
 def find(text: str) -> Place:
     position = parse_position(text)
     if position:
         return Place(text.strip(), *position, label=text.strip(), kind="position", aliases=region(*position))
-    params = {"q": text, "format": "jsonv2", "limit": 1, "namedetails": 1, "accept-language": "zh-TW,en"}
+    text = text.strip()
+    params = {"q": text, "format": "jsonv2", "limit": 8, "namedetails": 1, "accept-language": "zh-TW,en"}
     hits = cache.document("geocode", params, lambda: request_json("GET", NOMINATIM, params=params))
+    # A street or a stop may carry the name of the thing itself.
+    hits = [h for h in hits if h.get("category") in PLACES] or hits
+    if not hits or float(hits[0].get("importance") or 0) < 0.2:
+        try:
+            known = _wikidata(text)
+        except Exception:
+            known = None
+        if known:
+            return known
     if not hits:
         raise LookupError(f"no place found for: {text}")
     hit = hits[0]
     names = hit.get("namedetails") or {}
-    aliases = [names.get("name:en"), names.get("name"), text.strip()]
-    return Place(text.strip(), float(hit["lat"]), float(hit["lon"]), hit["display_name"], f"{hit.get('category')}/{hit.get('type')}",
+    aliases = [names.get("name:en"), names.get("name"), text]
+    return Place(text, float(hit["lat"]), float(hit["lon"]), hit["display_name"], f"{hit.get('category')}/{hit.get('type')}",
                  tuple(dict.fromkeys(n for n in aliases if n)))

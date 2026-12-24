@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
@@ -101,6 +101,28 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarra
     return result
 
 
+def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:
+    """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order."""
+    result = height.copy()
+    for site in sites:
+        sheet = Image.new("L", (grid.size, grid.size))
+        ImageDraw.Draw(sheet).polygon([(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in site["ring"])], fill=1)
+        away = ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing
+        t = np.clip(1 - away / max(site.get("fade", 0.0), 1e-6), 0, 1)
+        result += (site["height"] - result) * (t * t * (3 - 2 * t))
+    return result.astype(np.float32)
+
+
+def tuck_under(far: np.ndarray, far_grid: Grid, near: np.ndarray, near_grid: Grid) -> np.ndarray:
+    """Lower the backdrop below the detailed terrain, or tree tops in it would stick out of the ground."""
+    result = far.copy()
+    gx, gy = np.meshgrid(far_grid.x(), far_grid.y())
+    inside = np.maximum(np.abs(gx), np.abs(gy)) < near_grid.half - far_grid.spacing
+    lowest = ndimage.minimum_filter(near, int(2 * far_grid.spacing / near_grid.spacing) + 1)
+    result[inside] = np.minimum(far[inside], sample(lowest, near_grid, gx[inside], gy[inside]))
+    return result
+
+
 def _reaches(slope: np.ndarray, grid: Grid, radii):
     """Spots around the centre that lie inside the grid, as (radius, x, y, row, column)."""
     for radius in radii:
@@ -119,12 +141,14 @@ def _open_heading(height: np.ndarray, grid: Grid, x: float, y: float) -> float:
     return float(np.degrees(angles[int(np.argmin(drop))]))
 
 
-def find_spawn(height: np.ndarray, grid: Grid, features: list[dict] = ()) -> dict:
+def find_spawn(height: np.ndarray, grid: Grid, features: list[dict] = (), blocked: np.ndarray | None = None) -> dict:
     """A flat, dry spot 120-450 m from the centre that looks up at it.
 
     Steep mountains may have none. Then it is the least steep spot nearby, which can be the summit itself.
     """
     slope = ndimage.maximum_filter(slope_degrees(height, grid.spacing), 7)
+    if blocked is not None:  # nobody can stand inside a building or on water
+        slope = np.where(blocked, 90, slope)
     best = None
     for radius, x, y, row, col in _reaches(slope, grid, range(120, 460, 30)):
         if slope[row, col] > 14 or height[row, col] < 0.5:

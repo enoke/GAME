@@ -6,6 +6,7 @@ const BACKDROP_CHUNKS := 8
 
 var package: ScenePackage
 var terrain: Terrain3D
+var models: Models
 var _far: Image
 
 
@@ -19,6 +20,9 @@ func build(source: ScenePackage) -> bool:
 	_build_backdrop(far)
 	if package.info.get("sea", false):
 		_build_sea()
+	models = Models.new()
+	add_child(models)
+	models.build(package)
 	return true
 
 

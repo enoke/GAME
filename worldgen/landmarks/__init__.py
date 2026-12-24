@@ -8,6 +8,11 @@ Each module in this package describes one landmark and offers:
     def replaces(feature: dict) -> bool         map features the model stands in for
     def build(frame, ground, features) -> Mesh  the model in local metres of the scene
 
+Optional:
+
+    def site(frame, ground, features) -> list[dict]    ground to level first, see terrain.level_sites
+    def build_far(frame, ground, features) -> Mesh     a simple version for more than SWITCH metres away
+
 ground(x, y) gives the height of the terrain in metres. The model is used in every
 scene whose walkable terrain contains POSITION.
 """

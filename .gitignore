@@ -6,6 +6,7 @@ data/scenes/
 data/models/
 godot/assets/terrain/*.png
 godot/assets/terrain/*.import
+godot/assets/walls/
 tools/
 godot/.godot/
 shots/

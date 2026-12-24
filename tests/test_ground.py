@@ -117,7 +117,9 @@ def test_ground_of_built_scenes(folder):
     control = np.fromfile(folder / "control.u32", "<u4")
     assert control.size == info["near"]["size"] ** 2 and (control >> 27).max() < len(MATERIALS) and ((control >> 22) & 31).max() < len(MATERIALS)
     assert Image.open(folder / "tint.png").size == (info["near"]["size"],) * 2 and Image.open(folder / "far_colour.png").size == (info["far"]["size"],) * 2
-    assert [m["key"] for m in info["ground"]["materials"]] == [m.key for m in MATERIALS]
+    # New materials are added at the end, so packages from before still fit.
+    keys = [m["key"] for m in info["ground"]["materials"]]
+    assert len(keys) >= 10 and keys == [m.key for m in MATERIALS][:len(keys)]
     assert sum(m["share"] for m in info["ground"]["materials"]) == pytest.approx(1, abs=0.01)
     assert (folder / "report.html").stat().st_size > 20_000
 

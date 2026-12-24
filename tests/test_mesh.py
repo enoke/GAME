@@ -34,6 +34,8 @@ def test_file_is_valid_glb(tmp_path):
     assert (magic, version, size) == (b"glTF", 2, len(data))
     length = struct.unpack("<I", data[12:16])[0]
     document = json.loads(data[20:20 + length])
-    assert [n["name"] for n in document["nodes"]] == ["stone", "glass-pass"] and document["accessors"][1]["max"][1] == 1
+    names = [n["name"] for n in document["nodes"]]
+    assert sum(n.startswith("stone@") for n in names) >= 1 and sum(n.startswith("glass-pass@") for n in names) >= 1
+    assert sum(document["accessors"][m["primitives"][0]["indices"]]["count"] for m in document["meshes"]) == mesh.triangles * 3
     with pytest.raises(ValueError):
         mesh.add([[0, 0, 0]], [[0, 0, 0]], "cheese")

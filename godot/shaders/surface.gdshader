@@ -1,0 +1,83 @@
+shader_type spatial;
+// Walls, roofs and floors of models. UV holds metres, COLOR the reflectance.
+
+uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool textured = false;
+uniform bool windows = false;
+uniform float tile = 3.0;
+uniform float roughness = 0.7;
+uniform float metallic = 0.0;
+uniform float glow = 0.0;
+uniform float night = 0.0;
+const float NEUTRAL = 0.30;
+const vec2 BAY = vec2(2.8, 3.3);
+
+varying vec3 world;
+
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+
+void vertex() {
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec3 colour = COLOR.rgb;
+	float rough = roughness;
+	vec3 n = normalize(NORMAL);
+	if (textured) {
+		vec2 uv = vec2(UV.x, -UV.y) / tile;
+		colour *= texture(albedo_height, uv).rgb / NEUTRAL;
+		vec4 bump = texture(normal_rough, uv);
+		rough = bump.a;
+		// Tangents from the screen, because the files carry none.
+		vec3 px = dFdx(VERTEX), py = dFdy(VERTEX);
+		vec2 ux = dFdx(UV), uy = dFdy(UV);
+		float turn = ux.x * uy.y - uy.x * ux.y;
+		if (abs(turn) > 1e-12) {
+			vec3 t = normalize((px * uy.y - py * ux.y) / turn);
+			vec3 b = normalize((py * ux.x - px * uy.x) / turn);
+			vec3 m = bump.rgb * 2.0 - 1.0;
+			n = normalize(t * m.x + b * m.y + n * m.z);
+		}
+	}
+	// Large soft stains keep big surfaces from looking printed.
+	colour *= 0.86 + 0.28 * noise(world.xz / 6.0 + world.y / 5.0);
+	float metal = metallic;
+	float specular = 0.4;
+	vec3 light = COLOR.rgb * glow;
+	if (windows && UV.y > 0.0) {
+		float style = fract(dot(COLOR.rgb, vec3(91.7, 57.3, 33.1)));
+		vec2 cell = floor(UV / BAY);
+		vec2 at = fract(UV / BAY);
+		vec2 half_size = vec2(mix(0.20, 0.42, style), mix(0.24, 0.36, fract(style * 7.0)));
+		vec2 off = abs(at - vec2(0.5, 0.54)) - half_size;
+		// Far away the windows melt into the average instead of flickering.
+		vec2 width = fwidth(UV / BAY);
+		float blur = clamp(max(width.x, width.y) * 1.5, 0.004, 0.5);
+		float glass = smoothstep(blur, -blur, max(off.x, off.y));
+		float frame = smoothstep(0.035 + blur, 0.035 - blur, abs(max(off.x, off.y))) * step(blur, 0.12);
+		float chance = hash(cell + floor(COLOR.rg * 400.0));
+		vec3 pane = mix(vec3(0.015, 0.02, 0.026), vec3(0.10, 0.095, 0.085), step(0.72, chance) * 0.7);
+		colour = mix(colour, colour * 0.55 + 0.04, frame);
+		colour = mix(colour, pane, glass * (1.0 - frame * 0.8));
+		rough = mix(rough, 0.07, glass);
+		specular = mix(specular, 0.6, glass);
+		n = normalize(mix(n, normalize(NORMAL), glass));
+		light += glass * night * step(0.55, hash(cell * 1.7 + 3.0 + floor(COLOR.gb * 300.0))) * vec3(1.0, 0.72, 0.42) * 0.9;
+	}
+	ALBEDO = clamp(colour, 0.0, 0.95);
+	ROUGHNESS = rough;
+	METALLIC = metal;
+	SPECULAR = specular;
+	NORMAL = n;
+	EMISSION = light;
+}

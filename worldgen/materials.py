@@ -11,6 +11,7 @@ import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import requests
@@ -21,8 +22,8 @@ from .config import ROOT, USER_AGENT
 from .sources.http import request_json
 
 FOLDER = ROOT / "godot" / "assets" / "terrain"
+WALL_FOLDER = ROOT / "godot" / "assets" / "walls"
 NEUTRAL = 0.30
-SIDE = 2048
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,22 @@ MATERIALS = [
     Material("soil", "brown_mud_02", "泥土", 3.5, (0.095, 0.072, 0.048)),
     Material("snow", "snow_02", "雪", 5.0, (0.800, 0.830, 0.870)),
     Material("forest", "forest_ground_04", "林地", 3.5, (0.070, 0.058, 0.038)),
+    Material("asphalt", "asphalt_02", "柏油", 4.0, (0.075, 0.075, 0.078), variety=0.2),
+    Material("paving", "precast_stone_paving", "鋪面", 3.0, (0.200, 0.185, 0.165), variety=0.4),
+]
+# Textures for models. The keys are the surface names in mesh.py; surfaces without a texture are plain.
+WALLS = [
+    Material("stone", "grey_plaster_02", "石材", 3.0, (0.30, 0.27, 0.22), variety=0.3),
+    Material("stone_blocks", "white_sandstone_blocks_02", "石塊牆", 3.0, (0.33, 0.29, 0.23), variety=0.4),
+    Material("marble", "marble_01", "大理石", 3.0, (0.55, 0.50, 0.42), variety=0.3),
+    Material("brick", "castle_brick_02_red", "磚牆", 2.4, (0.24, 0.09, 0.05), variety=0.5),
+    Material("plaster", "painted_plaster_wall", "灰泥", 3.0, (0.45, 0.40, 0.33), variety=0.2),
+    Material("concrete", "concrete_wall_008", "混凝土", 3.0, (0.30, 0.29, 0.27), variety=0.3),
+    Material("roof_tiles", "clay_roof_tiles_02", "屋瓦", 2.5, (0.25, 0.09, 0.05), variety=0.3),
+    Material("roof_metal", "corrugated_iron_02", "金屬屋面", 2.0, (0.20, 0.21, 0.21), variety=0.2),
+    Material("wood", "dark_wooden_planks", "木板", 2.0, (0.12, 0.08, 0.05), variety=0.5),
+    Material("asphalt", "asphalt_02", "柏油", 4.0, (0.075, 0.075, 0.078), variety=0.2),
+    Material("cobble", "cobblestone_05", "石板路", 2.0, (0.15, 0.14, 0.12), variety=0.4),
 ]
 INDEX = {m.key: i for i, m in enumerate(MATERIALS)}
 
@@ -57,7 +74,7 @@ type="CompressedTexture2D"
 
 [deps]
 
-source_file="res://assets/terrain/{name}"
+source_file="res://assets/{name}"
 
 [params]
 
@@ -82,35 +99,37 @@ def neutral(diffuse: np.ndarray, variety: float = 1.0) -> np.ndarray:
     return encode(np.clip(grey + (linear - grey) * variety, 0, 1))
 
 
-def _image(entry: dict, mode: str) -> np.ndarray:
+def _image(entry: dict, mode: str, side: int) -> np.ndarray:
     data = requests.get(entry["url"], headers={"User-Agent": USER_AGENT}, timeout=60).content
     if hashlib.md5(data).hexdigest() != entry["md5"]:
         raise OSError(f"download damaged: {entry['url']}")
-    image = Image.open(io.BytesIO(data)).convert(mode).resize((SIDE, SIDE), Image.LANCZOS)
+    image = Image.open(io.BytesIO(data)).convert(mode).resize((side, side), Image.LANCZOS)
     return np.asarray(image, np.float32) / 255
 
 
-def pack(material: Material) -> None:
-    targets = [FOLDER / f"{material.key}_alb_ht.png", FOLDER / f"{material.key}_nrm_rgh.png"]
+def pack(material: Material, folder: Path = FOLDER, side: int = 2048) -> None:
+    targets = [folder / f"{material.key}_alb_ht.png", folder / f"{material.key}_nrm_rgh.png"]
     if all(t.exists() for t in targets):
         return
     files = request_json("GET", f"https://api.polyhaven.com/files/{material.asset}")
     pick = lambda name: files[name]["2k"]["jpg"]
-    diffuse, height = _image(pick("Diffuse"), "RGB"), _image(pick("Displacement"), "L")
-    normal, rough = _image(pick("nor_gl"), "RGB"), _image(pick("Rough"), "L")
+    diffuse, height = _image(pick("Diffuse"), "RGB", side), _image(pick("Displacement"), "L", side)
+    normal, rough = _image(pick("nor_gl"), "RGB", side), _image(pick("Rough"), "L", side)
     low, high = np.percentile(height, [0.5, 99.5])
     height = np.clip((height - low) / max(high - low, 1e-3), 0.02, 1)
     sheets = [np.dstack([neutral(diffuse, material.variety), (height * 255).astype(np.uint8)]),
               (np.dstack([normal, np.clip(rough, 0.05, 1)]) * 255 + 0.5).astype(np.uint8)]
     for target, sheet in zip(targets, sheets):
         Image.fromarray(sheet, "RGBA").save(target, compress_level=4)
-        target.with_name(target.name + ".import").write_text(IMPORT.format(name=target.name), "utf-8")
+        target.with_name(target.name + ".import").write_text(IMPORT.format(name=f"{folder.name}/{target.name}"), "utf-8")
 
 
 def install(log=print) -> None:
     FOLDER.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(4) as pool:
+    WALL_FOLDER.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(3) as pool:
         list(pool.map(pack, MATERIALS))
-    listing = [{"key": m.key, "label": m.label, "tile": m.tile, "asset": m.asset, "url": f"https://polyhaven.com/a/{m.asset}", "license": "CC0"} for m in MATERIALS]
+        list(pool.map(lambda m: pack(m, WALL_FOLDER, 1024), WALLS))
+    listing = [{"key": m.key, "label": m.label, "tile": m.tile, "asset": m.asset, "url": f"https://polyhaven.com/a/{m.asset}", "license": "CC0"} for m in MATERIALS + WALLS]
     (FOLDER / "materials.json").write_text(json.dumps(listing, ensure_ascii=False, indent=2), "utf-8")
-    log(f"{len(MATERIALS)} ground textures ready in {FOLDER}")
+    log(f"{len(MATERIALS)} ground and {len(WALLS)} wall textures ready in {FOLDER.parent}")

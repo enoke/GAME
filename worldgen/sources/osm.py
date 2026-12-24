@@ -10,8 +10,9 @@ from ..geo import LocalFrame
 from .http import request_json
 
 SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
-KEYS = ("waterway", "natural", "highway", "building", "landuse", "leisure", "amenity", "tourism")
-TAGS = KEYS + ("name", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel")
+KEYS = ("waterway", "natural", "highway", "building", "landuse", "leisure", "amenity", "tourism", "building:part", "man_made", "historic", "barrier")
+TAGS = KEYS + ("name", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel", "layer", "location", "building:part", "building:material", "building:colour", "building:facade:colour", "building:facade:material",
+               "building:min_level", "min_height", "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "wikidata", "name:en")
 # Large areas are relations. Woods are left out: theirs can cover a whole mountain range.
 RELATIONS = "water|sand|beach|shingle|scree|bare_rock|glacier|wetland"
 CREDIT = {"source": "OpenStreetMap", "license": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"}
@@ -21,8 +22,8 @@ def query(bounds) -> str:
     # Whole hundredths of a degree, so places close together share one download.
     west, south, east, north = (f(v * 100) / 100 for f, v in zip((math.floor, math.floor, math.ceil, math.ceil), bounds))
     box = f"({south:.2f},{west:.2f},{north:.2f},{east:.2f})"
-    parts = "".join(f'nwr["{key}"]{box};' for key in KEYS[:6]) + f'node["amenity"="parking"]{box};way["amenity"="parking"]{box};node["tourism"="viewpoint"]{box};'
-    return f'[out:json][timeout:50];({parts});out tags geom;rel["natural"~"^({RELATIONS})$"]{box};out geom;'
+    parts = "".join(f'nwr["{key}"]{box};' for key in (*KEYS[:6], "building:part")) + f'node["amenity"="parking"]{box};way["amenity"="parking"]{box};node["tourism"="viewpoint"]{box};'
+    return f'[out:json][timeout:50];({parts});out tags geom;rel["natural"~"^({RELATIONS})$"]{box};out geom;rel["building"]{box};out geom;'
 
 
 def _join(pieces: list[list[dict]]) -> list[list[dict]]:

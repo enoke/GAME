@@ -18,7 +18,7 @@ SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "
 
 
 class Mesh:
-    """Triangles grouped by (surface, colour). A new group means a new draw call, so use few colours."""
+    """Triangles grouped by surface. Colours are stored per vertex, so any number of them is free."""
 
     def __init__(self) -> None:
         self.groups: dict[tuple, list] = {}
@@ -61,8 +61,11 @@ class Mesh:
     def quad(self, a, b, c, d, surface, colour=(0.5, 0.5, 0.5), **options) -> None:
         self.add([a, b, c, d], [[0, 1, 2], [0, 2, 3]], surface, colour, **options)
 
-    def prism(self, ring, low: float, high: float, surface, colour=(0.5, 0.5, 0.5), top=None, top_colour=None, bottom: bool = False, holes=(), **options) -> None:
-        """Upright walls over a closed outline [(x, y), ...], with a flat top. The outline may be concave."""
+    def prism(self, ring, low: float, high: float, surface, colour=(0.5, 0.5, 0.5), top=None, top_colour=None, bottom: bool = False, holes=(), v_range=None, bay: float = 0.0, **options) -> None:
+        """Upright walls over a closed outline [(x, y), ...], with a flat top. The outline may be concave.
+
+        v_range gives the texture heights at foot and top; bay stretches every wall to a whole number of bays.
+        """
         from shapely import constrained_delaunay_triangles
         from shapely.geometry import Polygon
         from shapely.geometry.polygon import orient
@@ -79,9 +82,13 @@ class Mesh:
                 q = np.roll(p, -1, axis=0)
                 length = np.concatenate([[0], np.cumsum(np.hypot(*(q - p).T))])
                 n = len(p)
+                left, right = length[:-1], length[1:]
+                if bay:
+                    left, right = np.zeros(n), np.round((right - left) / bay) * bay
+                v0, v1 = v_range or (0.0, high - low)
                 v = np.concatenate([np.c_[p, np.full(n, low)], np.c_[q, np.full(n, low)], np.c_[q, np.full(n, high)], np.c_[p, np.full(n, high)]])
                 i = np.arange(n)
-                uv = np.concatenate([np.c_[length[:-1], np.zeros(n)], np.c_[length[1:], np.zeros(n)], np.c_[length[1:], np.full(n, high - low)], np.c_[length[:-1], np.full(n, high - low)]])
+                uv = np.concatenate([np.c_[left, np.full(n, v0)], np.c_[right, np.full(n, v0)], np.c_[right, np.full(n, v1)], np.c_[left, np.full(n, v1)]])
                 self.add(v, np.concatenate([np.c_[i, i + n, i + 2 * n], np.c_[i, i + 2 * n, i + 3 * n]]), surface, colour, uv=uv, **options)
             triangles = [np.asarray(orient(t).exterior.coords)[:3, :2] for t in constrained_delaunay_triangles(part).geoms]
             flat = np.concatenate(triangles)
@@ -130,31 +137,42 @@ class Mesh:
         points = np.concatenate([p[0] for parts in self.groups.values() for p in parts])
         return points.min(0), points.max(0)
 
-    def write(self, path: Path) -> None:
-        """One glTF mesh per group. Its name is 'surface' or 'surface-pass' when the player may walk through."""
-        binary, views, accessors, meshes, materials, nodes = bytearray(), [], [], [], [], []
+    def write(self, path: Path, cell: float = 256.0) -> None:
+        """Save as GLB, cut into square cells so that the game can skip what is out of view.
 
-        def store(data: np.ndarray, kind: str, target: int, component: int, limits: bool = False) -> int:
+        A node is named 'surface@column_row', or 'surface-pass@...' where the player may walk through.
+        """
+        binary, views, accessors, meshes, nodes = bytearray(), [], [], [], []
+        surfaces = sorted({key[0] for key in self.groups})
+
+        def store(data: np.ndarray, kind: str, target: int, component: int, **extra) -> int:
             raw = data.tobytes()
             views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw), "target": target})
             binary.extend(raw + b"\0" * (-len(raw) % 4))
-            entry = {"bufferView": len(views) - 1, "componentType": component, "count": len(data), "type": kind}
-            if limits:
-                entry |= {"min": data.min(0).tolist(), "max": data.max(0).tolist()}
-            accessors.append(entry)
+            accessors.append({"bufferView": len(views) - 1, "componentType": component, "count": len(data), "type": kind, **extra})
             return len(accessors) - 1
 
+        joined: dict[tuple, list] = {}
         for (surface, colour, solid), parts in self.groups.items():
-            v, n, uv = (np.concatenate([p[i] for p in parts]) for i in range(3))
-            turn = lambda a: np.stack([a[:, 0], a[:, 2], -a[:, 1]], 1).astype("<f4")
-            packed = np.concatenate([turn(v), turn(n), uv.astype("<f4")], 1)
-            unique, index = np.unique(np.round(packed, 4), axis=0, return_inverse=True)
-            unique = unique.astype("<f4")
-            name = surface if solid else f"{surface}-pass"
-            materials.append({"name": surface, "pbrMetallicRoughness": {"baseColorFactor": [*colour, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
-            meshes.append({"name": name, "primitives": [{"material": len(materials) - 1, "indices": store(index.reshape(-1, 1).astype("<u4"), "SCALAR", 34963, 5125),
-                           "attributes": {"POSITION": store(unique[:, :3], "VEC3", 34962, 5126, True), "NORMAL": store(unique[:, 3:6], "VEC3", 34962, 5126), "TEXCOORD_0": store(unique[:, 6:8], "VEC2", 34962, 5126)}}]})
-            nodes.append({"name": name, "mesh": len(meshes) - 1})
+            for v, n, uv in parts:
+                joined.setdefault((surface, solid), []).append(np.concatenate([v, n, uv, np.broadcast_to(np.array(colour), v.shape)], 1))
+        for (surface, solid), parts in joined.items():
+            data = np.concatenate(parts).reshape(-1, 3, 11)
+            place = np.floor(data[:, :, :2].mean(1) / cell).astype(int)
+            cells, which = np.unique(place, axis=0, return_inverse=True)
+            for i, (column, row) in enumerate(cells):
+                block = data[which.ravel() == i].reshape(-1, 11)
+                turned = np.concatenate([block[:, [0, 2]], -block[:, 1:2], block[:, [3, 5]], -block[:, 4:5], block[:, 6:]], 1)
+                unique, index = np.unique(np.round(turned, 4), axis=0, return_inverse=True)
+                unique = unique.astype("<f4")
+                colour = np.concatenate([np.clip(unique[:, 8:11], 0, 1), np.ones((len(unique), 1))], 1)
+                name = f"{surface}{'' if solid else '-pass'}@{column}_{row}"
+                limits = {"min": unique[:, :3].min(0).tolist(), "max": unique[:, :3].max(0).tolist()}
+                meshes.append({"name": name, "primitives": [{"material": surfaces.index(surface), "indices": store(index.reshape(-1, 1).astype("<u4"), "SCALAR", 34963, 5125), "attributes": {
+                    "POSITION": store(unique[:, :3], "VEC3", 34962, 5126, **limits), "NORMAL": store(unique[:, 3:6], "VEC3", 34962, 5126),
+                    "TEXCOORD_0": store(unique[:, 6:8], "VEC2", 34962, 5126), "COLOR_0": store(np.round(colour * 65535).astype("<u2"), "VEC4", 34962, 5123, normalized=True)}}]})
+                nodes.append({"name": name, "mesh": len(meshes) - 1})
+        materials = [{"name": surface, "pbrMetallicRoughness": {"metallicFactor": 0.0, "roughnessFactor": 0.8}} for surface in surfaces]
         document = {"asset": {"version": "2.0", "generator": "worldgen"}, "scene": 0, "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes,
                     "materials": materials, "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(binary)}]}
         text = json.dumps(document, separators=(",", ":")).encode()

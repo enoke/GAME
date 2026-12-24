@@ -50,6 +50,21 @@ func _view(name: String, from: Vector3, to: Vector3) -> void:
 	player.camera.rotation = Vector3.ZERO
 
 
+## Pictures from chosen spots: --at="name,x,height,z,x,height,z[,hour];..." from one point to another, heights above ground.
+func _look() -> void:
+	for spot: String in str(options.get("at", "")).split(";", false):
+		var part := spot.split(",")
+		var n: Array[float] = []
+		for value in part.slice(1):
+			n.append(float(value))
+		if n.size() > 6:
+			main.daylight.hour = n[6]
+			main.daylight.update()
+		main.world.models.solidify(Vector3(n[0], main.world.ground(n[0], n[2]), n[2]))
+		await _view(part[0], Vector3(n[0], n[1], n[2]), Vector3(n[3], n[4], n[5]))
+	main.daylight.arrive(main.daylight.latitude)
+
+
 func _shots() -> void:
 	var spawn: Dictionary = main.world.package.info.spawn
 	await _save("1_spawn")
@@ -167,6 +182,42 @@ func _keys() -> void:
 	_press(KEY_F, false)
 	await _speed_after(0.5)
 	_check("landed back on the map", absf(player.position.x) < 2000 and absf(player.position.z) < 2000 and player.rescues == 0)
+
+
+## The sun must rise in the east, stand in the south at noon (north of the tropics) and set in the west.
+func _light() -> void:
+	var light: Daylight = main.daylight
+	var spots := {}
+	for hour: float in [6.0, 12.0, 18.0]:
+		light.hour = hour
+		light.update()
+		spots[hour] = light.sun_direction()
+	print("  noon altitude %.1f degrees in month %d at latitude %.1f" % [rad_to_deg(asin(spots[12.0].y)), light.month, light.latitude])
+	_check("east in the morning, west in the evening", spots[6.0].x > 0.5 and spots[18.0].x < -0.5)
+	_check("noon altitude", absf(rad_to_deg(asin(spots[12.0].y)) - (90.0 - absf(light.latitude - 21.5))) < 1.5)
+	_check("noon sun is in the south", light.latitude < 24.0 or spots[12.0].z > 0.0)
+	light.arrive(light.latitude)
+	var before := light.hour
+	_press(KEY_E, true)
+	for i in 60:
+		await get_tree().process_frame
+	_press(KEY_E, false)
+	_check("key E moves the sun", light.hour > before)
+	_press(KEY_X, true)
+	_press(KEY_X, false)
+	await _frames(3)
+	_check("key X changes the month", light.month == 8 or light.month == 2)
+	_press(KEY_EQUAL, true)
+	for i in 60:
+		await get_tree().process_frame
+	_press(KEY_EQUAL, false)
+	_check("key = brightens", light.brightness > 1.0)
+	for look: Array in [["light_noon", 12.0], ["light_evening", 20.5], ["light_night", 0.5]]:
+		light.arrive(light.latitude)
+		light.hour = look[1]
+		light.update()
+		await _save(look[0])
+	light.arrive(light.latitude)
 
 
 func _bench() -> void:

@@ -3,12 +3,12 @@ extends Node3D
 const KEYS := {
 	"forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT],
 	"run": [KEY_SHIFT], "jump": [KEY_SPACE], "sink": [KEY_CTRL], "fly": [KEY_F], "places": [KEY_TAB], "release": [KEY_ESCAPE],
+	"earlier": [KEY_Q], "later": [KEY_E], "month_back": [KEY_Z], "month_on": [KEY_X], "darker": [KEY_MINUS, KEY_KP_SUBTRACT], "brighter": [KEY_EQUAL, KEY_KP_ADD], "daylight_reset": [KEY_R],
 }
 
 var world: World
 var player := Player.new()
-var sun := DirectionalLight3D.new()
-var environment := WorldEnvironment.new()
+var daylight := Daylight.new()
 var title := Label.new()
 var status := Label.new()
 var places := ItemList.new()
@@ -16,7 +16,7 @@ var places := ItemList.new()
 
 func _ready() -> void:
 	_add_keys()
-	_add_sky()
+	add_child(daylight)
 	add_child(player)
 	_add_hud()
 	var options := _options()
@@ -49,6 +49,8 @@ func travel(scene: String) -> bool:
 		return false
 	var spawn: Dictionary = package.info.spawn
 	player.world = world
+	world.models.solidify(player.position)
+	daylight.arrive(package.info.lat)
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	player.camera.make_current()
 	player.set_physics_process(false)
@@ -77,41 +79,6 @@ func _add_keys() -> void:
 			InputMap.action_add_event(action, key)
 
 
-func _add_sky() -> void:
-	sun.rotation_degrees = Vector3(-34, 38, 0)
-	sun.light_color = Color(1.0, 0.95, 0.87)
-	sun.light_energy = 4.2
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 700.0
-	sun.directional_shadow_split_1 = 0.04
-	sun.directional_shadow_split_2 = 0.13
-	sun.directional_shadow_split_3 = 0.4
-	sun.light_angular_distance = 0.5
-	add_child(sun)
-	var sky_material := PhysicalSkyMaterial.new()
-	sky_material.turbidity = 3.0
-	sky_material.energy_multiplier = 3.2
-	sky_material.ground_color = Color(0.22, 0.24, 0.2)
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	var look := Environment.new()
-	look.background_mode = Environment.BG_SKY
-	look.sky = sky
-	look.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	look.tonemap_mode = Environment.TONE_MAPPER_AGX
-	look.tonemap_exposure = 1.7
-	# Ground colours are real reflectance (grass is about 0.08), so the light has to be strong.
-	look.ambient_light_sky_contribution = 1.0
-	look.ssao_enabled = true
-	look.ssao_radius = 2.0
-	look.fog_enabled = true
-	look.fog_density = 0.000035
-	look.fog_aerial_perspective = 0.75
-	look.fog_sky_affect = 0.0
-	environment.environment = look
-	add_child(environment)
-
-
 func _add_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -121,7 +88,7 @@ func _add_hud() -> void:
 		layer.add_child(label)
 	title.position = Vector2(24, 18)
 	status.position = Vector2(24, 82)
-	places.position = Vector2(24, 170)
+	places.position = Vector2(24, 230)
 	places.custom_minimum_size = Vector2(420, 320)
 	places.visible = false
 	places.item_activated.connect(func(index: int) -> void:
@@ -143,6 +110,12 @@ func _show_places(on: bool) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("places"):
 		_show_places(not places.visible)
+	elif event.is_action_pressed("month_back"):
+		daylight.shift(0.0, -1, 0.0)
+	elif event.is_action_pressed("month_on"):
+		daylight.shift(0.0, 1, 0.0)
+	elif event.is_action_pressed("daylight_reset"):
+		daylight.arrive(daylight.latitude)
 	elif event.is_action_pressed("release"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -152,8 +125,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-func _process(_delta: float) -> void:
+func _physics_process(_delta: float) -> void:
+	# One piece per step keeps the frame time even.
 	if world != null and player.world != null:
+		world.models.solidify(player.position, 1)
+
+
+func _process(delta: float) -> void:
+	if world != null and player.world != null:
+		var hours := Input.get_axis("earlier", "later") * delta * 1.5
+		var bright := Input.get_axis("darker", "brighter") * delta
+		if hours != 0.0 or bright != 0.0:
+			daylight.shift(hours, 0, bright)
 		var mode := ("快速飛行" if player.running else "飛行") if player.flying else ("跑步" if player.running else "步行")
-		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
-			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace]
+		status.text = "%d fps   海拔 %d m   %s %d km/h   速度 ×%.1f\n%s\nQ、E 太陽早晚   Z、X 月份   －、＝ 亮度   R 還原光線\nWASD 走   Shift 或連按兩下 W 跑   滾輪 調速度   F 飛行（Space 升、Ctrl 降）   Tab 換地點   Esc 離開" % [
+			Engine.get_frames_per_second(), int(player.position.y), mode, roundi(player.speed * 3.6), player.pace, daylight.describe()]

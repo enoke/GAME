@@ -33,10 +33,19 @@ def test_package(folder):
         assert np.abs(sample(far, far_grid, bx, by) - height).max() < 0.05
     # Away from the border both sources agree on the overall height. Copernicus shows tree tops,
     # national surveys show the ground, so in a forest the detailed terrain lies lower.
+    if "above_backdrop" in info["elevation"]:  # the backdrop under the terrain is lowered afterwards
+        fine_survey = not info["elevation"]["datum_shift"] and info["elevation"]["resolution"] < 30
+        assert (-28 if fine_survey else -3) < info["elevation"]["above_backdrop"] < 3
+        assert (sample(far, far_grid, *np.meshgrid(x[400:-400:30], y[400:-400:30])) <= near[400:-400:30, 400:-400:30] + 0.5).mean() > 0.97
+        return check_rest(folder, info, near, near_grid)
     canopy = 0 if info["elevation"]["datum_shift"] or info["elevation"]["resolution"] >= 30 else 25
     inner = near[400:-400:30, 400:-400:30]
     gx, gy = np.meshgrid(x[400:-400:30], y[400:-400:30])
     assert -3 - canopy < np.median(inner - sample(far, far_grid, gx, gy)) < 3
+    check_rest(folder, info, near, near_grid)
+
+
+def check_rest(folder, info, near, near_grid):
     spawn = info["spawn"]
     assert spawn["height"] == pytest.approx(float(sample(near, near_grid, spawn["x"], spawn["y"])), abs=0.01)
     assert (folder / "credits.csv").stat().st_size > 50

@@ -19,11 +19,12 @@ RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
 PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
+PAVED = {"asphalt", "paved", "concrete", "chipseal"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
          ("natural", "scree"): "scree", ("natural", "shingle"): "gravel", ("natural", "glacier"): "snow", ("natural", "wood"): "forest",
          ("landuse", "forest"): "forest", ("landuse", "meadow"): "grass", ("landuse", "grass"): "grass", ("natural", "grassland"): "grass",
-         ("natural", "heath"): "moss", ("amenity", "parking"): "gravel", ("natural", "mud"): "soil"}
+         ("natural", "heath"): "moss", ("amenity", "parking"): "gravel", ("natural", "mud"): "soil", ("landuse", "farmland"): "grass", ("leisure", "park"): "grass", ("leisure", "garden"): "grass", ("leisure", "pitch"): "grass"}
 
 
 def ramp(value, low: float, high: float):
@@ -87,9 +88,13 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
                     ImageDraw.Draw(area).polygon(cells(hole), fill=0)
                 pen(name)
                 sheets[name] = ImageChops.lighter(sheets[name], area)
-        elif item["kind"] == "highway" and shape != "point":
+        elif item["kind"] == "highway" and shape == "area" and item["type"] in ("pedestrian", "footway", "service", "platform"):
+            pen("paving" if item["type"] != "service" else "road").polygon(points, fill=255)
+        elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel"):
             width = ROAD_WIDTH.get(item["type"], 2)
-            pen("road" if width > 3 else "path").line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
+            surface = tags.get("surface", "")
+            hard = surface in PAVED or (not surface and width > 4)
+            pen("road" if hard and width > 3 else "gravel_road" if width > 3 else "paving" if surface in ("paving_stones", "sett", "cobblestone") else "path").line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
         elif item["kind"] == "waterway" and shape == "line" and item["type"] in ("river", "stream"):
             try:
                 width = float(tags["width"])
@@ -98,7 +103,7 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
             pen("stream").line(points, fill=255, width=max(1, round(width * 1.6 / grid.spacing)), joint="curve")
     soft = {name: ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.7) for name, sheet in sheets.items()}
     # Lines one cell wide lose half their strength in the blur and would look broken.
-    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "stream") else mask for name, mask in soft.items()}
+    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "gravel_road", "stream", "paving") else mask for name, mask in soft.items()}
 
 
 def clear_haze(reflect: np.ndarray, cover: np.ndarray) -> np.ndarray:
@@ -144,7 +149,7 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     resolution is the real detail of the height data in metres.
     """
     slope = slope_degrees(ndimage.gaussian_filter(height, 1.0) if grid.spacing < 10 else height, grid.spacing)
-    green = fill(vegetation_index(reflect), 0.45)
+    green = fill(vegetation_index(reflect), 0.55)
     bright = fill(luminance(reflect[..., :3]), 0.12)
     warm = fill(reflect[..., 0] / np.maximum(reflect[..., 2], 1e-3), 1.2)
     share = _soft_classes(cover, grid)
@@ -181,7 +186,9 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     out[INDEX["moss"]] += trees * 0.2 + scrub * 0.55
     out[INDEX["scree"]] += scrub * 0.45
     built = part(lc.BUILT)
-    out[INDEX["gravel"]] += built * (1 - lush)
+    town = ramp(float(built.mean()), 0.06, 0.2)  # yards in a town are paved, on a farm they are gravel
+    out[INDEX["paving"]] += built * (1 - lush) * town
+    out[INDEX["gravel"]] += built * (1 - lush) * (1 - town)
     out[INDEX["grass"]] += built * lush
     out[INDEX["gravel"]] += part(lc.WATER)
     out[INDEX["snow"]] += part(lc.SNOW)
@@ -196,12 +203,12 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     # Rock shows where soil cannot hold. Roots hold it on steeper ground.
     # Coarse height data gives one slope for a whole hillside, so there the green counts for more.
     hold = 11 if resolution <= 5 else 19
-    limit = 37 + hold * ramp(green, 0.3, 0.62) + rough * 5
+    limit = 37 + 30 * part(lc.BUILT) + hold * ramp(green, 0.3, 0.62) + rough * 5
     cliff = ramp(slope, limit, limit + 13) if grid.spacing < 10 else ramp(slope, 28 + rough * 4, 45)
     cliff = cliff * (1 - 0.7 * part(lc.SNOW) * (1 - ramp(slope, 45, 60)))
     out *= 1 - cliff
     out[INDEX["rock"]] += cliff
-    for name, target in (("stream", "gravel"), ("path", "path"), ("road", "gravel")):
+    for name, target in (("stream", "gravel"), ("paving", "paving"), ("path", "path"), ("gravel_road", "gravel"), ("road", "asphalt")):
         if name in marks:
             strength = marks[name] * 0.95
             out *= 1 - strength

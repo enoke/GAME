@@ -17,9 +17,11 @@ def shares(photos: dict | None, lat: float) -> tuple[dict[int, float], str]:
     seen = (photos or {}).get("seen", {})
     if (photos or {}).get("used", 0) >= 3:
         amount = {code: sum(seen.get(g, 0.0) for g in groups) for code, groups in FROM_PHOTOS.items()}
-        # Mountains in a picture say little by themselves; count them half as grass, half as bare ground.
-        amount[lc.GRASS] += seen.get("mountain", 0.0) / 2
-        amount[lc.BARE] += seen.get("mountain", 0.0) / 2
+        # The network does not say what grows on a mountain, but green slopes hold little blue.
+        blue = (photos.get("colours") or {}).get("mountain", {}).get("blue_green", 0.75)
+        green = float(np.clip((0.95 - blue) / 0.42, 0.05, 0.92))
+        amount[lc.GRASS] += seen.get("mountain", 0.0) * green
+        amount[lc.BARE] += seen.get("mountain", 0.0) * (1 - green)
         total = sum(amount.values())
         if total > 0.02:
             return {code: value / total for code, value in amount.items()}, "photos"

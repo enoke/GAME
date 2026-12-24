@@ -15,11 +15,12 @@ from PIL import Image, ImageDraw
 
 from ..colour import encode
 from ..config import BLEND_WIDTH, FAR_SIZE, FAR_SPACING, NEAR_SIZE, NEAR_SPACING, SCENES_DIR
+from .. import landmarks
 from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import drainage, ground, guess, report, terrain
+from . import buildings, drainage, ground, guess, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -102,7 +103,14 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     log("[3/4] composing the ground")
     origin = fill_in(found, near, near_grid, far, far_grid, place.lat)
     near = terrain.lay_paths(near, near_grid, found["map"])
-    spawn = terrain.find_spawn(near, near_grid, found["map"])
+    famous = landmarks.inside(frame, near_grid.half)
+    for landmark in famous:
+        if hasattr(landmark, "site"):
+            before = near
+            near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
+    houses = buildings.outlines(found["map"], near_grid.half, lambda f: any(m.replaces(f) for m in famous))
+    blocked = buildings.mask(houses, near_grid)
+    spawn = terrain.find_spawn(near, near_grid, found["map"], blocked)
     seen = found.get("photos")
     reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"])
     share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
@@ -114,10 +122,13 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     folder = scenes_dir / slug(place.name)
     folder.mkdir(parents=True, exist_ok=True)
     near.astype("<f4").tofile(folder / "near.r32")
+    canopy = float(np.median((near - terrain.sample(far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())))[400:-400:30, 400:-400:30]))
+    far = terrain.tuck_under(far, far_grid, near, near_grid)
     far.astype("<f4").tofile(folder / "far.r32")
     ground.control_map(share).astype("<u4").tofile(folder / "control.u32")
     Image.fromarray(ground.tint(local, share, table, near_grid), "RGBA").save(folder / "tint.png", compress_level=3)
     Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
+    models = write_models(folder, frame, near, near_grid, found["map"], houses, famous, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
 
     plants = found.get("plants")
@@ -133,17 +144,17 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "version": FORMAT_VERSION,
         "name": place.name, "label": place.label, "kind": place.kind, "lat": place.lat, "lon": place.lon,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "elevation": {"source": data.source, "resolution": data.resolution, "datum_shift": data.datum_shift, "filled": data.filled},
+        "elevation": {"source": data.source, "resolution": data.resolution, "datum_shift": data.datum_shift, "filled": data.filled, "above_backdrop": canopy},
         "near": {"file": "near.r32", "size": NEAR_SIZE, "spacing": NEAR_SPACING, "min": float(near.min()), "max": float(near.max())},
         "far": {"file": "far.r32", "size": FAR_SIZE, "spacing": FAR_SPACING, "min": float(far.min()), "max": float(far.max())},
         "sea": sea,
         "spawn": spawn,
         "ground": {"control": "control.u32", "tint": "tint.png", "far_colour": "far_colour.png", "materials": materials},
-        "features": "features.json", "plants": (plants or {}).get("plants", []),
+        "models": models, "features": "features.json", "plants": (plants or {}).get("plants", []),
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }
-    write_credits(folder / "credits.csv", data.credits, origin, plants, seen)
+    write_credits(folder / "credits.csv", data.credits, origin, plants, seen, famous)
     write_preview(folder / "preview.png", near, near_grid, far, far_grid, spawn)
     report.write(folder / "report.html", scene, seen, plants, ground_picture(near, near_grid, share, local))
     # Written last: its presence means the package is complete.
@@ -151,12 +162,42 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     return folder
 
 
-def write_credits(path: Path, rows: list[dict], origin: dict, plants: dict | None, seen: dict | None) -> None:
+def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, famous: list, log) -> list[dict]:
+    """Save ordinary buildings and landmarks as models. A landmark that fails is left out."""
+    ground_at = lambda x, y: terrain.sample(near, grid, x, y)
+    target = folder / "models"
+    target.mkdir(exist_ok=True)
+    models = []
+    if houses:
+        city = buildings.build(houses, near, grid)
+        if city.triangles:
+            city.write(target / "buildings.glb")
+            models.append({"name": "建物", "file": "models/buildings.glb", "count": len(houses), "triangles": city.triangles})
+            log(f"      {len(houses)} buildings, {city.triangles:,} triangles")
+    for landmark in famous:
+        key = landmark.__name__.rsplit(".", 1)[-1]
+        try:
+            model = landmark.build(frame, ground_at, features)
+            model.write(target / f"{key}.glb")
+            entry = {"name": landmark.NAME, "file": f"models/{key}.glb", "triangles": model.triangles}
+            if hasattr(landmark, "build_far"):
+                landmark.build_far(frame, ground_at, features).write(target / f"{key}_far.glb")
+                entry |= {"far": f"models/{key}_far.glb", "switch": getattr(landmark, "SWITCH", 900.0)}
+        except Exception as error:
+            log(f"      landmark {landmark.NAME} failed: {type(error).__name__}: {error}")
+            continue
+        models.append(entry)
+        log(f"      {landmark.NAME}, {model.triangles:,} triangles")
+    return models
+
+
+def write_credits(path: Path, rows: list[dict], origin: dict, plants: dict | None, seen: dict | None, famous: list = ()) -> None:
     rows = list(rows)
     rows += [] if "cover" in origin else [landcover.CREDITS[0]]
     rows += [] if "satellite" in origin else [landcover.CREDITS[1]]
     rows += [] if "map" in origin else [osm.CREDIT]
     rows += [species.CREDIT] if plants else []
+    rows += [source for landmark in famous for source in landmark.SOURCES]
     rows += [{"source": f"Poly Haven: {m.asset}", "license": "CC0", "credit": "Poly Haven", "url": f"https://polyhaven.com/a/{m.asset}"} for m in MATERIALS]
     rows += [{"source": p["title"], "license": p["license"], "credit": p["author"], "url": p["page"]} for p in (seen or {}).get("photos", []) if p["used"]]
     with open(path, "w", newline="", encoding="utf-8-sig") as handle:
@@ -165,7 +206,7 @@ def write_credits(path: Path, rows: list[dict], origin: dict, plants: dict | Non
         writer.writerows(rows)
 
 
-CHART = np.array([[92, 88, 86], [96, 158, 62], [168, 172, 74], [186, 156, 128], [132, 142, 160], [232, 206, 134], [206, 84, 60], [124, 88, 60], [250, 250, 252], [44, 96, 52]], np.float32)
+CHART = np.array([[92, 88, 86], [96, 158, 62], [168, 172, 74], [186, 156, 128], [132, 142, 160], [232, 206, 134], [206, 84, 60], [124, 88, 60], [250, 250, 252], [44, 96, 52], [60, 60, 66], [196, 186, 170]], np.float32)
 
 
 def ground_picture(height: np.ndarray, grid: Grid, share: np.ndarray, local: np.ndarray) -> Image.Image:

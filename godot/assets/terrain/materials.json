@@ -78,5 +78,109 @@
     "asset": "forest_ground_04",
     "url": "https://polyhaven.com/a/forest_ground_04",
     "license": "CC0"
+  },
+  {
+    "key": "asphalt",
+    "label": "柏油",
+    "tile": 4.0,
+    "asset": "asphalt_02",
+    "url": "https://polyhaven.com/a/asphalt_02",
+    "license": "CC0"
+  },
+  {
+    "key": "paving",
+    "label": "鋪面",
+    "tile": 3.0,
+    "asset": "precast_stone_paving",
+    "url": "https://polyhaven.com/a/precast_stone_paving",
+    "license": "CC0"
+  },
+  {
+    "key": "stone",
+    "label": "石材",
+    "tile": 3.0,
+    "asset": "grey_plaster_02",
+    "url": "https://polyhaven.com/a/grey_plaster_02",
+    "license": "CC0"
+  },
+  {
+    "key": "stone_blocks",
+    "label": "石塊牆",
+    "tile": 3.0,
+    "asset": "white_sandstone_blocks_02",
+    "url": "https://polyhaven.com/a/white_sandstone_blocks_02",
+    "license": "CC0"
+  },
+  {
+    "key": "marble",
+    "label": "大理石",
+    "tile": 3.0,
+    "asset": "marble_01",
+    "url": "https://polyhaven.com/a/marble_01",
+    "license": "CC0"
+  },
+  {
+    "key": "brick",
+    "label": "磚牆",
+    "tile": 2.4,
+    "asset": "castle_brick_02_red",
+    "url": "https://polyhaven.com/a/castle_brick_02_red",
+    "license": "CC0"
+  },
+  {
+    "key": "plaster",
+    "label": "灰泥",
+    "tile": 3.0,
+    "asset": "painted_plaster_wall",
+    "url": "https://polyhaven.com/a/painted_plaster_wall",
+    "license": "CC0"
+  },
+  {
+    "key": "concrete",
+    "label": "混凝土",
+    "tile": 3.0,
+    "asset": "concrete_wall_008",
+    "url": "https://polyhaven.com/a/concrete_wall_008",
+    "license": "CC0"
+  },
+  {
+    "key": "roof_tiles",
+    "label": "屋瓦",
+    "tile": 2.5,
+    "asset": "clay_roof_tiles_02",
+    "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+    "license": "CC0"
+  },
+  {
+    "key": "roof_metal",
+    "label": "金屬屋面",
+    "tile": 2.0,
+    "asset": "corrugated_iron_02",
+    "url": "https://polyhaven.com/a/corrugated_iron_02",
+    "license": "CC0"
+  },
+  {
+    "key": "wood",
+    "label": "木板",
+    "tile": 2.0,
+    "asset": "dark_wooden_planks",
+    "url": "https://polyhaven.com/a/dark_wooden_planks",
+    "license": "CC0"
+  },
+  {
+    "key": "asphalt",
+    "label": "柏油",
+    "tile": 4.0,
+    "asset": "asphalt_02",
+    "url": "https://polyhaven.com/a/asphalt_02",
+    "license": "CC0"
+  },
+  {
+    "key": "cobble",
+    "label": "石板路",
+    "tile": 2.0,
+    "asset": "cobblestone_05",
+    "url": "https://polyhaven.com/a/cobblestone_05",
+    "license": "CC0"
   }
 ]
