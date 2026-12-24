@@ -44,7 +44,9 @@ def linear(name: str, fallback: str) -> tuple:
         rgb = None
     rgb = rgb or ImageColor.getrgb(fallback)
     # Tagged colours are often pure screen colours. No wall is that bright or that vivid.
-    value = to_linear(np.array(rgb[:3]) / 255) * 0.62
+    value = to_linear(np.array(rgb[:3]) / 255)
+    vivid = 1 - value.min() / max(value.max(), 1e-3)
+    value = value * 0.62 * (1 - 0.4 * vivid)
     grey = value.mean()
     return tuple(float(v) for v in np.clip(grey + (value - grey) * 0.8, 0.02, 0.75))
 
@@ -120,6 +122,27 @@ def guess_heights(found: list[Outline]) -> None:
         o.high = max(o.low + max(2.6, height), o.carries)
 
 
+def rest_on_something(found: list[Outline]) -> None:
+    """A part that starts high up needs something below it. Where the map leaves that out, the part reaches down.
+
+    A bridge or a gate hangs on its neighbour, which stands beside it and is taller, so it may float.
+    """
+    raised = [o for o in found if o.low > 0.5]
+    if not raised:
+        return
+    tree = STRtree([o.shape for o in found])
+    for o in sorted(raised, key=lambda o: o.low):
+        beside = (found[i] for i in tree.query(o.shape.buffer(0.5), predicate="intersects"))
+        if any(b is not o and b.low < o.low < b.high - 0.3 for b in beside):
+            continue
+        core = o.shape.buffer(-0.3)
+        core = o.shape if core.is_empty else core
+        below = [found[i] for i in tree.query(core, predicate="intersects")]
+        support = max((b.high for b in below if b is not o and b.low < o.low), default=0.0)
+        if support < o.low - 0.3:
+            o.low = support if support > 0.5 else 0.0
+
+
 def _roof(mesh: Mesh, o: Outline, ring: np.ndarray, eaves: float, top: float, surface: str, colour) -> None:
     """A roof that rises from the eaves to a ridge along the long side, or to one point."""
     shape = o.tags.get("roof:shape", "")
@@ -157,6 +180,7 @@ def _roof(mesh: Mesh, o: Outline, ring: np.ndarray, eaves: float, top: float, su
 def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
     mesh = Mesh()
     guess_heights(found)
+    rest_on_something(found)
     dense = len(found) > 1500
     for o in found:
         ring = np.array(o.shape.simplify(0.15).exterior.coords)[:-1, :2]

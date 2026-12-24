@@ -34,7 +34,7 @@ def test_unknown_height_follows_the_neighbours():
 
 def test_parts_replace_the_whole_and_carry_their_levels():
     whole = house(0, 0, 20, 20, height="50")
-    parts = [house(0, 0, 20, 10, "building:part", height="10"), house(0, 10, 20, 10, "building:part", height="50", min_height="20")]
+    parts = [house(0, 0, 20, 10, "building:part", height="30"), house(0, 10, 20, 10, "building:part", height="50", min_height="20")]
     found, top = height_of([whole, *parts])
     assert len(found) == 2 and top == pytest.approx(50) and found[1].low == 20
 
@@ -115,3 +115,12 @@ def test_building_reaches_up_to_the_dome_it_carries():
     found = buildings.outlines(features, GRID.half)
     buildings.guess_heights(found)
     assert max(o.high for o in found if o.low == 0) >= 30
+
+
+def test_floating_part_reaches_down_to_the_roof_below_it():
+    features = [house(0, 0, 40, 40, "building:part", building__part="yes", height="12"), house(10, 10, 8, 8, "building:part", building__part="yes", min_height="20", height="24"),
+                house(100, 0, 8, 8, "building:part", building__part="yes", min_height="15", height="18")]
+    found = buildings.outlines(features, GRID.half)
+    buildings.guess_heights(found)
+    buildings.rest_on_something(found)
+    assert [o.low for o in found] == [0, 12, 0]
