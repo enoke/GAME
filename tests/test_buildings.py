@@ -3,6 +3,7 @@ import pytest
 
 from worldgen.compose import buildings, terrain
 from worldgen.geo import Grid
+from worldgen.mesh import Mesh
 
 GRID = Grid(1024, 2.0)
 FLAT = np.full((1024, 1024), 10.0, np.float32)
@@ -124,3 +125,17 @@ def test_floating_part_reaches_down_to_the_roof_below_it():
     buildings.guess_heights(found)
     buildings.rest_on_something(found)
     assert [o.low for o in found] == [0, 12, 0]
+
+
+def test_start_point_keeps_out_of_models_and_closed_yards():
+    mesh = Mesh()
+    ring = lambda a: [(-a, -a), (a, -a), (a, a), (-a, a), (-a, -a)]
+    mesh.prism(ring(30), 9.0, 18.0, "stone", holes=[ring(28)])  # a walled yard
+    mesh.box((200, 0, 14.0), (20, 20, 3), "stone")  # a roof overhead is no obstacle
+    stands = buildings.obstacles(mesh, FLAT, GRID, margin=1)
+    at = lambda mask, x, y: bool(mask[tuple(int(round(float(v))) for v in GRID.index(x, y))])
+    assert at(stands, 29, 0) and not at(stands, 0, 0) and not at(stands, 200, 0)
+    blocked = terrain.enclosed(stands, FLAT, GRID)
+    assert at(blocked, 0, 0) and not at(blocked, 100, 0)
+    spawn = terrain.view_spawn(FLAT, GRID, (0, 5), (300, 5), blocked)
+    assert max(abs(spawn["x"]), abs(spawn["y"])) > 30 and np.hypot(spawn["x"], spawn["y"]) < 45

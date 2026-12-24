@@ -16,6 +16,7 @@ from ..mesh import Mesh
 NAME = "羅馬競技場"
 CENTRE = (41.8902039, 12.4923208)
 POSITION = CENTRE
+FLOODLIGHT = 0.5
 SOURCES = [
     {"source": "OpenStreetMap", "license": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/relation/1834818"},
     {"source": "Wikipedia, Colosseum (189 × 156 m, wall 48 m, arena 87 × 55 m, floor 83 × 48 m)", "license": "facts only", "credit": "Wikipedia contributors", "url": "https://en.wikipedia.org/wiki/Colosseum"},

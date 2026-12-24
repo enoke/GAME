@@ -96,6 +96,14 @@
     "license": "CC0"
   },
   {
+    "key": "sett",
+    "label": "石塊路",
+    "tile": 2.0,
+    "asset": "cobblestone_05",
+    "url": "https://polyhaven.com/a/cobblestone_05",
+    "license": "CC0"
+  },
+  {
     "key": "stone",
     "label": "石材",
     "tile": 3.0,

@@ -20,9 +20,11 @@ func build(package: ScenePackage) -> void:
 		if near == null:
 			continue
 		add_child(near)
+		_light_up(near, float(entry.get("floodlight", 0.0)))
 		var far: Node3D = _load(package.folder.path_join(entry.far)) if entry.has("far") else null
 		if far != null:
 			add_child(far)
+			_light_up(far, float(entry.get("floodlight", 0.0)))
 		_prepare(near, true, float(entry.get("switch", 0.0)) if far != null else 0.0, 0.0)
 		if far != null:
 			_prepare(far, false, 0.0, float(entry.switch))
@@ -46,6 +48,12 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 		triangles += node.mesh.surface_get_array_index_len(0) / 3
 		if solid and not node.name.contains("-pass"):
 			_waiting.append(node)
+
+
+func _light_up(root: Node3D, strength: float) -> void:
+	if strength > 0.0:
+		for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+			node.set_instance_shader_parameter("lit", strength)
 
 
 func _surface(key: String) -> ShaderMaterial:

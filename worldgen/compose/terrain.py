@@ -252,6 +252,32 @@ def _open_heading(height: np.ndarray, grid: Grid, x: float, y: float) -> float:
     return float(np.degrees(angles[int(np.argmin(drop))]))
 
 
+def enclosed(blocked: np.ndarray, height: np.ndarray, grid: Grid, smallest: float = 8000.0) -> np.ndarray:
+    """Blocked cells plus the yards that nobody could walk out of."""
+    free = ~blocked & (slope_degrees(height, grid.spacing) < 40)
+    label, count = ndimage.label(free)
+    if not count:
+        return blocked
+    size = np.bincount(label.ravel()) * grid.spacing**2
+    size[0] = 0
+    small = size < smallest
+    return blocked | small[label] if (~small).any() else blocked
+
+
+def view_spawn(height: np.ndarray, grid: Grid, spot, target, blocked: np.ndarray) -> dict | None:
+    """The free place closest to a known viewpoint, facing the sight."""
+    row, col = np.nonzero(~blocked)
+    if not row.size:
+        return None
+    x, y = grid.x()[col], grid.y()[row]
+    away = np.hypot(x - spot[0], y - spot[1])
+    i = int(away.argmin())
+    if away[i] > 120:
+        return None
+    x, y = float(x[i]), float(y[i])
+    return {"x": x, "y": y, "height": float(sample(height, grid, x, y)), "heading": float(np.degrees(np.arctan2(target[0] - x, target[1] - y)) % 360)}
+
+
 def find_spawn(height: np.ndarray, grid: Grid, features: list[dict] = (), blocked: np.ndarray | None = None) -> dict:
     """A flat, dry spot 120-450 m from the centre that looks up at it.
 

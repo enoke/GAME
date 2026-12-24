@@ -10,6 +10,7 @@ uniform float roughness = 0.7;
 uniform float metallic = 0.0;
 uniform float glow = 0.0;
 uniform float floodlight = 0.0;
+instance uniform float lit = 0.0;  // lamps that shine on a whole landmark
 uniform float night = 0.0;
 const float NEUTRAL = 0.30;
 const vec2 BAY = vec2(2.8, 3.3);
@@ -60,9 +61,10 @@ void fragment() {
 	}
 	// Large soft stains keep big surfaces from looking printed.
 	colour *= 0.86 + 0.28 * noise(world.xz / 6.0 + world.y / 5.0);
+	vec3 painted = colour;
 	float metal = metallic;
 	float specular = 0.4;
-	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9);
+	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9) + painted * lit * night * vec3(1.0, 0.86, 0.66);
 	if (windows > 0 && UV.y > 0.0) {
 		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1)));
 		vec2 cell = floor(UV / BAY);

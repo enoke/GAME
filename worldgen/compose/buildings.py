@@ -242,9 +242,30 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid) -> Mesh:
 
 def mask(found: list[Outline], grid: Grid, margin: float = 3.0) -> np.ndarray:
     """Where nobody can stand because a building is there."""
+    return cover([o.shape for o in found if o.low < 2.5], grid, margin)
+
+
+def obstacles(mesh: Mesh, height: np.ndarray, grid: Grid, margin: float = 3.0) -> np.ndarray:
+    """Where the solid parts of a model stand in the way of somebody on the ground."""
+    parts = [part[0].reshape(-1, 3, 3) for key, group in mesh.groups.items() if key[2] for part in group]
+    result = np.zeros((grid.size, grid.size), bool)
+    if not parts:
+        return result
+    corner = np.concatenate(parts)
+    middle = corner.mean(1)
+    ground = sample(height, grid, middle[:, 0], middle[:, 1])
+    corner = corner[(corner[..., 2].max(1) > ground + 0.4) & (corner[..., 2].min(1) < ground + 2.2)]
     sheet = Image.new("1", (grid.size, grid.size))
     pen = ImageDraw.Draw(sheet)
-    for o in found:
-        if o.low < 2.5:
-            pen.polygon([(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in o.shape.exterior.coords)], fill=1)
+    rows, cols = grid.index(corner[..., 0], corner[..., 1])
+    for r, c in zip(rows.tolist(), cols.tolist()):
+        pen.polygon(list(zip(c, r)), fill=1, outline=1)
+    return ndimage.binary_dilation(np.asarray(sheet), iterations=max(1, round(margin / grid.spacing)))
+
+
+def cover(shapes: list, grid: Grid, margin: float = 3.0) -> np.ndarray:
+    sheet = Image.new("1", (grid.size, grid.size))
+    pen = ImageDraw.Draw(sheet)
+    for shape in shapes:
+        pen.polygon([(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in shape.exterior.coords)], fill=1)
     return ndimage.binary_dilation(np.asarray(sheet), iterations=max(1, round(margin / grid.spacing)))

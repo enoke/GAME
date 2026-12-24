@@ -173,3 +173,9 @@ def test_unseen_path_follows_the_dark_gravel_around_it():
     usual = {m.key: m.albedo for m in ground.MATERIALS}
     assert table["path"]["rgb"][1] < 0.6 * usual["path"][1]
     assert table["grass"]["rgb"][1] == pytest.approx(usual["grass"][1], abs=0.01)  # plants are not kin of gravel
+
+
+def test_every_material_has_a_colour_in_the_report():
+    from worldgen.compose.package import CHART
+
+    assert len(CHART) == len(MATERIALS)

@@ -143,3 +143,26 @@ def test_lakes_of_built_scenes(folder):
         col, row = round((spawn["x"] - lake["x"]) / lake["cell"]), round((-spawn["y"] - lake["z"]) / lake["cell"])
         if 0 <= row < lake["length"] and 0 <= col < lake["width"] and code[row, col] > 40:
             assert here > lake["level"], "the start point is under water"
+
+
+def dammed(x, y, drop=0.0):
+    """A river 120 m wide between banks, crossed by a bridge that the survey recorded as ground."""
+    wet = np.abs(y - 200 * np.sin(x / 500)) < 60
+    water = 120.0 - drop * x / 1000
+    land = 122 + np.abs(y) * 0.01
+    height = np.where(wet, np.where(np.abs(x - 300) < 12, 127.0, water), land)
+    return height, wet & (np.abs(x - 300) >= 12)
+
+
+@pytest.mark.parametrize("drop, count", [(0.0, 1), (3.0, 0)])
+def test_only_a_level_river_becomes_a_water_surface(drop, count):
+    line = np.arange(-1200.0, 1201, 20)
+    bank = [[x, 200 * np.sin(x / 500) + 60] for x in line] + [[x, 200 * np.sin(x / 500) - 60] for x in line[::-1]]
+    river = {"kind": "natural", "type": "water", "shape": "area", "tags": {"water": "river"}, "points": bank + bank[:1]}
+    found, _, dug, _ = run(lambda x, y: dammed(x, y, drop), features=[river])
+    rivers = [lake for lake in found if lake.get("river")]
+    assert len(rivers) == count
+    if count:
+        assert rivers[0]["level"] == pytest.approx(120, abs=0.1)
+        assert float(sample(dug, NEAR, 300, 200 * np.sin(0.6))) < 119  # the water runs on below the bridge
+        assert lakes.shore_spawn(dug, NEAR, np.full((129, 129), 122, np.float32), FAR, rivers) is None  # a river is not the sight

@@ -183,6 +183,7 @@ def find(near: np.ndarray, near_grid: Grid, cover: np.ndarray | None, far: np.nd
         seen = cover == lc.WATER
     for mask, _ in drawn:
         seen = seen | mask
+    seen = seen | rivers
 
     # The backdrop cell under every row and column of the near grid.
     row0, col0 = far_grid.index(near_grid.x()[0], near_grid.y()[0])
@@ -201,16 +202,19 @@ def find(near: np.ndarray, near_grid: Grid, cover: np.ndarray | None, far: np.nd
         lake = next((k for k in lakes if abs(k["level"] - level) < (0.8 if "near" in k else 6) and (k["far"][window] & mask).sum() > 0.2 * mask.sum()), None)
         if lake is None:
             # Unknown to the backdrop, so the near heights alone must show a level surface.
-            low, high = np.percentile(near[box][ndimage.binary_erosion(mask, ALL, iterations=2)], [10, 90])
-            if drop > 0.6 or high - low > 0.9 or (rivers[box] & mask).sum() > 0.4 * mask.sum():
+            # A dammed river in a town can be as level as a lake. Bridges and quays disturb its heights, so look at the middle half.
+            river = (rivers[box] & mask).sum() > 0.4 * mask.sum()
+            low, high = np.percentile(near[box][ndimage.binary_erosion(mask, ALL, iterations=2)], [25, 75] if river else [10, 90])
+            if drop > 0.6 or high - low > (0.6 if river else 0.9):
                 continue
-            lake = {"level": level, "far": np.zeros(far.shape, bool)}
+            lake = {"level": level, "far": np.zeros(far.shape, bool), "river": river}
             lakes.append(lake)
         whole = lake.setdefault("near", np.zeros(near.shape, bool))
         if not whole.any():
             lake["level"] = level  # largest part first; the finer survey gives the better level
         # Cover maps blur the shore, so allow some height there. Level ground alone must have the level of the lake.
-        whole[box] |= mask & (np.abs(near[box] - lake["level"]) < (0.6 if cover is None else 5.0))
+        close = np.abs(near[box] - lake["level"]) < (0.6 if cover is None else 5.0)
+        whole[box] |= mask & (close | rivers[box] if lake.get("river") else close)  # bridges in the survey stand above a river
 
     gx, gy = np.meshgrid(far_grid.x(), far_grid.y())
     inside = np.maximum(np.abs(gx), np.abs(gy)) < near_grid.half - far_grid.spacing / 2
@@ -221,7 +225,8 @@ def find(near: np.ndarray, near_grid: Grid, cover: np.ndarray | None, far: np.nd
         if mask is None:
             mask = np.zeros(near.shape, bool)
         else:
-            mask = _grow(mask, near, lake["level"], spacing)
+            if not lake.get("river"):
+                mask = _grow(mask, near, lake["level"], spacing)
             whole = int(mask.sum())
             for area, name in drawn:
                 shared = int((area & mask).sum())
@@ -409,7 +414,7 @@ def shore_spawn(height: np.ndarray, grid: Grid, far: np.ndarray, far_grid: Grid,
     middle = tuple(int(v) // step for v in grid.index(0, 0))
     chosen = None
     for lake in lakes:
-        if lake["touches"]:
+        if lake["touches"] and not lake.get("river"):
             gap = ndimage.distance_transform_edt(~lake["near"][::step, ::step]) * grid.spacing * step
             away = float(gap[middle])
             if away <= 400 and (chosen is None or away < chosen[1]):

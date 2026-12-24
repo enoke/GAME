@@ -12,6 +12,8 @@ Optional:
 
     def site(frame, ground, features) -> list[dict]    ground to level first, see terrain.level_sites
     def build_far(frame, ground, features) -> Mesh     a simple version for more than SWITCH metres away
+    VIEW = ((lat, lon), (lat, lon))                    where to stand at the start, and what to look at
+    FLOODLIGHT = 0.5                                   how strongly lamps light it up after dark, 0 to 1
 
 ground(x, y) gives the height of the terrain in metres. The model is used in every
 scene whose walkable terrain contains POSITION.

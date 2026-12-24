@@ -21,7 +21,7 @@ from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import bare_earth, buildings, drainage, ground, guess, lakes, report, terrain
+from . import bare_earth, bridges, buildings, drainage, ground, guess, lakes, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -124,8 +124,18 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
             before = near
             near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
     houses = buildings.outlines(found["map"], near_grid.half, lambda f: any(m.replaces(f) for m in famous))
-    blocked = buildings.mask(houses, near_grid)
-    spawn = lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked | wet)
+    built = build_landmarks(famous, frame, near, near_grid, found["map"], log)
+    # Nobody should start inside a building or a landmark, under a bridge or in a closed yard.
+    blocked = buildings.mask(houses, near_grid) | buildings.cover(bridges.spans(found["map"], near_grid.half), near_grid)
+    for model in built.values():
+        blocked |= buildings.obstacles(model, near, near_grid)
+    blocked = terrain.enclosed(blocked | wet, near, near_grid)
+    wet_level = np.where(near <= SEA_FLOOR, 0.0, -np.inf) if sea else np.full(near.shape, -np.inf)
+    for lake in waters:
+        wet_level[lake["near"]] = lake["level"]
+    views = [m.VIEW for m in built if hasattr(m, "VIEW")]
+    spawn = terrain.view_spawn(near, near_grid, *(frame.to_local(*p) for p in views[0]), blocked) if views else None
+    spawn = spawn or lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked)
     seen = found.get("photos")
     reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"])
     # The colour of water is not that of its bed, and it reaches a few metres over the shore.
@@ -146,7 +156,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     ground.control_map(share).astype("<u4").tofile(folder / "control.u32")
     Image.fromarray(ground.tint(local, share, table, near_grid), "RGBA").save(folder / "tint.png", compress_level=3)
     Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
-    models = write_models(folder, frame, near, near_grid, found["map"], houses, famous, log)
+    models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
 
     plants = found.get("plants")
@@ -180,8 +190,19 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     return folder
 
 
-def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, famous: list, log) -> list[dict]:
-    """Save ordinary buildings and landmarks as models. A landmark that fails is left out."""
+def build_landmarks(famous: list, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], log) -> dict:
+    """The model of every landmark. One that fails is left out."""
+    built = {}
+    for landmark in famous:
+        try:
+            built[landmark] = landmark.build(frame, lambda x, y: terrain.sample(near, grid, x, y), features)
+        except Exception as error:
+            log(f"      landmark {landmark.NAME} failed: {type(error).__name__}: {error}")
+    return built
+
+
+def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, built: dict, wet_level: np.ndarray, log) -> list[dict]:
+    """Save ordinary buildings, bridges and landmarks as models."""
     ground_at = lambda x, y: terrain.sample(near, grid, x, y)
     target = folder / "models"
     target.mkdir(exist_ok=True)
@@ -192,12 +213,20 @@ def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, 
             city.write(target / "buildings.glb")
             models.append({"name": "建物", "file": "models/buildings.glb", "count": len(houses), "triangles": city.triangles})
             log(f"      {len(houses)} buildings, {city.triangles:,} triangles")
-    for landmark in famous:
+    def water(x, y):
+        row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))
+        return wet_level[row, col]
+
+    decks, count = bridges.build(features, near, grid, water, lambda f: any(m.replaces(f) for m in built))
+    if decks.triangles:
+        decks.write(target / "bridges.glb")
+        models.append({"name": "橋", "file": "models/bridges.glb", "count": count, "triangles": decks.triangles})
+        log(f"      {count} bridges, {decks.triangles:,} triangles")
+    for landmark, model in built.items():
         key = landmark.__name__.rsplit(".", 1)[-1]
         try:
-            model = landmark.build(frame, ground_at, features)
             model.write(target / f"{key}.glb")
-            entry = {"name": landmark.NAME, "file": f"models/{key}.glb", "triangles": model.triangles}
+            entry = {"name": landmark.NAME, "file": f"models/{key}.glb", "triangles": model.triangles, "floodlight": getattr(landmark, "FLOODLIGHT", 0.0)}
             if hasattr(landmark, "build_far"):
                 landmark.build_far(frame, ground_at, features).write(target / f"{key}_far.glb")
                 entry |= {"far": f"models/{key}_far.glb", "switch": getattr(landmark, "SWITCH", 900.0)}
@@ -224,7 +253,7 @@ def write_credits(path: Path, rows: list[dict], origin: dict, plants: dict | Non
         writer.writerows(rows)
 
 
-CHART = np.array([[92, 88, 86], [96, 158, 62], [168, 172, 74], [186, 156, 128], [132, 142, 160], [232, 206, 134], [206, 84, 60], [124, 88, 60], [250, 250, 252], [44, 96, 52], [60, 60, 66], [196, 186, 170]], np.float32)
+CHART = np.array([[92, 88, 86], [96, 158, 62], [168, 172, 74], [186, 156, 128], [132, 142, 160], [232, 206, 134], [206, 84, 60], [124, 88, 60], [250, 250, 252], [44, 96, 52], [60, 60, 66], [196, 186, 170], [96, 88, 80]], np.float32)
 
 
 def ground_picture(height: np.ndarray, grid: Grid, share: np.ndarray, local: np.ndarray) -> Image.Image:

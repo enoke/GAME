@@ -9,6 +9,7 @@ from .colosseum import Builder, entablature
 
 NAME = "君士坦丁凱旋門"
 POSITION = (41.8897621, 12.4906667)
+FLOODLIGHT = 0.5
 SOURCES = [
     {"source": "OpenStreetMap", "license": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/way/23590989"},
     {"source": "Wikipedia, Arch of Constantine (21 × 25.9 × 7.4 m, arches 11.5 × 6.5 m and 7.4 × 3.4 m)", "license": "facts only", "credit": "Wikipedia contributors", "url": "https://en.wikipedia.org/wiki/Arch_of_Constantine"},

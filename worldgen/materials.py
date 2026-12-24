@@ -50,6 +50,7 @@ MATERIALS = [
     Material("forest", "forest_ground_04", "林地", 3.5, (0.070, 0.058, 0.038)),
     Material("asphalt", "asphalt_02", "柏油", 4.0, (0.075, 0.075, 0.078), variety=0.2),
     Material("paving", "precast_stone_paving", "鋪面", 3.0, (0.200, 0.185, 0.165), variety=0.4),
+    Material("sett", "cobblestone_05", "石塊路", 2.0, (0.100, 0.095, 0.085), variety=0.3),
 ]
 # Textures for models. The keys are the surface names in mesh.py; surfaces without a texture are plain.
 WALLS = [

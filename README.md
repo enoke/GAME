@@ -35,7 +35,7 @@
 .venv\Scripts\python -m worldgen materials
 ```
 
-一個新地點約需 1 到 2 分鐘。完成後在遊戲按 Tab 就能選到。
+自然風景約需 1 分鐘，大城市約 2 分鐘。完成後在遊戲按 Tab 就能選到。
 
 ## 依據從哪裡來
 
@@ -43,7 +43,7 @@
 
 | 內容 | 來源 | 抓不到時 |
 |---|---|---|
-| 地形 | 各國測量資料、ArcticDEM／REMA、Copernicus | 改用 Copernicus 30 公尺 |
+| 地形 | 台灣、日本、義大利的測量資料，ArcticDEM／REMA，Copernicus | 改用 Copernicus 30 公尺 |
 | 地表分類 | ESA WorldCover | 由照片推估比例，再依坡度與高度分布；沒有照片就用氣候帶預設 |
 | 顏色 | Sentinel-2 衛星影像與照片 | 只用照片，或材質的預設色 |
 | 河流、步道、建物 | OpenStreetMap | 由地形推算河道 |
@@ -53,6 +53,18 @@
 每個場景的 `report.html` 列出採用的照片、顏色與信心程度，用瀏覽器打開即可。
 `scene.json` 的 `evidence` 記錄每項實際來源，`missing` 記錄這次沒抓到的項目，重新執行 `build` 會再試一次。
 
+## 地標
+
+一般建物依地圖輪廓自動生成。下列地標另有依公開尺寸製作的模型，場景範圍內有它們就會自動放進去：
+
+- 羅馬：競技場（可走進去）、君士坦丁凱旋門、維納斯與羅馬神廟
+- 東京鐵塔（可爬樓梯到大展望台）
+- 莫斯科克里姆林宮
+
+新增地標：在 `worldgen/landmarks/` 加一個檔案，寫法見該資料夾的 `__init__.py`。
+
+## 隱私與授權
+
 照片在這台電腦上分析，不會上傳。使用的 SegFormer 模型授權只允許非商業用途。
 
 ## 結構
@@ -60,6 +72,6 @@
 - `worldgen/`：下載資料並產生場景包，放在 `data/scenes/<地點>/`
 - `godot/`：讀取場景包的 Godot 4.8 專案，地形用 Terrain3D 1.1
 - `tests/`：`.venv\Scripts\python -m pytest`
-- 畫面與走路測試：`tools\godot\Godot_v4.8-stable_win64_console.exe --path godot -- --automatic --scene=skogafoss --out=<資料夾> --tasks=bench,shots,walk,keys`
+- 畫面與走路測試：`tools\godot\Godot_v4.8-stable_win64_console.exe --path godot -- --automatic --scene=skogafoss --out=<資料夾> --tasks=bench,shots,walk,keys,light,border`
 
 資料來源與授權記錄在每個場景包的 `credits.csv`。

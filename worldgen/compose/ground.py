@@ -17,10 +17,11 @@ from .terrain import noise, slope_degrees
 COUNT = len(MATERIALS)
 RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
-NARROW = ("asphalt", "paving", "path")  # too narrow for the satellite, which sees the grass beside them
+NARROW = ("asphalt", "paving", "path", "sett")  # too narrow for the satellite, which sees the grass beside them
 PHOTO_GROUPS = {"grass": ("grass",), "moss": ("grass", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
 KIN = (("grass", "moss", "forest"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
+SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
@@ -79,7 +80,8 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
     sheets: dict[str, Image.Image] = {}
 
     def pen(name: str) -> ImageDraw.ImageDraw:
-        sheets.setdefault(name, Image.new("L", (grid.size, grid.size)))
+        if name not in sheets:
+            sheets[name] = Image.new("L", (grid.size, grid.size))
         return ImageDraw.Draw(sheets[name])
 
     cells = lambda ring: [(float(c), float(r)) for r, c in (grid.index(x, y) for x, y in ring)]
@@ -96,12 +98,13 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
                 pen(name)
                 sheets[name] = ImageChops.lighter(sheets[name], area)
         elif item["kind"] == "highway" and shape == "area" and item["type"] in ("pedestrian", "footway", "service", "platform"):
-            pen("paving" if item["type"] != "service" else "road").polygon(points, fill=255)
-        elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel"):
+            pen("sett" if tags.get("surface") in SETTS else "paving" if item["type"] != "service" else "road").polygon(points, fill=255)
+        elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel") and tags.get("bridge", "no") == "no":
             width = ROAD_WIDTH.get(item["type"], 2)
             surface = tags.get("surface", "")
             hard = surface in PAVED or (not surface and width > 4)
-            pen("road" if hard and width > 3 else "gravel_road" if width > 3 else "paving" if surface in ("paving_stones", "sett", "cobblestone") else "path").line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
+            name = "sett" if surface in SETTS else "paving" if surface == "paving_stones" else "road" if hard and width > 3 else "gravel_road" if width > 3 else "path"
+            pen(name).line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
         elif item["kind"] == "waterway" and shape == "line" and item["type"] in ("river", "stream"):
             try:
                 width = float(tags["width"])
@@ -110,7 +113,7 @@ def _draw(features: list[dict], grid: Grid) -> dict[str, np.ndarray]:
             pen("stream").line(points, fill=255, width=max(1, round(width * 1.6 / grid.spacing)), joint="curve")
     soft = {name: ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.7) for name, sheet in sheets.items()}
     # Lines one cell wide lose half their strength in the blur and would look broken.
-    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "gravel_road", "stream", "paving") else mask for name, mask in soft.items()}
+    return {name: np.minimum(mask * 2.0, 1) if name in ("path", "road", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
 
 
 def clear_haze(reflect: np.ndarray, cover: np.ndarray) -> np.ndarray:
@@ -222,11 +225,15 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     cliff = cliff * (1 - 0.7 * part(lc.SNOW) * (1 - ramp(slope, 45, 60)))
     out *= 1 - cliff
     out[INDEX["rock"]] += cliff
-    for name, target in (("stream", "gravel"), ("paving", "paving"), ("path", "path"), ("gravel_road", "gravel"), ("road", "asphalt")):
+    # Where the map gives no surface, lanes and paths in a town are paved.
+    street = np.clip(built * town * 1.5, 0, 1)
+    for name, target, paved in (("stream", "gravel", None), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "gravel", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
             out *= 1 - strength
-            out[INDEX[target]] += strength
+            out[INDEX[target]] += strength * (1 - street if paved else 1)
+            if paved:
+                out[INDEX[paved]] += strength * street
     out /= np.maximum(out.sum(0), 1e-6)
     return out
 
@@ -256,7 +263,7 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
     known = np.isfinite(colour).all(2)
     result = []
     areas = [known & (share[index] > 0.6) for index in range(COUNT)]
-    medians = {m.key: np.median(colour[area], axis=0) for m, area in zip(MATERIALS, areas) if area.sum() >= 300 and m.key not in NARROW}
+    medians = {m.key: np.median(colour[area], axis=0) for m, area in zip(MATERIALS, areas) if area.sum() >= 300 and (m.key not in NARROW or m.key == "paving" and area.sum() > 20000)}  # squares and yards of a whole town are wide enough
     for index, material in enumerate(MATERIALS):
         default = np.array(material.albedo, np.float32)
         pixels = int(areas[index].sum())
