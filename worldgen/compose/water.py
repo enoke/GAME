@@ -27,6 +27,7 @@ BANK = 14.0
 REACH = 26.0
 DRY = -1e5
 OFF = 9.0  # metres between a course and the ground at which the map cannot be right
+LEVEL = "worldgen:level"  # tag with which a landmark tells how high a lake stands
 SHEET = 4  # cells of the terrain per cell of the sheet of water
 
 
@@ -106,8 +107,11 @@ def plan(features: list[dict], height, fall: bool = False) -> dict:
         for part in getattr(shape, "geoms", [shape]):
             if part.geom_type == "Polygon" and part.area > 60:
                 moving = item["type"] == "riverbank" or item["tags"].get("water") in FLOWING
-                (wide if moving else pools).append((part, item["tags"].get("name", "")))
-    wide_tree = shapely.STRtree([p for p, _ in wide]) if wide else None
+                if moving:
+                    wide.append(part)
+                else:
+                    pools.append((part, item["tags"].get("name", ""), item["tags"].get(LEVEL)))
+    wide_tree = shapely.STRtree(wide) if wide else None
     courses, done = [], []
     for kind, line in _courses(features):
         points = _along(np.asarray(line.coords), STEP)
@@ -154,15 +158,22 @@ def plan(features: list[dict], height, fall: bool = False) -> dict:
             off[max(k - 8, 0):k + 10] = False
         course["lost"] = ndimage.binary_dilation(off, iterations=1)
     still = []
-    for shape, name in pools:
+    for shape, name, told in pools:
         west, south, east, north = shape.bounds
         step = max(4.0, np.sqrt(shape.area) / 30)
         gx, gy = np.meshgrid(np.arange(west + step / 2, east, step), np.arange(south + step / 2, north, step))
         inside = shapely.contains_xy(shape, gx, gy)
         spots = np.column_stack([gx[inside], gy[inside]]) if inside.any() else np.asarray(shape.representative_point().coords)
-        ground = height(spots[:, 0], spots[:, 1])
-        still.append({"shape": shape, "name": name, "level": float(np.percentile(ground, 50 if shape.area > 2e4 else 20)) - 0.2, "deepest": float(np.clip(np.sqrt(shape.area) / 12, 0.9, 9.0))})
-    return {"courses": courses, "wide": [p for p, _ in wide], "still": still, "falls": drops}
+        still.append({"shape": shape, "name": name, "level": float(told) if told else _lake_level(shape, height(spots[:, 0], spots[:, 1]), height), "deepest": float(np.clip(np.sqrt(shape.area) / 12, 0.9, 9.0))})
+    return {"courses": courses, "wide": wide, "still": still, "falls": drops}
+
+
+def _lake_level(shape, ground: np.ndarray, height) -> float:
+    """The survey sees the surface of a lake, unless it is older than the dam: then it shows a valley, and the shore on the map tells how full it is."""
+    if shape.area > 2e4 and np.subtract(*np.percentile(ground, (80, 20))) > 4:
+        shore = np.asarray(shape.exterior.segmentize(20.0).coords)
+        return max(float(np.percentile(height(shore[:, 0], shore[:, 1]), 50)), float(np.median(ground))) - 0.2
+    return float(np.percentile(ground, 50 if shape.area > 2e4 else 20)) - 0.2
 
 
 class Local:
@@ -435,3 +446,15 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
     v = v[used]
     return {"vertex": np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]).astype("<f4"), "foam": np.column_stack([np.concatenate(foam)[used], np.zeros(len(used))]).astype("<f4"),
             "flow": np.concatenate(flow)[used].astype("<f4"), "index": index.reshape(-1).astype("<i4")}
+
+
+def moisten(local: Local, wet: np.ndarray, grid: Grid) -> np.ndarray:
+    """Wet stones are darker: along the water and where a waterfall throws its spray."""
+    away = ndimage.distance_transform_edt(~wet) * grid.spacing if wet.any() else np.full(wet.shape, 1e3)
+    damp = 0.38 * np.exp(-((away / 4.0) ** 2))
+    x, y = grid.x(), grid.y()
+    for fall in local.falls:
+        drop = fall["top"] - fall["foot"]
+        middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
+        damp = np.maximum(damp, 0.42 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
+    return (1 - damp).astype(np.float32)

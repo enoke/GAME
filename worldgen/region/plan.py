@@ -8,6 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy import ndimage
 
+from .. import landmarks
 from ..colour import luminance
 from ..compose import bridges, ground, water
 from ..compose.terrain import sample
@@ -24,7 +25,7 @@ def _wanted(tags: dict) -> bool:
 
 def _cell(job: tuple) -> list[dict]:
     path, frame = job
-    found = [e for e in osm_extract._load(path) if e["type"] != "node" and _wanted(e.get("tags", {}))]
+    found = [e for e in osm_extract._load(path) if _wanted(e.get("tags", {})) and (e["type"] != "node" or e["tags"].get("waterway") == "waterfall")]
     return [(e["type"], e["id"], osm.read(frame, [e])) for e in found]
 
 
@@ -41,16 +42,37 @@ def lines(region: Region) -> list[dict]:
     return [f for features in seen.values() for f in features]
 
 
+def amend(region: Region, features: list[dict], log=print) -> list[dict]:
+    """What landmarks know better than the map about water, roads and bridges."""
+    boxes = np.array([[*np.min(p, 0), *np.max(p, 0)] for p in (np.reshape(f["points"], (-1, 2)) for f in features)])
+    gone, fresh = set(), []
+    for module in landmarks.everything():
+        if not hasattr(module, "amend"):
+            continue
+        x, y = region.frame.to_local(*module.POSITION)
+        reach = getattr(module, "REACH", 900.0) + 500
+        near = [features[i] for i in np.nonzero((boxes[:, 0] < x + reach) & (boxes[:, 2] > x - reach) & (boxes[:, 1] < y + reach) & (boxes[:, 3] > y - reach))[0]]
+        known = {id(f): f for f in near}
+        try:
+            module.amend(near)
+        except Exception as error:
+            log(f"      {module.NAME}: {type(error).__name__}: {error}")
+            continue
+        gone |= set(known) - {id(f) for f in near}
+        fresh += [f for f in near if id(f) not in known and _wanted(f["tags"])]
+    return [f for f in features if id(f) not in gone] + fresh
+
+
 def make(region: Region, log=print) -> dict:
     use(region)
     frame, grid = region.frame, wide_grid()
     raw, sea = heights(frame, grid)
     log("      heights of the region ready")
-    features = lines(region)
+    features = amend(region, lines(region), log)
     log(f"      {len(features):,} waters, roads and railways")
     height = lambda x, y: sample(raw, grid, x, y)
-    waters = water.plan(features, height)
-    log(f"      {len(waters['courses']):,} courses of running water, {len(waters['still']):,} ponds and lakes")
+    waters = water.plan(features, height, fall=True)
+    log(f"      {len(waters['courses']):,} courses of running water, {len(waters['still']):,} ponds and lakes, {len(waters['falls'])} waterfalls")
     decks = bridges.plan(features, height, WIDE_HALF)
     log(f"      {len(decks):,} bridges, {sum(w.length for w, _ in decks) / 1000:.0f} km")
     cover = landcover.classes(frame, grid)

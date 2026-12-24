@@ -43,8 +43,12 @@ def document(kind: str, key: object, build):
 
 
 def prune(limit: int = CACHE_LIMIT_BYTES, folder: Path = CACHE_DIR) -> int:
-    """Drop the least recently used files until the cache fits. Returns bytes freed."""
-    files = sorted((p for p in folder.glob("*") if p.is_file()), key=lambda p: p.stat().st_mtime)
+    """Drop the least recently used files until the cache fits. Returns bytes freed.
+
+    Grids of heights and colours go first and then pictures. Answers of map and photo servers are small, and those servers are often busy.
+    """
+    rank = {".npy": 0, ".jpg": 1}
+    files = sorted((p for p in folder.glob("*") if p.is_file()), key=lambda p: (rank.get(p.suffix, 2), p.stat().st_mtime))
     total, freed = sum(p.stat().st_size for p in files), 0
     for path in files:
         if total - freed <= limit:

@@ -82,3 +82,7 @@ def test_cache_drops_oldest_first(tmp_path):
         os.utime(path, (i, i))
     assert cache.prune(250, tmp_path) == 200
     assert sorted(p.name for p in tmp_path.iterdir()) == ["f2", "f3"]
+    for name in ("map.json", "grid.npy"):  # the answer of a server outlives grids that are newer
+        (tmp_path / name).write_bytes(b"x" * 100)
+    os.utime(tmp_path / "map.json", (0, 0))
+    assert cache.prune(300, tmp_path) == 100 and (tmp_path / "map.json").exists() and not (tmp_path / "grid.npy").exists()

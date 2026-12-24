@@ -120,3 +120,12 @@ def test_single_trees_only_stand_where_woods_are_near():
     wooded[:, :60] = lc.TREE
     assert len(grassland(bare)["x"]) < 5
     assert len(grassland(wooded)["x"]) > 40
+
+
+def test_a_reservoir_younger_than_the_survey_is_filled_to_its_shore():
+    lake = lambda **tags: {"kind": "natural", "type": "water", "shape": "area", "tags": {"water": "reservoir", **tags}, "points": [[-150, -150], [150, -150], [150, 150], [-150, 150], [-150, -150]]}
+    basin = lambda x, y: 100 + 0.2 * np.maximum(np.abs(x), np.abs(y))  # 130 m along the shore
+    level = lambda ground, **tags: water.plan([lake(**tags)], ground)["still"][0]["level"]
+    assert level(basin) == pytest.approx(130, abs=1)
+    assert level(basin, **{water.LEVEL: "128.5"}) == 128.5
+    assert level(lambda x, y: np.where(np.maximum(np.abs(x), np.abs(y)) < 145, 125.0, 131.0)) == pytest.approx(125, abs=0.5)  # the survey saw the water

@@ -16,7 +16,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .. import landmarks
-from ..compose import buildings, ground, package, terrain, town
+from ..compose import buildings, ground, package, terrain, town, water
 from ..geo import Grid
 from ..materials import MATERIALS
 from ..sources import elevation_taiwan, houses_taiwan, landcover, osm
@@ -431,7 +431,8 @@ def describe(region: Region, famous: list[dict]) -> None:
     scene = {
         "version": package.FORMAT_VERSION, "name": region.name, "label": "、".join(region.areas), "kind": "region", "lat": region.lat, "lon": region.lon,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "sea": True,
-        "region": {"side": SIDE, "cells": CELLS, "spacing": SPACING, "wide_size": WIDE_SIZE, "wide_spacing": WIDE_SPACING, "view": VIEW, "far_size": FAR_SIZE, "far_spacing": FAR_SPACING},
+        "region": {"side": SIDE, "cells": CELLS, "spacing": SPACING, "wide_size": WIDE_SIZE, "wide_spacing": WIDE_SPACING, "view": VIEW, "far_size": FAR_SIZE, "far_spacing": FAR_SPACING,
+                   "water_colour": water.tone(colours.get("photos", {}).get("colours", {}))},
         "squares": squares, "landmarks": [{k: v for k, v in e.items() if k != "sources"} for e in famous], "places": places, "spawn": {k: first[k] for k in ("x", "y", "heading")},
         "ground": {"materials": materials}, "photos": {"used": colours.get("photos", {}).get("used", 0)},
         "totals": {"squares": len(squares), "buildings": sum(e["buildings"] for e in entries), "trees": sum(e["trees"] for e in entries)},

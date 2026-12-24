@@ -253,7 +253,7 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     street = np.clip(built * town * 1.5, 0, 1)
     if "road" in marks and np.any(street > 0):  # asphalt reaches up to the houses
         marks["road"] = np.maximum(marks["road"], ndimage.grey_dilation(marks["road"], size=(5, 5)) * street)
-    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "gravel", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
+    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
             out *= 1 - strength
@@ -358,7 +358,7 @@ def colours(share: np.ndarray, reflect: np.ndarray, table: list[dict]) -> np.nda
     made = sum(share[i] for i, m in enumerate(table) if m["key"] in NARROW or m["satellite_rgb"] is None and m["satellite_pixels"] > 300)[..., None]
     local = reflect[..., :3] * gain * (1 - made) + expected * made
     # Green over rock comes from what grows on its ledges. The stone itself keeps its colour.
-    stony = sum((share[i] for i, m in enumerate(table) if m["key"] in ("rock", "scree")), np.zeros(share.shape[1:], np.float32))
+    stony = sum((share[i] for i, m in enumerate(table) if m["key"] in ("rock", "scree", "gravel", "paving")), np.zeros(share.shape[1:], np.float32))
     if reflect.shape[-1] > 3 and np.any(stony > 0.05):
         grown = (stony * 0.85 * ramp(fill(vegetation_index(reflect), 0.0), 0.35, 0.6))[..., None]
         light = (luminance(np.nan_to_num(local)) / np.maximum(luminance(expected), 1e-3))[..., None]

@@ -153,12 +153,14 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     # The colour of water is not that of its bed, and it reaches a few metres over the shore.
     reflect = np.where(ndimage.binary_dilation(found["cover"] == landcover.WATER, iterations=6)[..., None], np.nan, reflect)
     share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution)
+    if running is not None:
+        falls.bare(share, near, near_grid, running["local"].falls)
     table = ground.palette(share, reflect, (seen or {}).get("colours", {}))
     distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
     table = ground.under_trees(table)
     local = ground.colours(share, reflect, table)
     if running:
-        local = local * moisten(running, near_grid)[..., None]
+        local = local * water.moisten(running["local"], running["wet"], near_grid)[..., None]
 
     log("[4/4] writing scene package")
     folder = scenes_dir / slug(place.name)
@@ -244,18 +246,6 @@ def run_water(features: list[dict], near: np.ndarray, grid: Grid, far: np.ndarra
 def _share(shape, mask: np.ndarray, grid: Grid) -> float:
     inside = water._mask(shape, grid)
     return float(mask[inside].mean()) if inside.any() else 0.0
-
-
-def moisten(running: dict, grid: Grid) -> np.ndarray:
-    """Wet stones are darker: along the water and where a waterfall throws its spray."""
-    away = ndimage.distance_transform_edt(~running["wet"]) * grid.spacing if running["wet"].any() else np.full(running["wet"].shape, 1e3)
-    damp = 0.38 * np.exp(-((away / 4.0) ** 2))
-    x, y = grid.x(), grid.y()
-    for fall in running["local"].falls:
-        drop = fall["top"] - fall["foot"]
-        middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
-        damp = np.maximum(damp, 0.42 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
-    return (1 - damp).astype(np.float32)
 
 
 def write_water(folder: Path, running: dict, near: np.ndarray, grid: Grid, log) -> dict:

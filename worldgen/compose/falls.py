@@ -9,6 +9,7 @@ import numpy as np
 from scipy import ndimage
 
 from ..geo import Grid
+from ..materials import INDEX
 from .terrain import _along, sample
 
 LEDGE = 0.60  # share of the drop at which the wall stands
@@ -193,6 +194,21 @@ def clear(height: np.ndarray, grid: Grid, falls: list[dict], wide=None) -> np.nd
         near = (forward > -18) & (forward < 0.5 * drop + 14) & (beside < 0.4 * drop)
         height = np.where(near, np.minimum(height, np.maximum(most, fall["foot"])), height).astype(height.dtype)
     return height
+
+
+def bare(share: np.ndarray, height: np.ndarray, grid: Grid, falls: list[dict]) -> None:
+    """Falling water and its spray leave no soil on the walls beside it. Changes the shares of the materials in place."""
+    for fall in falls:
+        rows, cols = grid.index(np.array([fall["x"]]), np.array([fall["y"]]))
+        r, c, n = int(round(float(rows[0]))), int(round(float(cols[0]))), int(np.ceil(fall["radius"] / grid.spacing)) + 2
+        box = slice(max(r - n, 0), min(r + n + 1, grid.size)), slice(max(c - n, 0), min(c + n + 1, grid.size))
+        if box[0].stop - box[0].start < 3 or box[1].stop - box[1].start < 3:
+            continue
+        away = np.hypot(*np.meshgrid(grid.x()[box[1]] - fall["x"], grid.y()[box[0]] - fall["y"])) / fall["radius"]
+        steep = np.degrees(np.arctan(np.hypot(*np.gradient(ndimage.gaussian_filter(height[box].astype(float), 0.6), grid.spacing))))
+        amount = (np.clip((steep - 38) / 12, 0, 1) * np.clip((1 - away) / 0.3, 0, 1)).astype(share.dtype)
+        share[(slice(None), *box)] *= 1 - amount
+        share[(INDEX["rock"], *box)] += amount
 
 
 def beyond(fall: dict, x: np.ndarray, y: np.ndarray) -> np.ndarray:

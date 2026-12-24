@@ -186,6 +186,8 @@ func _make_materials() -> void:
 	_river.set_shader_parameter("has_colours", true)
 	_river.set_shader_parameter("grid_size", float(distance.size))
 	_river.set_shader_parameter("grid_spacing", distance.spacing)
+	var tone: Array = package.info.region.get("water_colour", [0.015, 0.04, 0.04])
+	_river.set_shader_parameter("water_colour", Vector3(tone[0], tone[1], tone[2]))
 
 
 # ---------------------------------------------------------------- work beside the game
@@ -229,6 +231,7 @@ func _read_square(key: Vector2i) -> Dictionary:
 	if file.has("water.vertex"):
 		result.water = file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
 		result.course = Murmur.along(file.raw("water.vertex").to_vector3_array(), file.raw("water.flow").to_vector2_array(), Vector3((key.x + 0.5) * side, 0, (key.y + 0.5) * side))
+	result.curtain = Waterfalls.curtain(file)
 	if file.has("road.vertex"):
 		result.road = file.sheet("road", {Mesh.ARRAY_TEX_UV: "place", Mesh.ARRAY_CUSTOM0: "look"})
 	if file.has("solid"):
@@ -498,6 +501,8 @@ func _add_square(key: Vector2i, square: Dictionary) -> void:
 			sheet.material_override = _road if kind == "road" else _river
 			sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(sheet)
+	if square.curtain != null:
+		holder.add_child(Waterfalls.new(square.curtain, square.file.about.falls))
 	for entry: Array in square.street:
 		var copies := MultiMeshInstance3D.new()
 		copies.multimesh = entry[1]

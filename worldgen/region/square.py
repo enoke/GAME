@@ -13,7 +13,7 @@ from scipy import ndimage
 
 from .. import landmarks
 from ..colour import encode
-from ..compose import bridges, buildings, ground, planting, roads, street, terrain, town, water
+from ..compose import bridges, buildings, falls, ground, planting, roads, street, terrain, town, water
 from ..mesh import Mesh
 from ..sources import houses_taiwan, landcover, osm, osm_extract
 from . import CELLS, CORE, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
@@ -147,6 +147,7 @@ class Builder:
         gx, gy = np.meshgrid(grid.x() + grid.origin[0], grid.y() + grid.origin[1])
         urban = terrain.sample(self.plan["town"], self.wide, gx, gy)
         share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban)
+        falls.bare(share, land["near"], grid, land["water"].falls)
         if land["sea"].any():  # what the tide covers is wet sand and mud, without grass
             shore = ndimage.binary_dilation(land["sea"][::8, ::8], iterations=100)
             shore = np.repeat(np.repeat(shore, 8, 0), 8, 1)[:grid.size, :grid.size]
@@ -173,6 +174,7 @@ class Builder:
         table = colours["table"]
         below = ground.under_trees(table)
         local, crowns = ground.colours(share, reflect, below), ground.colours(share, reflect, table)
+        local = local * water.moisten(land["water"], land["wet"], grid)[..., None]
         move = np.array(grid.origin)
         solid = np.zeros(near.shape, bool)
         if standing:
@@ -192,9 +194,13 @@ class Builder:
         picture.putalpha(128)  # the terrain shader reads this as: neither smoother nor rougher
         sections["tint"] = _packed(picture, 88)
 
-        sheet = water.surface(land["water"], land["level"], land["wet"], land["sea"], grid, CORE)
+        sheet = water.surface(land["water"], land["level"], land["wet"], land["sea"], grid, CORE, near)
         if sheet:
             sections |= {f"water.{k}": v for k, v in sheet.items()}
+        drops = [f for f in land["water"].falls if -HALF <= f["x"] < HALF and -HALF <= f["y"] < HALF]
+        if drops and (curtains := falls.sheets(drops, lambda x, y: terrain.sample(near, grid, x, y), shapely.union_all(land["water"].wide) if land["water"].wide else None)):
+            sections |= {f"fall.{k}": v for k, v in curtains[0].items()}
+            about["falls"] = curtains[1]
         if land["wet"].any():
             level = np.where(land["wet"], land["level"], water.DRY)[CORE]
             sections["level"] = level.reshape(CELLS // 4, 4, CELLS // 4, 4).max((1, 3)).astype("<f4")

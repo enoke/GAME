@@ -21,8 +21,8 @@ void fragment() {
 	float gusts = texture(noise, vec3(at.x * 0.021, t * 0.13, 0.81)).r;
 	float water = threads * 0.45 + bundles * 0.37 + gusts * 0.18;
 	float down = clamp(where.y, 0.0, 1.0);
-	// At the ledge the water is a smooth green sheet, further down it breaks up into white threads.
-	float broken = smoothstep(0.0, 0.05, down);
+	// At the ledge the water is still half smooth, further down it breaks up into white threads.
+	float broken = smoothstep(-0.03, 0.035, down);
 	float cut = mix(-0.2, mix(0.36, 0.50, down), broken) + (1.0 - smoothstep(0.0, 0.32, where.x)) * 0.34;
 	float body = smoothstep(cut - 0.10, cut + 0.16, water);
 	vec3 white = mix(vec3(0.62, 0.68, 0.70), vec3(0.90, 0.92, 0.93), smoothstep(0.35, 0.8, water));

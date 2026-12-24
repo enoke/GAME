@@ -12,7 +12,7 @@ from ..geo import LocalFrame
 from . import osm_extract
 from .http import request_json
 
-SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
+SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.openstreetmap.fr/api/interpreter"]
 KEYS = ("waterway", "natural", "highway", "building", "landuse", "leisure", "amenity", "tourism", "building:part", "man_made", "historic", "barrier", "railway", "power")
 TAGS = KEYS + ("lanes", "oneway", "highspeed", "sidewalk", "ref", "name", "ruins", "historic", "religion", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel", "layer", "location", "building:part", "building:material", "building:colour", "building:facade:colour", "building:facade:material",
                "building:min_level", "min_height", "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "wikidata", "name:en", "species", "genus", "species:zh", "taxon", "leaf_type")

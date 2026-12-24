@@ -101,11 +101,16 @@ def search(frame: LocalFrame, names: tuple[str, ...] = (), wanted: int = 220, lo
     for step in steps:
         if len(photos) >= ENOUGH:
             break
-        try:
-            for photo in step():
-                photos.setdefault(photo["page"], photo)
-        except Exception as error:
-            log(f"      a photo search failed: {error}")
+        for pause in (6, 20, 0):  # a busy search often answers a little later
+            try:
+                for photo in step():
+                    photos.setdefault(photo["page"], photo)
+                break
+            except Exception as error:
+                if not pause or "busy" not in str(error):
+                    log(f"      a photo search failed: {error}")
+                    break
+                time.sleep(pause)
     return list(photos.values())
 
 
