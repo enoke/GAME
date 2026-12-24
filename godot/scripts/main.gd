@@ -20,6 +20,12 @@ func _ready() -> void:
 	add_child(player)
 	_add_hud()
 	var options := _options()
+	if options.has("bake-plants"):
+		var library := PlantLibrary.new()
+		var done: bool = await library.bake(self)
+		print("BAKED " if done else "FAIL ", library.frames.size(), " trees")
+		get_tree().quit(0 if done else 1)
+		return
 	if options.has("automatic"):
 		var runner: Node = load("res://scripts/automatic.gd").new()
 		runner.set("options", options)
@@ -49,9 +55,9 @@ func travel(scene: String) -> bool:
 		return false
 	var spawn: Dictionary = package.info.spawn
 	player.world = world
-	world.models.solidify(player.position)
 	daylight.arrive(package.info.lat)
 	player.place(spawn.x, -spawn.y, spawn.heading)
+	world.follow(player.position, true)
 	player.camera.make_current()
 	player.set_physics_process(false)
 	for i in 3:
@@ -128,7 +134,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(_delta: float) -> void:
 	# One piece per step keeps the frame time even.
 	if world != null and player.world != null:
-		world.models.solidify(player.position, 1)
+		world.follow(player.camera.global_position)
 
 
 func _process(delta: float) -> void:

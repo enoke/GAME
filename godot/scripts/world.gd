@@ -8,6 +8,7 @@ var package: ScenePackage
 var terrain: Terrain3D
 var models: Models
 var lakes: Lakes
+var trees: Trees
 var backdrop: ShaderMaterial
 var _far: Image
 
@@ -28,7 +29,23 @@ func build(source: ScenePackage) -> bool:
 	models = Models.new()
 	add_child(models)
 	models.build(package)
+	trees = Trees.new()
+	add_child(trees)
+	var woods: Dictionary = package.info.get("woods", {})
+	if not woods.is_empty():
+		var file := FileAccess.open(package.folder.path_join(woods.file), FileAccess.READ)
+		for i in woods.tiles.size():
+			var tile: Dictionary = woods.tiles[i]
+			file.seek(int(tile.at))
+			trees.add_tile(i, Vector3(tile.x, tile.low, tile.z), int(tile.count), file.get_buffer(257 * 4 + int(tile.count) * Trees.BLOCK))
 	return true
+
+
+## Everything that depends on where the player is.
+func follow(spot: Vector3, at_once := false) -> void:
+	models.solidify(spot, 1000 if at_once else 1)
+	trees.follow(spot, at_once)
+	trees.solidify(spot)
 
 
 func ground(x: float, z: float) -> float:

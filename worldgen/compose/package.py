@@ -21,7 +21,7 @@ from ..geo import Grid, LocalFrame
 from ..materials import MATERIALS
 from ..sources import elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import bare_earth, bridges, buildings, drainage, ground, guess, lakes, report, terrain
+from . import bare_earth, bridges, buildings, drainage, ground, guess, lakes, planting, report, terrain
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -133,7 +133,8 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     blocked = buildings.mask(houses, near_grid) | buildings.cover(bridges.spans(found["map"], near_grid.half), near_grid)
     for model in built.values():
         blocked |= buildings.obstacles(model, near, near_grid)
-    blocked = terrain.enclosed(blocked | wet, near, near_grid)
+    walled = blocked | wet
+    blocked = terrain.enclosed(walled, near, near_grid)
     wet_level = np.where(near <= SEA_FLOOR, 0.0, -np.inf) if sea else np.full(near.shape, -np.inf)
     for lake in waters:
         wet_level[lake["near"]] = lake["level"]
@@ -162,6 +163,9 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     Image.fromarray(distant).save(folder / "far_colour.png", compress_level=3)
     models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
+    trees = planting.scatter(near, near_grid, share, found["cover"], found["satellite"], found["map"], walled, place.lat, chosen_trees(famous, frame, found["map"], log))
+    woods = planting.write(folder / "trees.bin", planting.tiles(trees, near_grid.half))
+    log(f"      {len(trees['x']):,} trees")
 
     plants = found.get("plants")
     used = (seen or {}).get("used", 0)
@@ -182,7 +186,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "sea": sea,
         "spawn": spawn,
         "ground": {"control": "control.u32", "tint": "tint.png", "far_colour": "far_colour.png", "materials": materials},
-        "models": models, "lakes": shown, "trees": chosen_trees(famous, frame, found["map"], log), "features": "features.json", "plants": (plants or {}).get("plants", []),
+        "models": models, "lakes": shown, "woods": {"file": "trees.bin", "tiles": woods}, "features": "features.json", "plants": (plants or {}).get("plants", []),
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }
@@ -225,7 +229,6 @@ def refresh(name: str, only: str = "", scenes_dir: Path = SCENES_DIR, log=print)
     scene = json.loads((folder / "scene.json").read_text("utf-8"))
     names = {m["name"] for m in fresh}
     scene["models"] = [m for m in scene["models"] if m["name"] not in names] + fresh
-    scene["trees"] = chosen_trees(famous, frame, features, log)
     (folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), "utf-8")
 
 

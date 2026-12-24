@@ -46,6 +46,7 @@ func _view(name: String, from: Vector3, to: Vector3) -> void:
 	player.position = Vector3(from.x, base + from.y, from.z)
 	player.rotation = Vector3.ZERO
 	player.camera.look_at(Vector3(to.x, main.world.ground(to.x, to.z) + to.y, to.z))
+	main.world.follow(player.camera.global_position, true)
 	await _save(name)
 	player.camera.rotation = Vector3.ZERO
 
@@ -60,7 +61,6 @@ func _look() -> void:
 		if n.size() > 6:
 			main.daylight.hour = n[6]
 			main.daylight.update()
-		main.world.models.solidify(Vector3(n[0], main.world.ground(n[0], n[2]), n[2]))
 		await _view(part[0], Vector3(n[0], n[1], n[2]), Vector3(n[3], n[4], n[5]))
 	main.daylight.arrive(main.daylight.latitude)
 
@@ -79,7 +79,7 @@ func _shots() -> void:
 ## Out and back in the three directions that can be walked furthest, up to 120 m, and lie apart from each other.
 func _routes(start: Vector2) -> Array:
 	var space := get_viewport().find_world_3d().direct_space_state
-	main.world.models.solidify(Vector3(start.x, main.world.ground(start.x, start.y), start.y))
+	main.world.follow(Vector3(start.x, main.world.ground(start.x, start.y), start.y), true)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var options := []

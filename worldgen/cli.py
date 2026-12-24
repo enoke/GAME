@@ -26,10 +26,16 @@ def main(argv: list[str] | None = None) -> int:
     cut.add_argument("file")
     cut.add_argument("bounds", help="west,south,east,north in degrees")
     commands.add_parser("materials", help="download the ground textures that all scenes share")
+    commands.add_parser("plants", help="grow the trees that all scenes share")
     args = parser.parse_args(argv)
     started = time.time()
     if args.command == "materials":
         materials.install()
+        return 0
+    if args.command == "plants":
+        from . import plants
+
+        plants.install()
         return 0
     if args.command == "models":
         package.refresh(args.scene, args.only)
