@@ -34,3 +34,4 @@ This folder holds what would be lost if the scratchpad of the session were empti
 The user allowed 6 workers in all: 5 Claude agents and 1 Codex.
 
 Old tickets and locks in data/.*-queue and data/.*-lock belong to stopped jobs; the next job that waits clears them by itself.
+Not examined: in shots/photo/pause/gate.jpg (campus, camera at 33, -298, 11 h) the ground in the lower left is a smooth green patch without grain, with a straight edge.
