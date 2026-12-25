@@ -106,7 +106,7 @@ def install(log=print, pictures: bool = True) -> None:
     listing, at = [], 0
     with open(FOLDER / "models.bin", "wb") as models:
         for name, kind in growth.KINDS.items():
-            entry = {"key": name, "height": kind.height, "solid": kind.solid, "radius": round(kind.trunk * kind.height, 3), "tuft": kind.form == "tuft", "models": []}
+            entry = {"key": name, "height": kind.height, "solid": kind.solid, "radius": round(kind.trunk * kind.height * (0.8 + 0.26 * kind.stems if kind.parts else 1), 3), "tuft": kind.form == "tuft", "models": []}
             for variant in range(growth.VARIANTS):
                 for level in range(growth.LEVELS):
                     arrays = growth.grow(name, variant, level).arrays()

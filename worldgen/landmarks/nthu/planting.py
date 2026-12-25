@@ -17,7 +17,7 @@ HALL_ROW = [(-13.0, 325.0), (-37.0, 350.0), (-68.0, 364.0)]  # 南洋杉 in fron
 PINES = Polygon([(-34, 582), (-60, 541), (-46, 531), (-30, 545), (-22, 575)])
 PINES_LAKE = [(62, 452), (150, 459), (214, 425), (206, 388), (158, 408), (100, 416), (62, 424)]  # 松樹 between the road and the northern shore
 PINES_LIBRARY = [(-1.0, 508.2), (6.5, 504.6), (13.5, 506.6), (22.5, 505.4), (31.0, 508.6), (-17.5, 518.0), (-24.0, 521.5)]  # tall and thin before 旺宏館
-NORFOLK = [(-480.5, -92.0, 24), (-477.0, -95.4, 24), (117.0, 475.3, 13), (120.6, 480.0, 14), (124.2, 484.8, 12), (70.0, 585.0, 17), (73.5, 589.0, 16)]
+NORFOLK = [(-480.5, -92.0, 24), (-477.0, -95.4, 24), (117.0, 475.3, 16), (120.6, 480.0, 17), (124.2, 484.8, 15), (70.0, 585.0, 21), (73.5, 589.0, 20)]
 # 南洋杉 below the tower of 人社院, before the corner of 工程一館 and east of 旺宏館, with their height
 PINES_ROAD = [(-8, 478), (24, 478), (36, 500), (33, 515), (-4, 508), (-30, 540), (-50, 540), (-44, 518), (-20, 512), (-8, 500)]  # the tall trees around the front of 旺宏館 are pines
 UMBRELLAS = [(87.0, 551.0, 8), (133.0, 523.0, 6.5), (128.5, 490.5, 6)]  # the rows between the lawn and the road to 化學館, and before 工程一館, with their height
@@ -25,12 +25,16 @@ JUNIPERS = [(-328.0, 380.0), (-328.0, 305.0), (-416.0, 236.0)]
 HEDGE_ROAD = [(290.0, 334.0), (229.0, 249.0)]  # cherry trees behind the hedge on its western side
 CLIPPED = [(-318.6, 435.8, 6.5), (-317.0, 407.6, 6.0), (-471.0, -80.2, 4.6), (-468.6, -77.8, 4.0), (-466.2, -75.4, 4.8), (-463.8, -73.0, 4.2)]  # junipers before 桌球館 and at the wall of 人社院
 HEDGE_WALL = [(-469.0, -82.8), (-462.0, -75.8)]
+CLEAR = [K.circle(-203.0, 497.0, 8.0, 12), K.circle(9.0, 486.0, 7.0, 12)]  # open lawn before 資電館, and the free sight of 旺宏館 from the road
+CLEARING = "worldgen:clearing"
 PALMS = [(-22.0, 157.0), (-31.0, 163.0), (-40.0, 169.0), (-50.0, 175.0), (-60.0, 181.0), (-71.0, 189.0)]
 
 
 def name_trees(features: list[dict], shift: np.ndarray) -> None:
     """The trees that the map shows around the clock are clipped junipers, and those above the lake are pines."""
-    features[:] = [f for f in features if f["type"] != "grove" or "genus" not in f["tags"]]  # amend() may run again
+    features[:] = [f for f in features if (f["type"] != "grove" or "genus" not in f["tags"]) and f["tags"].get(CLEARING) != "nthu"]  # amend() may run again
+    for ring in CLEAR:
+        features.append({"kind": "worldgen", "type": "clearing", "shape": "area", "points": (np.array([*ring, ring[0]], float) + shift).tolist(), "holes": [], "tags": {CLEARING: "nthu"}})
     for ring, more in ((PINES_LAKE, {"height": "13"}), (PINES_ROAD, {})):
         features.append({"kind": "natural", "type": "grove", "shape": "area", "points": (np.array(ring + ring[:1], float) + shift).tolist(), "tags": {"genus": "Pinus", **more}})
     for f in features:

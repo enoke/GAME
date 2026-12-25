@@ -69,6 +69,20 @@ def test_level_site_and_backdrop():
     assert tucked[32, 32] == 10 and tucked[0, 0] == 40
 
 
+def test_an_even_place_falls_gently_and_the_road_beside_it_stays():
+    x, y = np.meshgrid(GRID.x(), GRID.y())
+    rough = (x * 0.25 + 0.8 * np.sin(x / 5) * np.cos(y / 6)).astype(np.float32)
+    ring, road = [[-20, -20], [20, -20], [20, 20], [-20, 20]], [[-40, 23], [40, 23], [40, 28], [-40, 28]]
+    inside, lane = (np.abs(x) < 18) & (np.abs(y) < 18), (np.abs(x) < 36) & (y > 23) & (y < 28)
+    done = terrain.level_sites(rough, GRID, [{"ring": ring, "even": 0.25, "fade": 6.0, "keep": [road]}])
+    fall = np.linalg.lstsq(np.column_stack([x[inside], y[inside], np.ones(inside.sum())]), done[inside], rcond=None)
+    assert np.hypot(*fall[0][:2]) == pytest.approx(0.05 + 0.25 * 0.20, abs=0.02) and fall[1].item() < 1e-3
+    assert np.array_equal(done[lane], rough[lane])
+    cut = {"ring": ring, "height": -8.0, "fade": 9.0, "only": "cut"}
+    free, held = (terrain.level_sites(rough, GRID, [cut | more]) for more in ({}, {"keep": [road]}))
+    assert np.abs(free - rough)[lane].max() > 1 and np.array_equal(held[lane], rough[lane]) and held[inside].max() <= -7.9
+
+
 def test_houses_and_tree_tops_are_taken_off_but_the_hill_stays():
     from worldgen.compose.bare_earth import bare_ground
 

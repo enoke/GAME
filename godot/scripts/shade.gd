@@ -45,6 +45,7 @@ func _ready() -> void:
 	_map.size = Vector2i.ONE * SIZE
 	_map.use_hdr_2d = true
 	_map.disable_3d = true
+	_map.transparent_bg = true  # or else the fourth number of every place is lost
 	_map.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_paint.shader = load("res://shaders/shade_paint.gdshader")
 	_paint.set_shader_parameter("heights", _above.get_texture())

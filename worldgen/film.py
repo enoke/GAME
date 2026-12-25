@@ -50,7 +50,13 @@ def develop(light: np.ndarray) -> np.ndarray:
     # Deep blue comes out deeper: on some 80 photographs under a clear sky a green of 138 goes with a red of 84 and a blue of 200.
     more = np.maximum(blue - np.maximum(red, green), 0)
     deep_blue = np.clip(more / np.maximum(blue, 1e-9) / 0.5, 0, 1)
-    picture = picture + more * (np.array([0.0, 0.16, 0.16]) + deep_blue * np.array([-0.10, 0.0, 0.26]))
+    # Asphalt under trees has a third more blue than green, as pale skies have, but no sky by day is as dark.
+    deep_blue = deep_blue * (1 - 0.8 * np.clip((0.12 - green) / 0.06, 0, 1) * np.clip((0.55 - more / np.maximum(blue, 1e-9)) / 0.15, 0, 1))
+    # White walls in the shade are hardly blue at all, because cameras take the light of a place for white, and never bluish green.
+    # The pale sky low over the horizon is brighter than that and stays blue.
+    pale = np.clip(more / np.maximum(blue, 1e-9) / 0.1, 0, 1) * (1 - deep_blue) * np.clip((red / np.maximum(green, 1e-9) - 0.45) / 0.25, 0, 1)
+    pale *= np.clip((0.50 - green) / 0.25, 0, 1)
+    picture = picture + more * deep_blue * np.array([-0.10, 0.16, 0.42]) + pale * np.concatenate([np.maximum(green - red, 0), 0 * more, -0.6 * more], -1)
     picture = picture + np.maximum(green - np.maximum(red, blue), 0) * np.array([0.42, 0.0, -0.04])
     grey = (picture @ LUMINANCE)[..., None]
     deep = 1 - np.clip(grey / 0.05, 0, 1) ** 0.5

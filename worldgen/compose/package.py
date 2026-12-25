@@ -99,6 +99,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     for landmark in famous:
         if hasattr(landmark, "amend"):
             landmark.amend(found.get("map", []))
+    osm.mark(frame, found.get("map", []))
 
     log("[2/4] composing terrain")
     if data.resolution >= 30 and "cover" in found:
@@ -174,7 +175,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     table = ground.under_trees(table)
     trees = planting.scatter(near, near_grid, share, found["cover"], found["satellite"], found["map"], walled, place.lat, chosen_trees(famous, frame, found["map"], log),
                             lon=place.lon, leaves=found.get("canopy"), houses=built_up, paths=walks.footways(laid), start=(spawn["x"], spawn["y"], spawn["heading"]), rooms=walks.outlines(built.values()))
-    ground.under_crowns(share, trees, near_grid, found["map"])
+    ground.under_crowns(share, trees, near_grid, found["map"], near)
     local = ground.colours(share, reflect, table)
     damp = ground.dampness(near, near_grid, wet, wet_level, running["local"].falls if running else ())
 
@@ -362,6 +363,7 @@ def refresh(name: str, only: str = "", scenes_dir: Path = SCENES_DIR, log=print)
                 landmark.site(frame, lambda x, y: terrain.sample(near, grid, x, y), features)  # replaces() may rely on it
             except LookupError:
                 pass  # it lies half outside the map
+    osm.mark(frame, features)
     chosen = [m for m in famous if not wanted or m.__name__.rsplit(".", 1)[-1] in wanted]
     houses, settled = [], 0
     replaced = lambda f: any(m.replaces(f) for m in famous)

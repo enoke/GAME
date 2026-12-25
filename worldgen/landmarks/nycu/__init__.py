@@ -39,6 +39,8 @@ SMALL = 12.0  # square metres from which on a house has a room to walk into
 NEEDS = ("indoors", "landmarks/nthu")
 SOUTH = ((9.0, -21.0), (22.0, -33.0))  # the name at the south gate, from the middle of the guard house
 PLAQUE = ((-28.0, 12.0), (-18.0, 2.0))
+NORTH = ((-15.0, -3.5), (-12.0, 1.0), (-9.2, 5.0), (-7.8, 10.0), (-8.8, 17.0), (-12.2, 22.1))  # the wall with the name at the north gate
+ISLAND = ((5.3, 7.0), (7.6, 10.1))  # the clipped hedge between its lanes
 # Houses with a station of electric kick scooters beside the road before them, see street.py.
 STATIONS = ("工程三館", "工程四館", "科學一館", "科學三館", "綜合一館", "中正堂", "第二餐廳")
 STATION = "worldgen:station"
@@ -55,6 +57,7 @@ def replaces(feature: dict) -> bool:
 def amend(features: list[dict]) -> None:
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
     features[:] = [f for f in features if STATION not in f["tags"] and GROVE not in f["tags"]]
+    K.redraw(features)
     grounds.pave(features)
     planting.mark(features)
     houses = [(f, P.area(f)) for f in P.on_campus(features) if f["kind"] in ("building", "building:part") and f["shape"] == "area"]
@@ -93,7 +96,9 @@ def site(frame, ground, features) -> list[dict]:
     plain = K.Campus(frame, ground, far=True)
     _houses(plain, features)
     courts.lay(plain, features, "nycu")
-    return grounds.site(features, ground) + waters.site(plain, features, PONDS) + K.cuts(plain, features)
+    levels = [place for f in features if f["kind"] == "building" and replaces(f) and MODELS.get(f["tags"].get("name")) is library.build for place in library.site(plain, whole(plain.shape(f))[0])]
+    known, exact = grounds.site(features, ground) + waters.site(plain, features, PONDS), [{**place, "ring": plain.scene(place["ring"]).tolist()} for place in levels]
+    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nycu") + courts.beside(features, K.cuts(plain, features)) + exact
 
 
 def _houses(m: K.Campus, features: list[dict]) -> None:
@@ -109,7 +114,7 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
         label, kind, own = rooms.use(name)
         with m.house(label, shape, kind, **own):
             MODELS[name](m, shape, m.at)
-    buildings.others(m, features, replaces, rooms.plain, FOLDER)
+    buildings.others(m, features, replaces, rooms.plain, FOLDER, drawn=(blocks.GLASS_STAIR,))
     if not m.far:
         shell.heads(m)  # stairs to the flat roofs
         roofs.furnish(m)
@@ -126,7 +131,7 @@ def _gate_walls(m: Mesh, features: list[dict], ground) -> None:
             continue
         x, y = P.area(f).centroid.coords[0]
         if f["tags"]["name"] == "北大門":  # after the aerial photograph: west of the lanes, bending from 大學路 into the campus
-            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in ((-12.2, 22.1), (-8.8, 17.0), (-7.8, 10.0), (-9.2, 5.0), (-12.0, 1.0), (-15.0, -3.5))][::-1], ground, 1.9)
+            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in NORTH], ground, (1.2, 3.5), middle=0.72, width=11.0, kerb=1.5)
         else:
             gates.monument(m, *[(x + dx, y + dy) for dx, dy in SOUTH], ground)
             gates.plaque(m, *[(x + dx, y + dy) for dx, dy in PLAQUE], ground)
@@ -204,8 +209,13 @@ def trees(frame, features) -> list[dict]:
                 for s in np.arange(0.5, face.length, 1.0):
                     x, y = face.at(s, out)
                     result.append({"species": "hedge", "x": float(x), "y": float(y), "height": high, "turn": float(np.arctan2(face.u[1], face.u[0]))})
+        if f["kind"] == "building" and name == "北大門":
+            result += gates.hedges(np.array(P.area(f).centroid.coords[0]) + NORTH, np.array(P.area(f).centroid.coords[0]) + ISLAND, turn)
         if f["kind"] == "building" and name == "中正堂":
             result += auditorium.hedges()
+        if f["kind"] == "building" and name.startswith("資訊技術服務中心"):  # they root in the ground below the box and look over its edge
+            face, start, end = blocks.planter(P.area(f))
+            result += [{"species": "hedge", "x": float(x), "y": float(y), "height": 1.15, "turn": float(np.arctan2(face.u[1], face.u[0]))} for x, y in (face.at(s, 0.68) for s in np.arange(start + 0.6, end - 0.3, 0.9))]
         if f["shape"] == "line" and len(f["points"]) > 1:
             if name == "交大落羽松步道":
                 avenue(f["points"], "bald_cypress", 3.5, 5.0, 9, 14)

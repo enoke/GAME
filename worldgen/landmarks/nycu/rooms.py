@@ -52,24 +52,28 @@ def _residence(name: str, number: int = 0) -> tuple[str, dict]:
 
 def _library() -> dict:
     """浩然圖書資訊中心: the use of the storeys after the library's own pages and an account by visitors from another library
-    (gallery and service below, periodicals and a cafe above them, foreign books on the 4th and 5th storey, Chinese books and
-    small rooms for research on the 6th, the offices of the university on top). How the furniture stands is made up."""
+    (gallery and service at the entrance, periodicals and a cafe above them, foreign books over the hall for media, Chinese books and
+    small rooms for research above those). One comes in from the plaza on the second storey, the lowest looks into the garden.
+    The round desk behind the door is known from a photograph. How the furniture stands is made up, and so is the top storey."""
     zone = lambda level, kind, x0, x1, y0, y1, **style: dict(level=level, kind=kind, share=(x0, x1, y0, y1), **({"style": style} if style else {}))
     red, blue = (0.30, 0.035, 0.03), (0.05, 0.10, 0.20)
-    names = {(1, "library_desk"): "流通服務台　藝文空間　24K", (2, "periodicals"): "期刊區　咖啡廳", (3, "media"): "語言自學中心　多媒體區", (4, "stacks"): "西文圖書", (5, "stacks"): "西文圖書　期刊合訂本", (6, "stacks"): "中文圖書", "carrel": "研究小間", "seminar": "討論室", (7, "admin"): "行政單位"}
+    names = {(1, "commons"): "24K 自習區　藝文空間", (2, "library_desk"): "流通服務台　浩然廳", (3, "periodicals"): "期刊區　咖啡廳", (4, "media"): "語言自學中心　多媒體區", (5, "stacks"): "西文圖書",
+             (6, "stacks"): "西文圖書　期刊合訂本", (7, "stacks"): "中文圖書", (8, "reading"): "天光閱覽區", "carrel": "研究小間", "seminar": "團體討論室", (2, "admin"): ("推廣諮詢組", "館長室"),
+             (8, "admin"): ("秘書室", "會計室"), (4, "computer"): "多媒體製作室", (4, "music"): "視聽小間"}
     return dict(
-        open=("library_desk", "periodicals", "media", "stacks", "stacks", "stacks", None), strip=10.8, side=270, back="seminar", names=names, grid=8.4, wash=2,
-        style=dict(lamps=True, seat=(0.10, 0.14, 0.20), cloth=(0.12, 0.16, 0.22)),
-        looks={1: dict(floor="stone", ceiling="paint"), 2: dict(floor="carpet"), 3: dict(floor="planks"), 4: dict(floor="carpet"), 5: dict(floor="carpet"), 6: dict(floor="planks", ceiling="slats")},
-        floors={1: [("meeting", 1), ("admin", 2), ("storage", 1)], 2: [("seminar", 2), ("admin", 2)], 3: [("computer", 1), ("seminar", 2), ("music", 2)], 4: [("study", 1), ("meeting", 1), ("seminar", 2)], 5: [("seminar", 2), ("study", 1)], 6: [("carrel", 10)], 7: [("admin", 2), ("meeting", 1), ("office", 4), ("lounge", 1)]},
-        zones=[zone(1, "night_study", 0.0, 0.25, 0.0, 1.0), zone(1, "display", 0.29, 0.54, 0.16, 0.77),
-               zone(1, "haoran", 0.57, 0.80, 0.43, 0.93), zone(1, "commons", 0.58, 0.83, 0.08, 0.38, cloth=red),
-               zone(1, "exhibition", 0.82, 1.0, 0.25, 0.60), zone(1, "lounge", 0.84, 1.0, 0.64, 1.0, cloth=blue),
-               zone(2, "periodicals", 0.0, 0.52, 0.22, 1.0), zone(2, "cafe", 0.56, 1.0, 0.20, 0.52), zone(2, "commons", 0.56, 1.0, 0.56, 1.0, cloth=blue),
-               zone(3, "terminals", 0.0, 0.30, 0.22, 1.0), zone(3, "media", 0.34, 0.62, 0.55, 1.0), zone(3, "study", 0.34, 0.62, 0.20, 0.50), zone(3, "pods", 0.66, 1.0, 0.20, 1.0, cloth=red),
-               zone(4, "reading", 0.0, 0.15, 0.0, 1.0), zone(4, "stacks", 0.18, 0.44, 0.03, 0.97), zone(4, "atrium", 0.46, 0.60, 0.30, 0.70, cloth=red), zone(4, "stacks", 0.62, 0.84, 0.03, 0.97), zone(4, "reading", 0.87, 1.0, 0.0, 1.0),
-               zone(5, "reading", 0.0, 0.52, 0.78, 1.0), zone(5, "stacks", 0.03, 0.44, 0.05, 0.74), zone(5, "commons", 0.47, 0.62, 0.10, 0.70, cloth=blue), zone(5, "stacks", 0.65, 0.97, 0.05, 0.74), zone(5, "reading", 0.55, 1.0, 0.78, 1.0),
-               zone(6, "stacks", 0.03, 0.40, 0.30, 0.97), zone(6, "reading", 0.03, 0.97, 0.0, 0.26), zone(6, "display", 0.44, 0.62, 0.34, 0.92), zone(6, "stacks", 0.66, 0.97, 0.30, 0.97)])
+        open={1: "commons", 2: "library_desk", 3: "periodicals", 4: "media", 5: "stacks", 6: "stacks", 7: "stacks", 8: "reading"}, strip=10.8, side=270, back="seminar", names=names, grid=8.4, wash=2,
+        style=dict(lamps=True, seat=(0.10, 0.14, 0.20), cloth=(0.12, 0.16, 0.22)), skylights=[dict(level=8, ring=[(384, -443), (400, -443), (400, -411), (384, -411)])],
+        looks={1: dict(floor="stone", ceiling="paint"), 2: dict(floor="terrazzo", ceiling="paint"), 3: dict(floor="carpet"), 4: dict(floor="planks"), 5: dict(floor="carpet"), 6: dict(floor="carpet"),
+               7: dict(floor="planks", ceiling="slats"), 8: dict(floor="planks")},
+        floors={1: [("exhibition", 1), ("meeting", 1), ("storage", 2)], 2: [("meeting", 1), ("admin", 2), ("storage", 1)], 3: [("seminar", 2), ("admin", 1)], 4: [("computer", 1), ("seminar", 2), ("music", 2)],
+                5: [("study", 1), ("meeting", 1), ("seminar", 2)], 6: [("seminar", 2), ("study", 1)], 7: [("carrel", 10)], 8: [("admin", 2), ("office", 3), ("meeting", 2)]},
+        zones=[zone(1, "night_study", 0.0, 0.30, 0.0, 1.0), zone(1, "display", 0.34, 0.62, 0.30, 1.0), zone(1, "lounge", 0.34, 0.62, 0.0, 0.26, cloth=blue), zone(1, "commons", 0.66, 1.0, 0.0, 1.0, cloth=red),
+               zone(2, "rotunda", 0.71, 0.91, 0.69, 1.0), zone(2, "haoran", 0.0, 0.28, 0.35, 1.0), zone(2, "exhibition", 0.32, 0.66, 0.62, 1.0), zone(2, "commons", 0.32, 0.62, 0.0, 0.56, cloth=red), zone(2, "lounge", 0.66, 1.0, 0.0, 0.60, cloth=blue),
+               zone(3, "periodicals", 0.0, 0.52, 0.0, 1.0), zone(3, "cafe", 0.56, 1.0, 0.0, 0.48), zone(3, "commons", 0.56, 1.0, 0.54, 1.0, cloth=blue),
+               zone(4, "terminals", 0.0, 0.30, 0.0, 1.0), zone(4, "media", 0.34, 0.62, 0.50, 1.0), zone(4, "study", 0.34, 0.62, 0.0, 0.45), zone(4, "pods", 0.66, 1.0, 0.0, 1.0, cloth=red),
+               zone(5, "reading", 0.0, 0.15, 0.0, 1.0), zone(5, "stacks", 0.18, 0.44, 0.03, 0.97), zone(5, "atrium", 0.46, 0.60, 0.30, 0.70, cloth=red), zone(5, "stacks", 0.62, 0.84, 0.03, 0.97), zone(5, "reading", 0.87, 1.0, 0.0, 1.0),
+               zone(6, "reading", 0.0, 0.52, 0.0, 0.22), zone(6, "stacks", 0.03, 0.44, 0.26, 0.95), zone(6, "commons", 0.47, 0.62, 0.30, 0.90, cloth=blue), zone(6, "stacks", 0.65, 0.97, 0.26, 0.95), zone(6, "reading", 0.55, 1.0, 0.0, 0.22),
+               zone(7, "stacks", 0.03, 0.40, 0.30, 0.97), zone(7, "reading", 0.03, 0.97, 0.0, 0.26), zone(7, "display", 0.44, 0.62, 0.34, 0.92), zone(7, "stacks", 0.66, 0.97, 0.30, 0.97)])
 
 
 DORMITORIES = ("研三舍", "研二舍", "研一舍", "學十二舍", "學生十三舍", "女二舍A棟", "女二舍B棟",

@@ -253,10 +253,8 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
     result = height.copy()
     stops = np.cumsum([0, *(int(inside.sum()) for inside in dry)])
     level = sample(height, grid, spots[:, 0], spots[:, 1])
-    # Most streets are nearly flat and need one round only.
-    hilly = [k for k in range(len(lines)) if np.ptp(level[stops[k]:stops[k + 1]]) > 2]
-    for blur, chosen in ((5, range(len(lines))), (2, hilly), (2, hilly)):  # later rounds settle crossings and hairpins, where paths pull at each other
-        for k in chosen:
+    for blur in (5, 2, 2):  # later rounds settle crossings and hairpins, where paths pull at each other. Flat streets too: whether one is flat, two squares may see differently
+        for k in range(len(lines)):
             part = slice(stops[k], stops[k + 1])
             at = np.arange(len(lines[k]))
             whole = ndimage.gaussian_filter1d(np.interp(at, at[dry[k]], level[part]), blur, mode="nearest")  # straight across water
@@ -271,8 +269,25 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
     return _join(result, rows[trodden], cols[trodden], grid.spacing)
 
 
+ROADSIDE = 4.0  # metres beside a road in which the ground may go over to a levelled place
+
+
+def _plane(height: np.ndarray, inside: np.ndarray, grid: Grid, even: float) -> np.ndarray:
+    """The plane that lies closest to the ground inside, flatter than the ground if that is steep."""
+    row, col = np.indices(height.shape, dtype=float) * grid.spacing
+    row, col = row - row[inside].mean(), col - col[inside].mean()
+    middle = height[inside].mean()
+    fall = np.linalg.lstsq(np.column_stack([row[inside], col[inside]]), height[inside] - middle, rcond=None)[0] if inside.sum() > 3 else np.zeros(2)
+    steep = float(np.hypot(*fall))
+    fall = fall * min(1.0, (0.05 + even * max(steep - 0.05, 0.0)) / max(steep, 1e-6))
+    return middle + fall[0] * row + fall[1] * col
+
+
 def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:
-    """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order. "only": "cut" lowers it and never fills."""
+    """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order. "only": "cut" lowers it and never fills.
+
+    "even" instead of "height" lays a plane through what is there, which falls by that share of the steepness beyond 5 % only.
+    "keep" are outlines of roads beside it, towards which the change dies out. A cut reaches its whole ring all the same, for a house stands there."""
     result = height.copy()
     for site in sites:
         spots = np.array([grid.index(x, y) for x, y in site["ring"]], float)
@@ -287,8 +302,17 @@ def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray
         away = ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing
         t = np.clip(1 - away / max(site.get("fade", 0.0), 1e-6), 0, 1)
         part = result[r0:r1, c0:c1]
-        change = site["height"] - part
-        part += (np.minimum(change, 0) if site.get("only") == "cut" else change) * (t * t * (3 - 2 * t))
+        t = t * t * (3 - 2 * t)
+        cut = site.get("only") == "cut"
+        if site.get("keep"):
+            sheet = Image.new("L", sheet.size)
+            for ring in site["keep"]:
+                ImageDraw.Draw(sheet).polygon([(float(c - c0), float(r - r0)) for r, c in (grid.index(x, y) for x, y in ring)], fill=1)
+            if sheet.getbbox():
+                free = np.clip(ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing / ROADSIDE, 0, 1)
+                t = np.where(cut & (away == 0), t, t * free * free * (3 - 2 * free))
+        change = (_plane(part, away == 0, grid, site["even"]) if "even" in site else site["height"]) - part
+        part += (np.minimum(change, 0) if cut else change) * t
     return result.astype(np.float32)
 
 

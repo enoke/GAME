@@ -6,7 +6,7 @@ After photographs: 千紫游泳館 and 體育館 on the pages of the office of p
 from __future__ import annotations
 
 import numpy as np
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
 
 from .pieces import ANY, DARK, FOOD, OAK, PLY, STEEL, WALNUT, WHITE, clear, heap, piece
 from .programme import ROOMS as STANDARD
@@ -356,6 +356,131 @@ def auditorium(p) -> None:
         _hall(p, (0.24, 0.045, 0.05), 0.12, 6.0, music=False)
 
 
+# Enamel and brushed aluminium at the main doors. A directory is part of its
+# wall, since the lettering depends on the rooms that actually fit upstairs.
+_SIGN_COLOURS = {
+    "library": (0.055, 0.103, 0.138), "theatre": (0.24, 0.052, 0.039), "sports": (0.035, 0.118, 0.20),
+    "canteen": (0.12, 0.175, 0.068), "computing": (0.035, 0.124, 0.134), "teaching": (0.195, 0.10, 0.045),
+    "engineering": (0.075, 0.085, 0.105), "science": (0.098, 0.080, 0.15),
+}
+
+
+def _destinations(house):
+    """Prefer public rooms to service rooms, and real names to repeated room numbers."""
+    rows = []
+    for level in reversed(house.levels):
+        if level.roof:
+            continue
+        rooms = [r for r in level.rooms if r.label and r.kind not in ("corridor", "toilet", "stairs", "lift", "void", "plant", "storage")]
+        names = []
+        for room in sorted(rooms, key=lambda r: (r.group != "hall", r.kind in ("office", "graduate"), -r.shape.area)):
+            name = room.label.split()[0]
+            if name not in names and len("　".join([*names, name])) <= 12:
+                names.append(name)
+            if len(names) == 2:
+                break
+        if names:
+            rows.append((level.floor, "　".join(names)))
+    return rows
+
+
+def _inscription(sheet, frame, words, x, y, z, size, colour):
+    from ..lettering import outlines
+    from .fabric import _cut
+    o, u, n = frame
+    parts, width = outlines(words)
+    triangles = [_cut(part.simplify(0.009)) for part in parts]
+    if not triangles:
+        return
+    points = np.concatenate(triangles)
+    xy = o + n * y + u * (x + size * (width / 2 - points[:, :1]))
+    sheet.add(np.c_[xy, z + points[:, 1] * size], np.arange(len(points)).reshape(-1, 3), colour, "paint")
+
+
+def directory(p):
+    """Find a wall near the entrance, reserving the same space as a hung fitting."""
+    level, house = p.storey.level, p.storey.house
+    doors = [p._point(w.place) for w in level.ways if w.style == "entrance" and any(i >= 0 and level.rooms[i] is p.room for i in w.rooms)]
+    if not doors or p.high < 2.18:
+        return
+    if p.hung is None:
+        p.hung = p.walls()
+    rows = _destinations(house)
+    title = house.spec["directory"]
+    spots = []
+    high = min(2.39, p.high - 0.08)
+    for k, (a, u, n, length, taken) in enumerate(p.hung):
+        if length < 1.20:
+            continue
+        for width in (2.36, 1.66, 1.04):
+            half = width / 2 + 0.07
+            s = np.arange(half, length - half, 0.16)
+            for s0, s1, low, top in taken:
+                bottom = high - min(0.30, (width - 0.14) / len(title)) - 0.23 - 0.157 * len(rows)
+                if low < high + 0.04 and top > max(0.76, bottom):
+                    s = s[(s + half <= min(s0, s1)) | (s - half >= max(s0, s1))]
+            if not len(s):
+                continue
+            for door in doors:
+                t = s[np.argmin(abs(s - (door - a) @ u))]
+                front = a + u * t
+                dist = np.linalg.norm(front - door)
+                if dist > 14 or (door - front) @ n < -0.6:
+                    continue
+                if not p.inside.contains(Point(front + n * 0.94)):
+                    continue
+                spots.append((abs(dist - 3.1) - 2.1 * width, k, t, width))
+    world = lambda v: p.u * v[0] + p.n * v[1]
+    if spots:
+        _, k, s, width = min(spots)
+        a, u, n, _, taken = p.hung[k]
+        taken.append((s - width / 2 - 0.05, s + width / 2 + 0.05, 0.76, high + 0.04))
+        frame = (p.o + world(a + u * s), world(u), world(n))
+    else:
+        # The shops in 水木 open on glass. Hang the board from two rods above the aisle.
+        if p.room.kind != "food_street" or p.high < 3.03 or len(rows) > 4:
+            return
+        width, high = 1.92, p.high - 0.09
+        gate = next(w for w in level.ways if w.style == "entrance" and any(i >= 0 and level.rooms[i] is p.room for i in w.rooms))
+        along = np.array(gate.along)
+        front = np.array([-along[1], along[0]])
+        if p.inner.contains(Point(gate.place + front * 0.9)):
+            along, front = -along, -front
+        for distance in (2.8, 3.4, 2.3, 1.7):
+            c = gate.place - front * distance
+            if not p.inner.covers(Point(c).buffer(1.05)):
+                continue
+            if all(abs((np.asarray(lamp[:2]) - c) @ front) > 0.76 or abs((np.asarray(lamp[:2]) - c) @ along) > 1.56 for lamp in p.storey.lamps):
+                frame = (c, along, front)
+                break
+        else:
+            return
+    w = width / 2
+    sheet, ink = p.storey.sheet, _SIGN_COLOURS.get(house.kind, (0.08, 0.11, 0.12))
+    def panel(x0, x1, y0, y1, z0, z1, colour, material="paint"):
+        sheet.box((x0, y0, z0), (x1, y1, z1), colour, material, frame=frame, sides="xXYzZ")
+
+    size = min(0.30 if spots else 0.16, (width - 0.14) / len(title))
+    lip = high - size - 0.14
+    pitch = min(0.157 if spots else 0.104, (lip - (0.82 if spots else 2.32)) / max(len(rows), 1))
+    base = lip - pitch * len(rows)
+    if not spots:
+        for x in (-0.65, 0.65):
+            sheet.box((x - 0.012, 0.009, high), (x + 0.012, 0.033, p.high), STEEL, "metal", frame=frame)
+    sheet.box((-w, 0.001, base - 0.035), (w, 0.039, high), STEEL, "metal", frame=frame)
+    panel(-w + 0.014, w - 0.014, 0.039, 0.055, lip, high - 0.014, ink, "gloss")
+    _inscription(sheet, frame, title, 0, 0.058, lip + 0.06, size, (0.92, 0.87, 0.74))
+    for j, (floor, words) in enumerate(rows):
+        z = lip - (j + 1) * pitch
+        here = floor == level.floor
+        panel(-w + 0.014, w - 0.014, 0.039, 0.049, z, z + pitch - 0.004, (0.68, 0.53, 0.29) if here else (0.64, 0.635, 0.59))
+        panel(w * 0.66, w - 0.014, 0.049, 0.052, z, z + pitch - 0.004, ink)
+        height = min(pitch * 0.63, (width * 0.80 - 0.06) / len(words))
+        _inscription(sheet, frame, f"{floor}F", w * 0.83, 0.054, z + pitch * 0.2, min(pitch * 0.65, w * 0.14), WHITE)
+        _inscription(sheet, frame, words, -0.17 * w, 0.052, z + (pitch - height) / 2, height, DARK)
+    p.storey.directory = True
+
+
 def _faces(p, wall) -> tuple[str, list[tuple]]:
     """What lies behind a wall of a high hall (a kind of room, hall for a large one, nothing for the open air), and its openings with those of upper storeys."""
     from .fabric import HALF
@@ -369,7 +494,7 @@ def _faces(p, wall) -> tuple[str, list[tuple]]:
         if abs((q - a) @ n) < HALF + 0.4:
             s = (q - a) @ u
             openings.append((s - width / 2 - 0.05, s + width / 2 + 0.05, low, top + 0.05))
-    return ("" if room is None else "hall" if room.group == "hall" else room.kind), openings
+    return ("" if room is None else room.kind if room.kind in ("auditorium", "study", "void") else "hall" if room.group == "hall" else room.kind), openings
 
 
 def atrium(p) -> None:
@@ -387,11 +512,43 @@ def atrium(p) -> None:
             kind, openings = _faces(p, wall)
             o, x, y = frame(a, u, n)
             if kind == "hall":
-                for k in range(1, int(p.high / p.storey.level.high) + 1):
-                    for z in p.storey.level.high * k - 1.12 + 0.262 * np.arange(8):
-                        for s0, s1, z0, z1 in holes(long, z, min(z + 0.232, p.high), openings):
-                            if s1 - s0 > 0.1 and z1 - z0 > 0.2:
-                                sheet.box((s0, 0.012, z0), (s1, 0.055, z1), (0.36, 0.215, 0.105), "timber", frame=(o, x, y), sides="xXYzZ")
+                # Grilles in the continuous soffit below the first gallery.
+                for s0, s1, z0, z1 in holes(long, 2.71, 3.03, openings):
+                    if s1 - s0 < 1.6 or z1 - z0 < 0.28:
+                        continue
+                    sheet.box((s0, 0, z0), (s1, 0.052, z1), STEEL, "metal", frame=(o, x, y), sides="xXYzZ")
+                    for start in np.arange(s0 + 0.25, s1 - 0.75, 3.5):
+                        end = min(start + 2.64, s1 - 0.22)
+                        for z in z0 + np.arange(4) * 0.048 + 0.047:
+                            sheet.box((start, 0.052, z), (end, 0.055, z + 0.028), DARK, "paint", frame=(o, x, y), sides="Y")
+                # Thin timber battens stop at the actual glazing, even on the angled bays.
+                face = lambda s, z, off: (*(o + x * s + y * off), z)
+                for level in p.storey.house.levels:
+                    rise = level.z - p.storey.level.z
+                    if not 0 < rise < p.high:
+                        continue
+                    for s0, s1, z0, z1 in holes(long, rise - 1.13, rise + 0.98, openings):
+                        if s1 - s0 < 0.04 or z1 - z0 < 0.02:
+                            continue
+                        sheet.box((s0, 0.002, z0), (s1, 0.044, z1), WALNUT, "timber", frame=(o, x, y), sides="xXYzZ")
+                        for j in range(19):
+                            foot = rise - 1.13 + 0.111 * j
+                            lo, hi = max(z0, foot), min(z1, foot + 0.104)
+                            if hi > lo:
+                                colour = (0.36, 0.215, 0.105) if j % 3 else (0.325, 0.19, 0.094)
+                                sheet.quad(face(s1, lo, 0.048), face(s0, lo, 0.048), face(s0, hi, 0.048), face(s1, hi, 0.048), colour, "timber")
+                for place, along, width, low, top, door, _ in p.room.holes:
+                    q = p._point(place)
+                    if door or abs((q - a) @ n) > 0.36:
+                        continue
+                    s = (q - a) @ u
+                    if not 0 < s < long:
+                        continue
+                    # Uprights only at the edges and middle of a fixed window.
+                    for mid in (s - width / 2, s, s + width / 2):
+                        sheet.box((mid - 0.022, -0.06, low), (mid + 0.022, 0.025, top), DARK, "metal", frame=(o, x, y), sides="xXyY")
+                    for z in (low, top - 0.04):
+                        sheet.box((s - width / 2, -0.05, z), (s + width / 2, 0.026, z + 0.04), DARK, "metal", frame=(o, x, y), sides="yYzZ")
             elif kind in ("auditorium", "study", "void"):
                 at = lambda s, h: (*(o + x * s + y * 0.012), h)
                 for s0, s1, z0, z1 in holes(long, 0.0, p.high, openings):
@@ -400,27 +557,80 @@ def atrium(p) -> None:
     long, across = max(p.wide, p.deep), min(p.wide, p.deep)
     at = lambda s, t: (p.x0 + s, p.y0 + t) if flat else (p.x0 + t, p.y0 + s)
     look = 0 if flat else 90
-    for s in np.arange(1.5, long - 5, 7.4):  # strips of dark glass in the floor
-        for t in (across * 0.33, across * 0.67):
-            (x0, y0), (x1, y1) = at(s, t - 0.11), at(s + 5.0, t + 0.11)
-            x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
-            p.storey.marks.append(([p.o + p.u * x + p.n * y for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], (0.012, 0.014, 0.017)))
+    # Short runs of polished stone set into the slate, with a joint at every slab.
+    for s in np.arange(2.4, long - 5.4, 9.6):
+        for t in (across * 0.31, across * 0.69):
+            for j in range(4):
+                x0, y0 = at(s + j * 1.2, t - 0.155)
+                x1, y1 = at(s + j * 1.2 + 1.184, t + 0.155)
+                points = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+                if p.inside.contains(Polygon(points)):
+                    sheet.quad(*[(*(p.o + p.u * x + p.n * y), 0.003) for x, y in points], (0.025, 0.027, 0.030), "gloss")
     if across < 4:
         return
-    if long > 14:
-        p.put("info_desk", *at(long * 0.5, across - 1.6), look + 180)
-        for d in (-0.5, 0.5):
-            p.put("office_chair", *at(long * 0.5 + d, across - 0.75), look + 180, (0.05, 0.05, 0.055), loose=True)
-    for s in np.arange(3.0, long - 1.5, 6.2):
-        for d in (-0.85, 0.85):
-            p.put("bench", *at(s + d, across * 0.5), look)
-        p.put("plant", *at(s + 3.1, across * 0.5), 0)
-    for k, s in enumerate(np.arange(2.0, long - 1.0, 2.6)):
-        if k % 4 != 3:
-            p.put("poster_stand", *at(s, 1.1), look + (6 if k % 2 else -6))
-    for k, s in enumerate(np.arange(4.0, long - 2, 5.2)):
-        p.put("long_banner", *at(s, across * (0.36 if k % 2 else 0.64)), look, z=p.high, loose=True)
-    p.spot("book_drop"), p.spot("bins"), p.spot("lockers")
+    # Keep a broad line through the middle. The desk faces two short queues.
+    if long > 14 and across > 8 and p.put("info_desk", *at(long * 0.50, across - 1.75), look + 180):
+        for sign in (-1, 1):
+            if across > 13:
+                p.put("belt_posts", *at(long * 0.50 + sign * 1.28, across - 3.72), look + 90)
+        p.put("book_drop", *at(long * 0.50 + 2.4, across - 1.70), look + 180)
+        p.put("bins", *at(long * 0.50 - 2.7, across - 1.70), look + 180)
+    for k, s in enumerate(np.arange(3.5, long - 1.9, 7.2)):
+        if k % 3 == 1 and across > 9:
+            # This week's books and the poster that goes with them.
+            p.put("book_table", *at(s, 2.1), look)
+            p.put("poster_stand", *at(s - 1.45, 1.94), look + 7, gap=0.08)
+            p.put("poster_stand", *at(s + 1.45, 1.94), look - 7, gap=0.08)
+        else:
+            p.put("bench", *at(s - 0.96, 1.55), look)
+            if p.put("planter", *at(s + 0.79, 1.55), look):
+                p.put("bench", *at(s + 2.52, 1.55), look)
+        if across < 9 or abs(s - long / 2) < 4.1:
+            continue
+        if k % 2 and p.put("low_table", *at(s, across - 2.0), look):
+            for d in (-1, 1):
+                p.put("leather_chair", *at(s + d * 1.13, across - 2.0), -d * 90 if flat else 90 + d * 90, gap=0.08)
+            p.put("plant", *at(s + 1.96, across - 1.83), scale=(1.2, 1.2, 1.26))
+        else:
+            p.put("rolling_board", *at(s, across - 1.54), look + 180)
+            p.put("poster_stand", *at(s - 1.46, across - 1.7), look + 171, gap=0.08)
+            p.put("poster_stand", *at(s + 1.46, across - 1.7), look + 189, gap=0.08)
+    for s in np.arange(5.0, long - 3.5, 8.4):
+        if across > 15:
+            p.put("bench", *at(s, across * 0.36), look)
+        if p.inside.contains(Point(at(s, across * 0.74)).buffer(0.8)):
+            p.put("long_banner", *at(s, across * 0.74), look, z=p.high, loose=True)
+    if p.spot("umbrellas"):
+        p.spot("bins")
+
+
+@piece(1.86, 0.34, 0.92)
+def belt_posts(p):
+    """A pair of retractable belt stanchions on weighted feet."""
+    for x in (-0.76, 0.76):
+        p.round(x, 0, 0, 0.048, 0.164, DARK, "rubber", sides=12)
+        p.round(x, 0, 0.048, 0.885, 0.029, STEEL, "metal", sides=8, top=False)
+        p.round(x, 0, 0.885, 0.975, 0.048, DARK, "gloss", sides=10)
+    p.b(-0.72, 0.72, -0.005, 0.005, 0.902, 0.952, (0.19, 0.025, 0.017), "cloth")
+
+
+@piece(1.52, 0.72, 0.65)
+def planter(p):
+    """A low trough of broad leaves, with the new growth standing upright."""
+    p.b(-0.57, 0.57, -0.19, 0.19, 0.0, 0.06, DARK, "rubber", sides="xXyY")
+    p.b(-0.65, 0.65, -0.26, 0.26, 0.06, 0.44, (0.35, 0.33, 0.30), "terrazzo", sides="xXyYZ")
+    p.b(-0.61, 0.61, -0.22, 0.22, 0.44, 0.446, (0.038, 0.026, 0.015), "carpet", sides="Z")
+    for i in range(30):
+        angle = i * 2.40
+        u = np.array([np.cos(angle), np.sin(angle), 0])
+        side = np.array([-u[1], u[0], 0])
+        shoot = np.array([0.24 * (i % 5 - 2), 0.04 * np.cos(i), 0.445])
+        blade = []
+        for t in np.linspace(0, 1, 5):
+            mid = shoot + u * (0.09 + 0.03 * (i % 7)) * t + np.array([0, 0, (0.26 + 0.07 * (i % 6)) * (t - 0.54 * t ** 4)])
+            w = 0.055 * np.sin(np.pi * (0.05 + 0.94 * t))
+            blade.append([mid + side * j * w + (0, 0, abs(j) * w * 0.35) for j in (-1, 0, 1)])
+        p.skin(blade, 0.0015, (0.026 + 0.012 * (i % 4), 0.095 + 0.024 * (i % 5), 0.027), "gloss")
 
 
 def food_street(p) -> None:

@@ -13,7 +13,7 @@ import numpy as np
 from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
-from . import prints
+from . import light, prints
 from .house import HALF, House, whole
 from .plan import PARAPET, TREAD, Level, Room, Shaft, Way
 from .programme import ROOMS
@@ -22,8 +22,8 @@ from .programme import ROOMS
 MATERIALS = ("paint", "band", "wall_tiles", "terrazzo", "tiles", "tiles_warm", "vinyl", "carpet", "wood", "epoxy", "concrete", "rubber", "grid", "panel", "metal", "lamp", "timber", "acoustic", "court", "water", "gloss", "stone", "planks", "slats", "print", "cloth", "mirror")
 WALL, CEILING, FRAME, STEEL = (0.60, 0.59, 0.555), (0.66, 0.66, 0.64), (0.30, 0.31, 0.32), (0.42, 0.43, 0.44)
 FLOORS = {"terrazzo": (0.34, 0.325, 0.295), "tiles": (0.42, 0.42, 0.405), "tiles_warm": (0.47, 0.42, 0.34), "vinyl": (0.36, 0.37, 0.365), "carpet": (0.085, 0.105, 0.135), "wood": (0.36, 0.215, 0.105),
-          "epoxy": (0.17, 0.26, 0.225), "concrete": (0.26, 0.255, 0.24), "rubber": (0.045, 0.047, 0.05), "court": (0.05, 0.15, 0.09), "stone": (0.40, 0.385, 0.36), "planks": (0.115, 0.112, 0.108), "slate": (0.075, 0.073, 0.072), "mosaic": (0.20, 0.225, 0.235)}
-LAID = {"slate": "stone", "mosaic": "wall_tiles"}  # floors that borrow a material
+          "epoxy": (0.17, 0.26, 0.225), "concrete": (0.26, 0.255, 0.24), "rubber": (0.045, 0.047, 0.05), "court": (0.05, 0.15, 0.09), "stone": (0.40, 0.385, 0.36), "planks": (0.115, 0.112, 0.108), "slate": (0.075, 0.073, 0.072), "grey_tiles": (0.135, 0.140, 0.145), "lino": (0.475, 0.41, 0.315), "mosaic": (0.20, 0.225, 0.235)}
+LAID = {"slate": "stone", "grey_tiles": "tiles", "lino": "vinyl", "mosaic": "wall_tiles"}  # floors that borrow a material
 BRICK = (0.225, 0.150, 0.100)
 WALLS = [(0.60, 0.545, 0.44), WALL, (0.62, 0.585, 0.50), (0.54, 0.575, 0.52), (0.585, 0.59, 0.60)]  # every house has been painted in its own white
 CLEAN = {"library", "cleanroom", "computing", "museum", "sports", "theatre"}  # these in a plain one
@@ -306,12 +306,16 @@ class Storey:
         roof = {"truss": "panel", "louvres": "cloth"}.get(look.get("ceiling", "paint"), look.get("ceiling", "paint"))
         top = inner if not open_above else self._landing(shaft, inner)
         shade = {"concrete": (0.40, 0.40, 0.39), "slats": (0.11, 0.058, 0.032), "cloth": (0.80, 0.83, 0.85)}.get(roof, CEILING)
+        pool = light.skylights(self.house, level).intersection(top)
+        if not pool.is_empty:
+            flat(self.sheet, pool, high, (0.98, 0.98, 0.96), "cloth", False)  # the shader knows skylights by their white
+            top = top.difference(pool)
         flat(self.sheet, top, high, shade, roof, False)
         if open_above:  # the edge of the landing above
             p, q = self._edge(shaft, inner)
             self.sheet.quad((*q, high), (*p, high), (*p, level.high), (*q, level.high), CEILING, "paint")
         bright = zlib.crc32(f"{self.house.key}{level.index} {i}".encode())
-        bare = [k for k, (_, _, found) in enumerate(edges) if not found] if room.kind in COSY and wall == "paint" and bright % 3 == 0 else []
+        bare = [k for k, (_, _, found) in enumerate(edges) if not found] if room.kind in COSY and wall == "paint" and bright % 3 == 0 and not look.get("plain") else []
         painted = max(bare, key=lambda k: np.hypot(*(edges[k][1] - edges[k][0])), default=-1)
         for k, (a, b, found) in enumerate(edges):
             self._wall(a, b, found, ways, i, wall_high, wall, ACCENTS[bright // 3 % len(ACCENTS)] if k == painted else tint)
@@ -426,7 +430,8 @@ class Storey:
         # the threshold between two rooms
         ring = [a - n * HALF, b - n * HALF, b + n * HALF, a + n * HALF]
         flat(sheet, Polygon(ring), 0.0, *floor, True, solid=True)
-        colour = self.frame if way.style != "open" else self.paint
+        jamb = self.house.spec.get("style", {}).get("jamb", self.frame) if j >= 0 and self.level.rooms[j].kind == "dorm" else self.frame
+        colour = jamb if way.style != "open" else self.paint
         material = "metal" if way.style != "open" else "paint"
         flat(sheet, Polygon(ring), high, colour, material, False)
         for p, side in ((a, u), (b, -u)):
@@ -449,7 +454,7 @@ class Storey:
             for x0, x1, z0, z1 in ((-half - f, -half, 0, high + f), (half, half + f, 0, high + f), (-half, half, high, high + f)):
                 q = [(*(o + u * x0), z0), (*(o + u * x1), z0), (*(o + u * x1), z1), (*(o + u * x0), z1)]
                 normal = np.cross(np.subtract(q[1], q[0]), np.subtract(q[2], q[0]))[:2]
-                sheet.quad(*(q if normal @ (n * s) > 0 else q[::-1]), self.frame, "metal")
+                sheet.quad(*(q if normal @ (n * s) > 0 else q[::-1]), jamb, "metal")
         kind = self._leaf(self.level.rooms[j]) if j >= 0 else "plain"
         if way.style == "double":
             self.leaves.append((*(c - u * half), float(np.arctan2(u[1], u[0])), half, 1.0 if np.cross(u, n) > 0 else -1.0, "glazed" if kind == "plain" else kind))
@@ -478,8 +483,9 @@ class Storey:
             for s in (-1, 1):
                 self.leaves.append((*(c + u * s * half), float(np.arctan2(*(-u * s)[::-1])), half, -s * (1.0 if np.cross(u, -n) > 0 else -1.0), "wood"))  # they open into the corridor, away from the seats
 
-    @staticmethod
-    def _leaf(room: Room) -> str:
+    def _leaf(self, room: Room) -> str:
+        if room.kind == "dorm" and "door" in self.house.spec.get("style", {}):
+            return self.house.spec["style"]["door"]
         return {"classroom": "glazed", "lecture": "glazed", "computer": "glazed", "lab": "glazed", "wetlab": "glazed", "cleanlab": "glazed", "workshop": "steel", "storage": "steel", "plant": "steel", "dorm": "wood", "guest": "wood", "toilet": "wood",
                 "court": "steel", "store": "steel", "hallroom": "steel", "reactor": "steel", "control": "steel", "theatre": "wood", "auditorium": "wood", "bedroom": "wood", "bath": "wood"}.get(room.kind, "plain")
 

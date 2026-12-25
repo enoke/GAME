@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import numpy as np
 import pytest
 import shapely
@@ -210,3 +213,18 @@ def test_nothing_grows_where_the_tide_comes_in():
     trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=np.where(east < 100, lc.WATER, lc.TREE), height=height)
     column = GRID.index(trees["x"], trees["y"])[1]
     assert not ((column > 112) & (column < 168)).any() and (column > 190).sum() > 100
+
+
+def test_the_game_has_room_for_every_kind():
+    game = Path(__file__).parents[1] / "godot"
+    looks = 2 * len(KINDS)
+    assert looks <= int(re.search(r"frames\[(\d+)\]", (game / "shaders/plant_far.gdshader").read_text("utf-8")).group(1))
+    assert looks * 4 <= int(re.search(r"PLOTS := (\d+)", (game / "scripts/trees.gd").read_text("utf-8")).group(1))
+
+
+def test_groves_on_mown_ground_are_open_below():
+    leaves = np.random.default_rng(5).uniform(11, 14, (SIDE, SIDE)).astype(np.float32)
+    leaves[:, 120:136] = 0  # an aisle, so that there is an edge
+    park = {"kind": "leisure", "type": "park", "shape": "area", "points": [[-260, -260], [260, -260], [260, 260], [-260, 260], [-260, -260]], "tags": {}}
+    low = [np.isin(plant(leaves, cover=lc.TREE, material="forest", features=f)["kind"], [NAMES.index(n) for n in ("bush", "shrub", "tree_fern")]).sum() for f in ([], [park])]
+    assert low[1] < 0.45 * low[0]

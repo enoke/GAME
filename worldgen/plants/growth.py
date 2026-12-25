@@ -45,13 +45,14 @@ class Kind:
     crooked: float = 1.0
     hanging: float = 0.0
     storeys: int = 0  # masses lie in flat layers around the trunk
+    parts: float = 0.0  # the stems stand together as one trunk up to here, in shares of the height, and bow outwards from there
     clipped: bool = False  # masses are cushions on bare arms, one of them on top
     solid: bool = True  # the trunk stops the player
 
 
 KINDS = {
     "broadleaf": Kind("broadleaf", "hackberry", 11, width=0.82, clear=0.26),
-    "banyan": Kind("banyan", "smooth", 11, width=1.25, clear=0.22, trunk=0.036, lobes=22, close=0.72, flat=0.62, belly=0.35, foot=0.75, twigs=2300, cards=460, stems=3, hanging=1.0),
+    "banyan": Kind("banyan", "smooth", 11, width=1.25, clear=0.30, trunk=0.021, lobes=22, close=0.72, flat=0.62, belly=0.35, foot=0.75, twigs=2300, cards=460, stems=8, parts=0.13, hanging=1.0),
     "sweetgum": Kind("sweetgum", "maple", 14, width=0.50, clear=0.18, lobes=20, belly=0.32, fork=0.85, flat=0.8, twigs=1300, cards=330, crooked=0.5),
     "flame": Kind("pinnate", "smooth", 10, width=1.35, clear=0.42, lobes=14, close=0.62, flat=0.36, belly=0.62, foot=0.4, twigs=950, cards=300, crooked=1.3),
     "cedar": Kind("cedar", "cedar", 21, form="cone", width=0.24, clear=0.28, trunk=0.0105, twigs=650, cards=620),
@@ -69,7 +70,7 @@ KINDS = {
     "snag": Kind("fir", "dead", 13, form="cone", width=0.22, clear=0.25, trunk=0.015, twigs=0, cards=0),
     "birch": Kind("birch", "birch", 5, width=0.95, clear=0.10, trunk=0.011, lobes=14, close=0.70, belly=0.5, foot=0.6, twigs=900, cards=200, stems=4, crooked=1.6),
     "laurel": Kind("laurel", "hackberry", 13, width=0.84, clear=0.30, trunk=0.015, lobes=24, close=0.76, flat=0.72, belly=0.45, foot=0.6, twigs=1700, cards=380),
-    "acacia": Kind("acacia", "camphor", 11, width=0.80, clear=0.34, trunk=0.014, lobes=17, close=0.60, flat=0.5, belly=0.62, foot=0.4, twigs=1200, cards=270, crooked=1.3),
+    "acacia": Kind("acacia", "camphor", 11, width=1.0, clear=0.46, trunk=0.013, lobes=17, close=0.60, flat=0.5, belly=0.50, foot=0.6, twigs=1200, cards=270, stems=3, parts=0.17, crooked=3.2),
     "betel": Kind("betel", "ringed", 11, form="palm", width=0.36, trunk=0.0065, cards=9),
     "larch": Kind("larch", "fir", 17, form="cone", width=0.34, clear=0.20, trunk=0.013, twigs=450, cards=440),
     "bush": Kind("shrub", "hackberry", 3.0, width=1.05, clear=0.03, trunk=0.010, lobes=12, close=0.72, belly=0.42, foot=0.85, twigs=420, cards=110, stems=4, crooked=1.4, solid=False),
@@ -81,7 +82,7 @@ KINDS = {
     "poplar": Kind("birch", "birch", 17, width=0.34, clear=0.20, trunk=0.011, lobes=20, close=0.68, belly=0.4, foot=0.6, fork=0.95, twigs=1500, cards=360, crooked=0.5),
     "juniper": Kind("scale", "cedar", 5, width=0.64, clear=0.04, trunk=0.022, lobes=52, close=0.72, flat=1.5, belly=0.16, foot=0.9, fork=0.9, twigs=2600, cards=1000, droop=-1.2, crooked=0.6),
     "hedge": Kind("shrub", "hackberry", 1.1, form="hedge", width=1.0, solid=False),
-    "alstonia": Kind("laurel", "hackberry", 11, width=0.60, clear=0.42, trunk=0.012, lobes=18, flat=0.13, storeys=3, fork=0.96, twigs=850, cards=230, crooked=0.35),
+    "alstonia": Kind("laurel", "hackberry", 11, width=0.62, clear=0.36, trunk=0.012, lobes=30, flat=0.11, storeys=5, fork=0.96, twigs=1100, cards=290, crooked=0.35),
     "araucaria": Kind("cedar", "cedar", 22, form="cone", width=0.27, clear=0.07, trunk=0.011, twigs=1200, cards=1200),
     "creeper": Kind("mat", "cedar", 1.5, width=1.75, clear=0.02, trunk=0.022, lobes=18, close=0.78, flat=0.80, belly=0.25, foot=0.95, twigs=520, cards=130, stems=4, droop=-0.8, crooked=1.5, solid=False),
     "clipped": Kind("shrub", "cedar", 4.5, width=0.74, clear=0.24, trunk=0.021, lobes=8, close=0.70, flat=0.50, fork=0.80, twigs=2300, cards=560, crooked=1.8, clipped=True),
@@ -382,11 +383,20 @@ def _crown_frame(name: str, variant: int) -> tuple:
 
     points, parents = [], []
     step = max(0.027 * high, 0.09)
+    slant = dice.normal(0, 0.08 * kind.crooked, 3) * [1, 0, 1] + [0, 1, 0] if kind.parts else None
     for s in range(kind.stems):
         around = s * 2 * np.pi / kind.stems + dice.uniform(0, 1)
         foot = np.array([np.cos(around), 0, np.sin(around)]) * kind.trunk * high * (1.2 if kind.stems > 1 else 0)
         top = foot * (5.0 if kind.stems > 1 else 1) + np.array([dice.normal(0, 0.035) * high * kind.crooked, low + tall * kind.fork * dice.uniform(0.8, 1.1), dice.normal(0, 0.035) * high * kind.crooked])
         path = _curve(foot, top, 0, max(4, int(np.linalg.norm(top - foot) / step) + 1))
+        if kind.parts:
+            foot = foot / 1.2 * 0.26 * kind.stems
+            apart = foot * 0.9 + slant * kind.parts * high * dice.uniform(0.7, 1.4)
+            out, turned = reach * dice.uniform(0.30, 0.68), around + dice.normal(0, 0.25)
+            goal = np.array([np.cos(turned) * out, low + tall * dice.uniform(0.12, 0.45), np.sin(turned) * out])
+            bow = _curve(apart, goal, min(0.11 * high, 0.40 * (goal[1] - apart[1])), max(5, int(np.linalg.norm(goal - apart) * 1.1 / step)))
+            path = np.concatenate([np.linspace(foot, apart, max(3, int(apart[1] / step)))[:-1], bow])
+            path[1:-1] = gaussian_filter(path, (1.2, 0))[1:-1]
         bow = gaussian_filter(np.cumsum(dice.normal(0, 0.005 * high * kind.crooked, (len(path), 3)) * [1, 0, 1], 0), (1.5, 0))
         path += bow - bow[0] - np.linspace(0, 1, len(path))[:, None] * (bow[-1] - bow[0])
         path[0] = foot + [0, -DEEP * min(1, high / 6), 0]
@@ -407,6 +417,10 @@ def _crown_frame(name: str, variant: int) -> tuple:
     paths = [trunks[i] for i in order]
     if kind.stems > 1:
         paths = [(p, np.minimum(w, kind.trunk * high * 0.75)) for p, w in paths]
+    if kind.parts:  # old wood is thicker than the few leaves of each stem ask for
+        for i in range(kind.stems):
+            path, wide = paths[i]
+            paths[i] = path, np.maximum(wide, kind.trunk * high * np.interp(np.linspace(0, 1, len(path)), [0, 0.3, 0.75, 1], [1.0, 0.8, 0.35, 0.1]))
 
     # Twigs sit on the thin shoots, most of them at the ends.
     ahead = unit(grown - grown[np.maximum(parents, 0)])
@@ -433,7 +447,7 @@ def _crown(kind: Kind, name: str, variant: int, level: int) -> Plant:
         for path, thick in paths[1:]:
             if thick[0] < 0.035 or level == 1 and dice.uniform() < 0.5:
                 continue
-            for _ in range(3):  # they hang in bunches, most of them short
+            for _ in range(5):  # they hang in bunches, most of them short
                 knot, long = path[int(dice.integers(len(path)))], dice.uniform(0.15, 1.0) ** 1.7 * 3.2
                 for _ in range(4 if level == 0 else 1):
                     a = knot + dice.normal(0, 0.07, 3)
@@ -529,6 +543,7 @@ def _cone(kind: Kind, name: str, variant: int, level: int) -> Plant:
     _limbs(plant, paths, kind, level, sky, 0.6)
     axis = lambda p: np.stack([np.zeros(len(p)), p[:, 1], np.zeros(len(p))], 1)
     reach, upright = kind.width * high / 2, name == "column_cypress"
+    closed = upright or name == "araucaria"  # no gaps, from afar neither
 
     def lay(count: int, layer: str, size: float, outer: bool) -> None:
         """Fans of needles, lying flat or a little on edge so that the tree is closed from every side."""
@@ -558,9 +573,9 @@ def _cone(kind: Kind, name: str, variant: int, level: int) -> Plant:
         lay(kind.cards, bough, 1.0, False)
         lay(kind.twigs, kind.leaf, 1.0, True)
     elif level == 1:
-        lay(int(kind.cards * (0.60 if upright else 0.52)), bough, 1.3, False)
+        lay(int(kind.cards * (0.60 if closed else 0.52)), bough, 1.3, False)
     else:
-        lay(int(kind.cards * (0.34 if upright else 0.20)), bough, 1.9 if not upright else 1.7, False)
+        lay(int(kind.cards * (0.34 if closed else 0.20)), bough, 1.7 if upright else 1.9, False)
     tip = paths[0][0][-1]
     long = 0.7 if level < 2 else 1.0
     _cards(plant, np.tile(tip - [0, 0.75 * span(bough)[1] * long, 0], (2, 1)), np.array([[0, 1.0, 0]] * 2), np.array([[1.0, 0, 0], [0, 0, 1.0]]), long, np.array([[0, 1.0, 0.1]] * 2), bough, 1.0, 0.6)

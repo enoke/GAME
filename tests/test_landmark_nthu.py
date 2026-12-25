@@ -10,7 +10,7 @@ from test_landmark_qingjiao_path import SCENE, STEP, Walk
 
 from worldgen.compose import terrain
 from worldgen.geo import Grid, LocalFrame
-from worldgen.landmarks import TREES, nthu
+from worldgen.landmarks import TREES, nthu, nycu
 from worldgen.landmarks.nthu import buildings, courts, garden, gate, grounds, lake, north, south
 from worldgen.landmarks.nthu import kit as K
 
@@ -93,7 +93,7 @@ def test_heights_of_known_buildings(name, low, high):
     assert low < points(m)[:, 2].max() - GROUND < high
 
 
-TOWER = 66.0  # metres. The map says 80, see humanities(). Measured in a photograph taken 104 m away with a 26 mm lens, its place found from the corners of the house; one 400 m away gives 58, there a degree is 7 m
+TOWER = 58.6  # metres, after the national survey (foot 88.6, top 147.2). A photograph from 400 m away gives 58. The map says 80 and has the tower 12 m too far from the road, where a photograph from there gave 66
 
 
 def test_bell_tower_is_as_high_as_on_its_photograph():
@@ -179,6 +179,75 @@ def test_every_main_door_gets_a_square_that_the_other_campus_leaves_alone():
     assert sorted(f["tags"][K.COURT] for f in squares()) == ["nthu 某館", "nycu 某館"]
     for f, x in zip(sorted(squares(), key=lambda f: f["tags"][K.COURT]), (20.0, 120.0)):
         assert Polygon(f["points"]).contains(Point(x, -4.0)) and Polygon(f["points"]).bounds[1] > -20.0
+
+
+def test_no_main_door_opens_onto_bare_earth():
+    """A hut of 30 m2 gets a few slabs, a hall a square; without them the list names both."""
+    features = [item("highway", "service", [(-100, -40), (300, -40)], "line")]
+    m = K.Campus(FRAME, level)
+    for name, x, wide, deep in (("哨", 0.0, 6.0, 5.0), ("館", 60.0, 40.0, 20.0)):
+        with m.house(name, Polygon(rect(x, 0, wide, deep)), "teaching"):
+            K.block(m, Polygon(rect(x, 0, wide, deep)), 1)
+            K.entrance(m, Polygon(rect(x, 0, wide, deep)), x + wide / 2, 0, GROUND, 1.6, 2.0, 2.6, 2.2)
+    assert courts.unpaved(m, features) == ["哨", "館"]
+    courts.lay(m, features, "nthu")
+    assert courts.unpaved(m, features) == []
+    hut, hall = (Polygon(next(f["points"] for f in features if f["tags"].get(K.COURT) == f"nthu {name}" and f["type"] == "pedestrian")).area for name in ("哨", "館"))
+    assert 5 < hut < 20 and hall > 60
+
+
+def test_every_main_door_of_the_real_campus_has_paving_before_it(real):
+    """The doors as build() finds them, on the ground and the map of the scene as it was built."""
+    frame, ground, _ = real
+    features = _features()
+    for campus in (nthu, nycu):
+        m = K.Campus(frame, ground, far=True)
+        campus._houses(m, features)
+        assert courts.unpaved(m, features) == [], campus.__name__
+
+
+def test_no_hump_comes_through_a_square_of_the_builders():
+    """One with a hump of 0.3 m becomes a plane with its old fall. One on two levels stays, and so does one that is levelled elsewhere."""
+    hill = lambda x, y: GROUND + 0.02 * np.asarray(x, float) + 0.3 * np.exp(-((np.asarray(x, float) - 15) ** 2 + (np.asarray(y, float) - 15) ** 2) / 20) + 2.0 * (np.asarray(x, float) > 115)
+    features = []
+    for x in (0, 100, 0):
+        K.floor(features, "館", Polygon(rect(x, 0, 30, 30)))
+    m, grid = K.Campus(FRAME, hill), Grid(256, 2.0)
+    shift = m.scene(np.zeros((1, 2)))[0]
+    for f in features:
+        f["points"] = (np.asarray(f["points"], float) + shift).tolist()
+    found = courts.humps(m, features[:2], "館", [])
+    assert len(found) == 1 and found[0]["even"] == 1.0 and courts.humps(m, features[:1], "館", [found[0]]) == []
+    at = lambda x, y: hill(*(np.asarray(v, float) - s for v, s in zip((x, y), shift)))
+    near = terrain.level_sites(np.asarray(at(*np.meshgrid(grid.x(), grid.y())), np.float32), grid, found)
+    line = np.linspace(4, 26, 12)
+    z = terrain.sample(near, grid, line + shift[0], np.full(12, 15.0) + shift[1])
+    assert np.abs(z - np.polyval(np.polyfit(line, z, 1), line)).max() < 0.02 and np.polyfit(line, z, 1)[0] == pytest.approx(0.02, abs=0.01)
+
+
+def test_a_door_stays_where_it_was_chosen():
+    """site() levels the ground and paves before it, and build() looks for it again on that ground."""
+    ways = [item("highway", "service", [(-100, -12), (100, -12)], "line"), item("highway", "service", [(-100, 28), (100, 28)], "line")]
+    hill = lambda x, y: GROUND + np.maximum(0.0, 0.4 * (np.asarray(y, float) - 18)) + 0.0 * np.asarray(x, float)
+
+    def raised(ground, features, deep=20.0):
+        m = K.Campus(FRAME, ground, far=True)
+        m.learn_ways(features)
+        with m.house("倉庫", Polygon(rect(0, 0, 30, 20)), "shed"):
+            K.block(m, Polygon(rect(0, 0, 30, deep)), 1, base=GROUND)
+        return m, m.houses[0].doors[0].place
+
+    m, first = raised(hill, ways)
+    assert first[1] == pytest.approx(0.0, abs=0.1)
+    near = [*ways, item("highway", "footway", [(-100, 21), (100, 21)], "line")]  # a door on the other side would look better now
+    assert raised(level, near)[1][1] == pytest.approx(20.0, abs=0.1)
+    for _ in range(2):  # site() may run again
+        K.cuts(m, near)
+    assert sum(K.DOOR in f["tags"] for f in near) == 1
+    m, again = raised(level, near)
+    assert again == pytest.approx(first, abs=0.05)
+    near[-1 if K.DOOR in near[-1]["tags"] else -2]["points"] = m.scene(np.array([[15.0, -3.0]])).tolist()  # the house has another outline since
+    assert raised(level, near)[1][1] == pytest.approx(20.0, abs=0.1)
 
 
 def test_courts_have_their_official_sizes():

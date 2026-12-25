@@ -85,6 +85,28 @@ def test_nothing_sticks_out_of_the_house(built, name):
         assert [kind for kind, x, z in zip(kinds, rows[:, 0] / 512, rows[:, 2] / 512) if not outline.buffer(0.05).contains(Point(x, -z))] == []
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_no_room_is_a_long_strip_and_stairs_have_wide_doors(built, name):
+    h, _, _ = built[name]
+    for level in h.levels:
+        for room in level.rooms:
+            if room.group != "room" or room.kind in ("carrel", "exhibition"):
+                continue
+            x, y = room.shape.minimum_rotated_rectangle.exterior.coords.xy
+            long = max(np.hypot(x[1] - x[0], y[1] - y[0]), np.hypot(x[2] - x[1], y[2] - y[1]))
+            assert long < 9.1 or room.shape.area / long > 3.2, (level.floor, room.kind)
+        for way in level.ways:
+            if any(i >= 0 and level.rooms[i].group == "stairs" for i in way.rooms):
+                assert way.width > 0.89
+
+
+def test_a_house_names_its_halls_by_storey(tmp_path):
+    """The entrance need not be on the lowest storey, so a storey is named by its number."""
+    h = house(HALL, 3, "library", open={2: "stacks", 3: "reading"}, strip=9.0)
+    entry = store.build(h, tmp_path / "library.land")
+    assert entry["lost"] == [] and [{r.kind for r in level.rooms if r.group == "hall"} for level in h.levels[:3]] == [set(), {"stacks"}, {"reading"}]
+
+
 @pytest.mark.parametrize("name", ("block", "angle", "dorm", "sports"))
 def test_the_walk_goes_from_the_street_to_the_top(built, name):
     h, entry, path = built[name]

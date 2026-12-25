@@ -58,13 +58,16 @@ def amend(features: list[dict]) -> None:
     if campus is None:
         return
     shift = np.array(campus.centroid.coords[0]) - MIDDLE  # amend() is not told where the scene lies on the earth
+    K.redraw(features, shift)
     lake.mark(features, lambda p: np.asarray(p, float) + shift, OWN)
     planting.name_trees(features, shift)
+    grounds.ways(features, shift)
+    south.ways(features, shift)
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
-    for module in (gate, garden, grounds, lake):
+    for module in (gate, garden, grounds, lake, north, south):
         module.floors(lambda shape: K.floor(features, NAME, translate(shape, *shift)))
     inside, modelled = prep(campus.buffer(4)), []
-    houses = [(f, Polygon(f["points"]).buffer(0)) for f in features if f["kind"] in ("building", "building:part") and f["shape"] == "area" and len(f["points"]) > 3]
+    houses = [(f, Polygon(f["points"], f.get("holes") or ()).buffer(0)) for f in features if f["kind"] in ("building", "building:part") and f["shape"] == "area" and len(f["points"]) > 3]
     houses = [(f, p) for f, p in houses if inside.contains(p.representative_point())]
     for f, p in houses:
         spot = np.array(p.centroid.coords[0]) - shift
@@ -93,11 +96,13 @@ def site(frame, ground, features) -> list[dict]:
     m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
     _houses(plain, features)
     courts.lay(plain, features, "nthu")
-    return lake.site(m, features) + grounds.sites(m) + garden.sites(m) + K.cuts(plain, features)
+    known, exact = lake.site(m, features) + grounds.sites(m) + garden.sites(m), north.sites(plain) + south.sites(plain)
+    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, K.cuts(plain, features)) + exact
 
 
 def trees(frame, features) -> list[dict]:
-    return planting.trees(frame, features)
+    m = K.Campus(frame, lambda x, y: 0.0 * x)
+    return planting.trees(frame, features) + north.hedges(m) + gate.hedges(m, features)
 
 
 def _houses(m: K.Campus, features: list[dict]) -> None:
@@ -120,7 +125,7 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
                 shape, spec = buildings.joined([m.shape(q) for q in features if q["kind"] == "building" and q["tags"].get("name") == name and replaces(q)], spec, name)
             with m.house(label, shape, kind, **own):
                 buildings.raise_block(m, shape, spec, name)
-    with m.house("王默人周安儀文學館", Polygon(K.circle(-444, 34, 12, 6)), "museum"):
+    with m.house("王默人周安儀文學館", south.LITERATURE, "arts", floors=south.LITERATURE_FLOORS):
         south.literature(m)
     south.arts_college(m)
     buildings.others(m, features, replaces, rooms.plain, FOLDER)

@@ -485,7 +485,8 @@ void fragment() {
 		vec2 sheet = floor(UV / vec2(1.1, 1.65)) + floor(seed * 100.0);
 		vec3 wavy = plain + right * (hash(sheet) - 0.5) * 0.022 + up * (hash(sheet + 31.0) - 0.5) * 0.022;
 		n = normalize(mix(n, wavy, pane));
-		vec4 mirror = across(world, (INV_VIEW_MATRIX * vec4(reflect(eye, n), 0.0)).xyz, UV.y, rough);
+		vec3 way = (INV_VIEW_MATRIX * vec4(reflect(eye, n), 0.0)).xyz;
+		vec4 mirror = stands_before(across(world, way, UV.y, rough), world, mat3(INV_VIEW_MATRIX) * plain, way);
 		RADIANCE = vec4(mirror.rgb, mirror.a * pane);
 		specular = max(specular, mix(specular, 0.72, pane));
 	}

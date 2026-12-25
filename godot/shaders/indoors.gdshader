@@ -165,14 +165,17 @@ vec3 mirrored(vec3 p, vec3 r, float rough, bool level, float grain) {
 	}
 	float sharp = smoothstep(0.55, 0.15, rough);
 	// A floor is never quite a mirror: it draws every lamp out towards the eye, the more the flatter one looks.
-	float spread = 0.02 + 2.2 * rough * rough, lamps = 0.0;
+	// Polished stone shows each of them by itself, small and bright.
+	float polished = smoothstep(0.17, 0.12, rough);
+	float spread = (0.02 + 2.2 * rough * rough) * mix(1.0, 0.3, polished), lamps = 0.0;
 	for (int k = 0; k < 6; k++) {
 		float t = (float(k) + grain) / 3.0 - 1.0;
 		float rise = r.y + t * spread;
 		float up = max(ceiling - p.y, 0.3) / max(rise, 0.02);
-		lamps += (1.0 - t * t) * light_at(p.xz + r.xz * up, 0.0).a * step(up, 40.0) * step(0.02, rise);
+		float lamp = light_at(p.xz + r.xz * up, 0.0).a;
+		lamps += (1.0 - t * t) * mix(lamp, smoothstep(0.35, 0.75, lamp), polished) * step(up, 40.0) * step(0.02, rise);
 	}
-	around += LAMP_COLOUR * lamplight * 6.5 * sharp * lamps * 0.25;
+	around += LAMP_COLOUR * lamplight * mix(6.5, 32.0, polished) * sharp * lamps * 0.25;
 	// Near a window the chart is bright: go to where the ray has the height of one and see whether it is.
 	float far = min(1.2 / max(r.y, 0.03), level ? 14.0 : 4.0);
 	float window = 0.5 * (light_at(p.xz + r.xz * far, 0.0).r + light_at(p.xz + r.xz * far * (0.35 + 0.4 * grain), 0.0).r);
@@ -223,15 +226,30 @@ void fragment() {
 		vec3 stones = colour * (chip > 0.80 ? 1.35 : chip < 0.16 ? 0.52 : 1.0) * (other > 0.9 ? vec3(0.80, 0.62, 0.52) : vec3(1.0));
 		colour = mix(colour, stones, near * 0.8);
 		colour *= 0.93 + 0.10 * noise(along * 0.5);
-		if (!furniture) {
-			colour = mix(colour, vec3(0.30, 0.24, 0.12), joints(along, vec2(1.2), 0.006) * 0.55);
-		}
 		rough = 0.24;
+		if (!furniture) {
+			// Dark mica and pale quartz in the polished aggregate. Fade the finer grains first.
+			float mica = hash(bent * 220.0 + 7.0);
+			colour *= mix(1.0, 0.70 + 0.60 * mica, near * near);
+			colour *= mix(1.0, 0.82 + 0.36 * chip, near);
+			float seam = joints(along, vec2(1.2), 0.004);
+			colour *= 1.0 - 0.38 * seam;
+			rough = 0.085 + 0.045 * noise(along * 0.63) + 0.12 * seam;
+			shine = 0.48;
+		}
 	} else if (material == TILES || material == TILES_WARM) {
 		float size = material == TILES ? 0.60 : 0.45;
 		colour *= 0.93 + 0.10 * hash(floor(along / size)) + 0.04 * noise(along * 5.0);
 		colour = mix(colour, colour * 0.45, joints(along, vec2(size), 0.005) * 0.8);
 		rough = 0.20;
+	} else if (material == VINYL && colour.r > colour.b * 1.3) {  // beige tiles of 30 cm: nearly plain, fine chips in them, grey and dull where many walk
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-5), close = smoothstep(0.012, 0.003, blur);
+		float worn = smoothstep(0.36, 0.68, 0.65 * noise(along * 0.55) + 0.35 * noise(along * 1.7));
+		colour *= 0.985 + 0.03 * hash(floor(along / 0.305) + 3.0);
+		colour *= mix(1.0, 0.91 + 0.15 * noise(along * 145.0) + 0.05 * noise(along * 31.0), close);
+		colour = mix(colour, vec3(dot(colour, vec3(0.3, 0.5, 0.2)) * 0.86), worn * 0.4);
+		colour = mix(colour, colour * 0.6, joints(along, vec2(0.305), 0.003) * 0.5 * smoothstep(0.02, 0.006, blur));
+		rough = mix(0.15, 0.33, worn);
 	} else if (material == VINYL) {
 		float speck = hash(along * 60.0);
 		float near = clamp(0.015 / max(max(fwidth(along.x), fwidth(along.y)), 1e-5), 0.0, 1.0);

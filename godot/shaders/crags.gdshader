@@ -71,6 +71,12 @@ void fragment() {
 	Skin air = rock_skin(wall.z, world / 50.0, n);
 	vec3 split = vec3(0.0);
 	vec3 colour = tint * skin.colour.rgb / 0.30 * land_split(world, n, length(fwidth(world)), skin.colour.a, fine, split);
+	if (leaves_of_rock > 0.0) {  // from above one sees no beds but broken plates with gaps between them
+		vec4 broken = texture(land_fields, world.xz / 1.7), small = texture(land_fields, world.zx / 0.6);
+		float top = smoothstep(0.62, 0.88, n.y);
+		colour *= mix(1.0, 0.28 + 0.40 * smoothstep(0.35, 0.65, broken.r * 0.6 + small.g * 0.4), top);
+		split += vec3(broken.g - 0.5, 0.0, small.r - 0.5) * 1.4 * top;
+	}
 	float grown = land_wall(colour, air.colour, plants, skin.colour.a, fine, patches, smoothstep(0.35, 0.80, n.y) + 0.35 * smoothstep(0.55, 0.9, n.y), land_beds(world), cushions * land_sheltered(world.y, bamboo_from));
 	ALBEDO = colour * mix(1.0, 0.50, wet * (1.0 - 0.5 * grown));
 	n = normalize(n + skin.lean * mix(0.95, 0.5, grown) + air.lean * 0.5 + split * (1.0 - grown));

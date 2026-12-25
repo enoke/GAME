@@ -321,3 +321,18 @@ def test_the_lawn_of_a_park_goes_on_under_pines_but_not_under_camphors():
         lawn[kind] = share[INDEX["lawn"]][118:138, 108:148].mean()
         assert np.allclose(share.sum(0), 1, atol=1e-4)
     assert lawn["pine"] > 0.6 and lawn["camphor"] < 0.01
+
+
+def test_grass_grows_under_the_trees_between_the_houses_of_a_school():
+    school = {"kind": "amenity", "type": "university", "shape": "area", "tags": {}, "points": [[-200, -200], [200, -200], [200, 200], [-200, 200], [-200, -200]]}
+    path = {"kind": "highway", "type": "footway", "shape": "line", "tags": {}, "points": [[-200, 0], [200, 0]]}
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(-60, 61, 6.0), np.arange(-80, 81, 6.0)))
+    wood = {"x": x, "y": y, "kind": np.full(len(x), planting.NAMES.index("camphor")), "height": np.full(len(x), 12.0)}
+    lawn = []
+    for height in (np.zeros((256, 256), np.float32), np.broadcast_to(GRID.x()[None, :] * 0.6, (256, 256)).astype(np.float32)):
+        share = np.zeros((len(MATERIALS), 256, 256), np.float32)
+        share[INDEX["forest"]] = 1
+        ground.under_crowns(share, wood, GRID, [school, path], height)
+        assert np.allclose(share.sum(0), 1, atol=1e-4)
+        lawn.append([float(share[INDEX["lawn"]][rows, 108:148].mean()) for rows in (slice(124, 132), slice(92, 98))])  # beside the path, and 65 m from it
+    assert 0.4 < lawn[0][0] < 0.9 and lawn[0][1] < 0.05 and max(lawn[1]) < 0.05

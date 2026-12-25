@@ -6,7 +6,7 @@ Positions come from the map and the aerial photograph of 2024. The pylon is abou
 from __future__ import annotations
 
 import numpy as np
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 from . import kit as K
 
@@ -54,20 +54,40 @@ def _barrier(m: K.Campus, x: float, y: float, heading: float, length: float) -> 
 
 
 def _toll_house(m: K.Campus, shape: Polygon) -> None:
-    """A low house of glass and white walls under a wide flat roof."""
-    ring = K.corners(shape)
+    """The guard house: white, with glass towards the lanes, a wide flat roof with a slanting edge, on it globe lamps and a red board with white words, and a hedge in a white trough before it."""
+    a, b = K.front(shape, ENTRY)
     x, y = shape.centroid.coords[0]
     z = float(m.at(x, y)) + 0.15
+    out, side = K.outward(ENTRY), K.rightward(ENTRY)
     K.slab(m, shape.buffer(-0.4, join_style="mitre"), z - 0.8, z, "concrete", K.CONCRETE)
-    K.slab(m, shape, z + 2.9, z + 3.25, "plaster", K.WHITE)
+    lower = shape.buffer(-1.0, join_style="mitre")
+    low, high = (np.asarray(K.corners(v, 0.05)) for v in (lower, shape))
+    if len(low) == len(high):
+        for i in range(len(low)):  # the edge of the roof leans out
+            j = (i + 1) % len(low)
+            m.quad((*low[i], z + 2.75), (*low[j], z + 2.75), (*high[j], z + 3.35), (*high[i], z + 3.35), "plaster", K.WHITE)
+    K.lid(m, lower, z + 2.75, "plaster", K.WHITE, up=False)
+    K.lid(m, shape, z + 3.35, "plaster", K.WHITE)
     inner = shape.buffer(-2.0, join_style="mitre")
-    K.slab(m, inner, z, z + 1.0, "plaster", K.WHITE)
-    K.slab(m, inner.buffer(-0.08, join_style="mitre"), z + 1.0, z + 2.9, "glass", (0.035, 0.042, 0.046))
-    for px, py in np.vstack([K.corners(inner), K.corners(shape.buffer(-0.7, join_style="mitre"))]):
-        m.box((px, py, z), (0.16, 0.16, 2.9), "painted_metal", K.WHITE, heading=ENTRY)
-    for px, py in ring * 0.5 + np.roll(ring, -1, 0) * 0.5:
-        q = np.array([px, py]) * 0.75 + np.array([x, y]) * 0.25
-        m.box((*q, z + 2.86), (1.2, 0.2, 0.05), "lamp", (0.85, 0.82, 0.72), heading=ENTRY, solid=False)
+    K.slab(m, inner, z, z + 0.75, "plaster", K.WHITE)
+    K.slab(m, inner.buffer(-0.08, join_style="mitre"), z + 0.75, z + 2.75, "glass", (0.035, 0.042, 0.046))
+    ring = K.corners(inner)
+    for p, q in zip(ring, np.roll(ring, -1, 0)):
+        for t in np.linspace(0, 1, max(2, round(float(np.hypot(*(q - p))) / 1.3) + 1)):
+            m.box((*(p + (q - p) * t), z), (0.09, 0.09, 2.75), "painted_metal", (0.42, 0.43, 0.43), heading=ENTRY, solid=False)
+    for p in ring:
+        m.box((*p, z), (0.45, 0.45, 2.75), "plaster", K.WHITE, heading=ENTRY)
+    middle, wide = (a + b) / 2 - out * 1.0, float(np.hypot(*(b - a))) * 0.74
+    left, right = middle - side * wide / 2, middle + side * wide / 2
+    K.plate(m, left, right, box(0, z + 3.45, wide, z + 4.75), 0.08, -0.08, "painted_metal", (0.33, 0.012, 0.02))
+    K.plate(m, right, left, box(0, z + 3.45, wide, z + 4.75), 0.09, 0.0, "painted_metal", (0.40, 0.40, 0.39))
+    K.paint(m, "珍惜水資源　請節約用水", (*(middle + out * 0.10), z + 3.86), ENTRY, min(0.62, wide / 13), K.WHITE, "hei")
+    for p in (a + side * 0.5 - out * 0.5, b - side * 0.5 - out * 0.5, a + side * 0.5 - out * 2.4, b - side * 0.5 - out * 2.4):
+        m.box((*p, z + 3.35), (0.10, 0.10, 0.45), "painted_metal", K.WHITE, solid=False)
+        m.lathe((*p, z + 3.8), [(0.10, 0), (0.24, 0.12), (0.27, 0.27), (0.20, 0.44), (0.0, 0.52)], "lamp", (0.72, 0.70, 0.64), segments=10, solid=False)
+    trough = Polygon([(*(a + side * 0.6 + out * d),) for d in (0.3, 1.5)] + [(*(b - side * 0.6 + out * d),) for d in (1.5, 0.3)])
+    ground = float(m.at(*np.asarray(trough.exterior.coords).T).min())
+    K.slab(m, trough, ground - 0.4, z + 0.42, "plaster", K.WHITE)
 
 
 def _island(m: K.Campus, ring) -> None:
@@ -87,10 +107,24 @@ def _arrow(m: K.Campus, x: float, y: float, heading: float) -> None:
         m.add(np.c_[ring, m.at(*ring.T) + 0.055], [[0, i, i + 1] for i in range(1, len(ring) - 1)], "painted_metal", (0.60, 0.60, 0.58), solid=False)
 
 
+def _guard(m: K.Campus, features: list[dict]) -> Polygon | None:
+    return next((m.shape(f) for f in features if f["kind"] == "building" and f["shape"] == "area" and np.hypot(*(m.points(f).mean(axis=0) - (240.8, 651.0))) < 5), None)
+
+
+def hedges(m: K.Campus, features: list[dict]) -> list[dict]:
+    """A clipped hedge in the trough before the guard house. It roots in the ground below."""
+    house = _guard(m, features)
+    if house is None:
+        return []
+    a, b = K.front(house, ENTRY)
+    u, spots = (b - a) / np.hypot(*(b - a)), np.arange(1.0, np.hypot(*(b - a)) - 0.8, 0.9)
+    return [{"species": "hedge", "x": float(x), "y": float(y), "height": 1.15, "turn": float(np.arctan2(u[1], u[0]))} for x, y in m.scene(a + u * spots[:, None] + K.outward(ENTRY) * 0.9)]
+
+
 def main_gate(m: K.Campus, features: list[dict]) -> None:
     K.carpet(m, Polygon(YARD).buffer(-0.1), 0.06, "stone_blocks", (0.22, 0.22, 0.215))
     _pylon(m, *PYLON)
-    house = next((m.shape(f) for f in features if f["kind"] == "building" and f["shape"] == "area" and np.hypot(*(m.points(f).mean(axis=0) - (240.8, 651.0))) < 5), None)
+    house = _guard(m, features)
     if house is not None:
         _toll_house(m, house)
     for ring in ISLANDS:

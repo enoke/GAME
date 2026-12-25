@@ -24,6 +24,7 @@ from worldgen.sources import houses_taiwan
 
 EDGE, SCREEN = 1.0, 2.6  # metres of parapet above the last floor, and of the screens around the machines on the roof of a laboratory
 FLAT = {"固態電子系統大樓"}  # have a builder of their own
+LOW = {"人社三館"}  # with small low parts and gaps that the aerial photograph confirms; at others these come from the shift between map and survey
 square = dict(join_style="mitre")
 
 
@@ -34,7 +35,7 @@ def clean(shape, least: float = 45.0):
     return shapely.union_all(parts)
 
 
-def tiers(shape: Polygon, parts: list[tuple], storeys: int, sh: float, dorm: bool) -> dict | None:
+def tiers(shape: Polygon, parts: list[tuple], storeys: int, sh: float, dorm: bool, low: bool = False) -> dict | None:
     inside = [(p.intersection(shape), h) for p, h in parts if p.intersects(shape)]
     inside = [(p, h) for p, h in inside if p.area > 4]
     known = sum(p.area for p, _ in inside)
@@ -59,7 +60,7 @@ def tiers(shape: Polygon, parts: list[tuple], storeys: int, sh: float, dorm: boo
         return None  # another house stood there then
     # What nobody surveyed is a low part if it is large, else a gap between two maps that belongs to its neighbours.
     gap = shape.difference(shapely.union_all([p for p, _ in inside]).buffer(0.4, **square))
-    gap = gap.difference(clean(gap, max(400.0, 0.2 * shape.area)))
+    gap = gap.difference(clean(gap, 120.0 if low else max(400.0, 0.2 * shape.area)))
     for reach in (0.8, 2.0, 4.0, 7.0, 12.0):
         for i, (p, h) in enumerate(inside):
             mine = gap.intersection(p.buffer(reach, **square))
@@ -71,7 +72,7 @@ def tiers(shape: Polygon, parts: list[tuple], storeys: int, sh: float, dorm: boo
         level = level.intersection(below)
         if level.is_empty or level.area < 0.05 * shape.area:
             break
-        if level.area > 0.93 * below.area:
+        if level.area > 0.93 * below.area and not (low and clean(below.difference(level), 80.0).area):
             level = below
         result.append(level)
         below = level
@@ -100,7 +101,7 @@ def main() -> None:
                 continue
             shape, spec = m.shape(f), table[name]
             shape = max(getattr(shape, "geoms", [shape]), key=lambda s: s.area)
-            entry = tiers(shape, [parts[i] for i in tree.query(shape)], spec["storeys"], spec.get("sh", blocks.STOREY), "舍" in name or "齋" in name or "軒" in name)
+            entry = tiers(shape, [parts[i] for i in tree.query(shape)], spec["storeys"], spec.get("sh", blocks.STOREY), "舍" in name or "齋" in name or "軒" in name, name in LOW)
             if entry:
                 found.setdefault(name, []).append(entry)
                 print(f"{name:14} {spec['storeys']}x{spec.get('sh', 3.6)} -> {entry['storeys']}x{entry['sh']}  whole for {entry['first']}, then", [(a, n, round(sum(Polygon(p[0]).area for p in s) / shape.area, 2)) for a, n, s in entry["steps"]])

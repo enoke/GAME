@@ -197,13 +197,11 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
             layer[at][inside] = spread(sky[:, axis] / np.maximum(sky[:, 0], 1e-6))
     for kind, x, y, z, turn, sx, sy, sz, *_ in items:
         w, d = pieces[kind].size[0] * sx / 2, pieces[kind].size[1] * sy / 2
-        hanging = kind.endswith("_lamp")
+        hanging = kind.endswith("_lamp") and z > 1.5  # a lamp on a desk is not mirrored by the floor
         if z > 0.05 and not hanging or max(w, d) < 0.12 or pieces[kind].reach[0] > 1.0:
             continue
-        wide, deep, over, dark, soft = 0.35, 0.35, 0.0, 1.0, 0.13
-        if kind in ("panel_lamp", "batten_lamp", "flat_lamp"):
-            wide, deep = w * 0.94, d * 0.97
-        elif not hanging:
+        wide, deep, over, dark, soft = w * 0.94, d * 0.97, 0.0, 1.0, 0.13 if max(w, d) > 0.2 else 0.08
+        if not hanging:
             over, share = _cover(pieces[kind])
             wide, deep, over = w * 0.94, d * 0.94, over * sz
             plate = 4 * w * d / np.pi

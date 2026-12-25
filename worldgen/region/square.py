@@ -16,7 +16,7 @@ from ..colour import encode
 from ..compose import bridges, buildings, falls, ground, planting, roads, skyline, street, terrain, town, walks, water
 from ..mesh import Mesh
 from ..sources import canopy, houses_taiwan, landcover, osm, osm_extract
-from . import CELLS, CORE, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
+from . import CELLS, CORE, MARGIN, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
 from .sources import heights, use, wide_grid
 
 HALF = SIDE / 2
@@ -53,6 +53,7 @@ class Builder:
                 except Exception as error:
                     if max(abs(v) for v in frame.to_local(*landmark.POSITION)) < HALF:  # otherwise most of the place lies outside
                         log(f"      {landmark.NAME}: {type(error).__name__}: {error}")
+        osm.mark(frame, found)
         return found
 
     # ------------------------------------------------------------ ground
@@ -78,7 +79,8 @@ class Builder:
         places = [place for landmark in famous if (place := self.place(landmark))]
         for place in places:
             move = np.array([place["x"] - east, place["y"] - north])
-            sites = [site | {"ring": (np.asarray(site["ring"], float)[:, :2] + move).tolist()} for site in place["sites"]]
+            moved = lambda ring: (np.asarray(ring, float)[:, :2] + move).tolist()
+            sites = [site | {"ring": moved(site["ring"]), "keep": [moved(ring) for ring in site.get("keep", ())]} for site in place["sites"]]
             near = terrain.level_sites(near, grid, [s for s in sites if (np.abs(s["ring"]).min(0) < grid.half + s.get("fade", 0.0)).all()])
             features += [f | {"points": (np.asarray(f["points"], float)[:, :2] + move).tolist()} for f in place.get("floors", ())]
         dry = wet & (near > level + 0.05)  # filled in for a landmark
@@ -203,12 +205,14 @@ class Builder:
         chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
         trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up, walks.footways(laid))
         crowns = ground.colours(share, reflect, table)
-        ground.under_crowns(share, trees, grid, features)
+        ground.under_crowns(share, trees, grid, features, near)
         local = ground.colours(share, reflect, below)
 
         folder, name = self.region.folder, f"{column}_{row}"
         about = {"column": column, "row": row}
         sections = {"height": (np.round(near[CORE] * 32) / 32).astype("<f4"), "control": _coarse(ground.control_map(share))[CORE].astype("<u4")}
+        a, b = MARGIN - 1, MARGIN + CELLS
+        sections["rim"] = (np.round(np.stack([near[CORE[0], a], near[CORE[0], b], near[a, CORE[1]], near[b, CORE[1]]]) * 32) / 32).astype("<f4")  # what this square takes for the first line of its neighbours in the west, east, north and south, see tools/borders.py
         # Halved channel by channel: with transparency, Pillow would weigh the colours by it.
         halves = [Image.fromarray(v).resize((CELLS // 2, CELLS // 2), Image.BOX) for v in np.moveaxis(ground.tint(local, share, below, grid, damp)[CORE], 2, 0)]
         picture = Image.merge("RGBA", halves)

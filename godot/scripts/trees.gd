@@ -5,6 +5,7 @@ extends Node3D
 
 const TILE := 1024.0
 const FAR_CELL := 256.0
+const PLOTS := 1024  # more than looks and their models
 const NEAR_CELL := 64.0
 const TALLEST := 60.0
 const BLOCK := 12  # bytes per tree, see planting.py
@@ -34,7 +35,7 @@ var _last := Vector3.INF
 var _body: RID
 var _solid_at := Vector3.INF
 var _shapes: Array[RID] = []
-var _around := {}  # plot * 256 + look * 4 + model -> MultiMeshInstance3D
+var _around := {}  # plot * PLOTS + look * 4 + model -> MultiMeshInstance3D
 var _sorted: Variant = null  # what the job found: the same keys -> places and the room they take
 var _sorting := -1
 var _centre := Vector3.INF
@@ -289,7 +290,7 @@ func _sort(cells: Array, spot: Vector3) -> void:
 				if away < close + SPARE if level == 0 else away > inner and away < reach.x + SPARE if level == 1 else away < SHADE + SPARE:
 					var key := look + level
 					if level > 0:
-						key += (int(foot.x / PLOT - first.x) + int(foot.z / PLOT - first.y) * 8 + 1) * 256
+						key += (int(foot.x / PLOT - first.x) + int(foot.z / PLOT - first.y) * 8 + 1) * PLOTS
 					if not groups.has(key):
 						groups[key] = []
 					groups[key].append([away, foot, place])
@@ -320,7 +321,7 @@ func _place() -> void:
 			made.multimesh = MultiMesh.new()
 			made.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 			made.multimesh.use_custom_data = true
-			made.multimesh.mesh = _library.mesh(key % 256 / 4, key % 4)
+			made.multimesh.mesh = _library.mesh(key % PLOTS / 4, key % 4)
 			made.material_override = _materials[key % 4]
 			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if key % 4 == 3 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(made)

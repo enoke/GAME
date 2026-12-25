@@ -18,6 +18,11 @@ BASKET, TENNIS = (15.0, 28.0), (10.97, 23.77)
 # Floor around the fields, colour of the fields, and the size of one field in metres. Read from aerial photos.
 COURTS = {"籃球場A  &  排球場": (RED, GREEN, BASKET), "土木系籃球場": (RED, GREEN, BASKET), "網球場A": (GREEN, BLUE, TENNIS), "網球場B": (GREEN, BLUE, TENNIS), "網球場C": (GREEN, BLUE, TENNIS),
           "溜冰場": (WORN, None, None)}
+# Lawns in the square before the library, after the aerial photograph of 2024, and the south-western corner of the square then.
+PLAZA, CORNER = "浩然廣場", (305.0, -468.1)
+LAWNS = [[(332.8, -379.0), (363.7, -379.0), (363.7, -418.5), (358.6, -418.5), (358.1, -415.6), (354.9, -408.2), (350.1, -402.8), (343.7, -399.8), (332.8, -399.8)],
+         [(331.5, -418.0), (343.9, -418.0), (346.0, -419.2), (346.9, -421.2), (346.9, -426.1), (331.5, -426.1)],
+         [(314.9, -433.8), (342.6, -433.8), (342.6, -457.2), (314.9, -457.2)], [(317.5, -402.3), (327.4, -402.3), (327.4, -410.8), (317.5, -410.8)]]
 RAISED = 0.06
 FLOOR = "worldgen:floor"
 
@@ -28,7 +33,12 @@ def fields(features: list[dict]) -> dict[str, Polygon]:
 
 def pave(features: list[dict]) -> None:
     """The map paints every pitch as grass. A hard floor under the coloured ones keeps tufts from growing through them."""
-    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場"}]  # a map that was paved before
+    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場", PLAZA}]  # a map that was paved before
+    for f in [f for f in P.on_campus(features) if f["tags"].get("name") == PLAZA and f["kind"] == "highway" and f["shape"] == "area"]:
+        shift = np.subtract(P.area(f).bounds[:2], CORNER)
+        lawns = [(np.array([*ring, ring[0]]) + shift).tolist() for ring in LAWNS]
+        f["holes"] = lawns
+        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {FLOOR: PLAZA}} for ring in lawns]
     for name, shape in fields(features).items():
         if name in COURTS:
             features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in shape.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: name}})

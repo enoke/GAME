@@ -26,8 +26,13 @@ def fit(p, kind: str) -> None:
     """After the furniture, because all of this takes what is left of walls and ceiling."""
     corridor = p.room.kind == "corridor"
     whole = not p.part
+    if whole and p.storey.house.spec.get("directory") and not getattr(p.storey, "directory", False):
+        from .places_nthu import directory
+        directory(p)
     if whole and p.high < 4.4:
         _windows(p, kind)
+    if whole and kind in ("dorm", "corridor"):
+        _bedroom_doors(p, kind)
     if whole and not corridor and p.room.group != "lift":
         _doors(p, kind)
         for _ in range(min(6, int(p.shape.length / 7))):
@@ -53,6 +58,62 @@ def fit(p, kind: str) -> None:
         _girders(p)
 
 
+    if whole and p.storey.house.spec.get("directory"):
+        _wear(p, kind)
+
+
+def _wear(p, kind):
+    """A chair scraped the paint, a notice came down, or a surface conduit was added."""
+    look = p.storey.look(p.room)
+    if not p.hung or look.get("wall") in ("tiles", "brick") or kind in WET or kind in ("theatre", "auditorium", "parking"):
+        return
+    sheet, turn = p.storey.sheet, p.turn
+    paint = np.asarray(look.get("paint", p.storey.paint))
+    world = lambda v: p.u * v[0] + p.n * v[1]
+    remaining = min(10, 1 + int(p.shape.length / 13))
+    for k in turn.permutation(len(p.hung)):
+        a, u, n, length, taken = p.hung[k]
+        if length < 1.1:
+            continue
+        for s in np.arange(turn.uniform(0.48, 1.10), length - 0.46, 3.85):
+            choice = int(turn.integers(6))
+            tape = choice in (0, 1)
+            conduit = choice == 2 and kind in WORK | TEACH | DESKS | {"corridor"}
+            low, high = (1.22, 1.83) if tape else (0.09, 1.14) if conduit else (0.68, 0.97)
+            if any(z1 > low and z0 < high and min(x, y) < s + 0.45 and max(x, y) > s - 0.45 for x, y, z0, z1 in taken):
+                continue
+            o, along, front = p.o + world(a + u * s), world(u), world(n)
+            def mark(x, z, width, height, colour, tilt=0.0, depth=0.004):
+                def q(t, h):
+                    return (*(o + along * (x + t) + front * depth), z + h + t * tilt)
+                sheet.quad(q(width, 0), q(0, 0), q(0, height), q(width, height), colour, "paint")
+
+            if tape:
+                w = turn.uniform(0.23, 0.39)
+                bottom = turn.uniform(1.26, 1.38)
+                mark(-w / 2, bottom, w, 0.39, np.minimum(paint * 1.055, 0.9))
+                for side in (-1, 1):
+                    mark(side * w * 0.42 - 0.036, bottom + 0.38, 0.072, 0.018, paint * (0.88, 0.81, 0.68), side * 0.22, 0.008)
+                mark(-w * 0.48, bottom, 0.042, 0.01, paint * 0.69, -0.21, 0.008)
+            elif conduit:
+                frame = o, along, front
+                for x, width, z0, z1, depth in ((0, 0.024, 0.09, 0.98, 0.021), (0, 0.083, 0.98, 1.106, 0.042)):
+                    sheet.box((x - width / 2, 0, z0), (x + width / 2, depth, z1), (0.53, 0.51, 0.44), "gloss", frame=frame, sides="xXYzZ")
+                for z in (1.01, 1.06):
+                    for x in (-0.013, 0.009):
+                        mark(x, z, 0.005, 0.018, (0.045, 0.043, 0.041), depth=0.046)
+            elif look.get("band"):
+                continue
+            else:
+                height = turn.uniform(0.72, 0.91)
+                for _ in range(int(turn.integers(3, 7))):
+                    mark(turn.uniform(-0.42, 0.08), height + turn.uniform(-0.026, 0.026), turn.uniform(0.03, 0.29),
+                         turn.uniform(0.003, 0.012), paint * turn.uniform(0.51, 0.83), turn.uniform(-0.06, 0.06))
+            remaining -= 1
+            if not remaining:
+                return
+
+
 def _ceiling(p) -> str:
     return p.storey.look(p.room).get("ceiling", "paint")
 
@@ -72,6 +133,27 @@ def _doors(p, kind: str) -> None:
             n = n if p.shape.buffer(0.01).contains(Point(q + n * 0.4)) else -n
             reach = p.shape.exterior.distance(Point(q))
             p.put("exit_sign", *(q + n * (0.04 + (reach if not p.shape.contains(Point(q)) else -reach))), float(np.degrees(np.arctan2(*n))), z=min(w.high + 0.10, p.high - 0.24) - 2.24, loose=True)
+
+
+def _bedroom_doors(p, kind: str) -> None:
+    """The pane above the door of a bedroom, on both sides of the wall, and the meter of its cooling, in the corridor or inside."""
+    level, i = p.storey.level, p.storey.level.rooms.index(p.room)
+    if not (p.style.get("panes") or "meter" in p.style):
+        return
+    for w in level.ways:
+        if i not in w.rooms or w.style != "leaf" or "dorm" not in [level.rooms[k].kind for k in w.rooms if k >= 0] or p.high < w.high + 0.45:
+            continue
+        q, along = p._point(w.place), np.array([w.along @ p.u, w.along @ p.n])
+        n = np.array([-along[1], along[0]])
+        n = n if p.shape.buffer(0.01).contains(Point(q + n * 0.4)) else -n
+        reach = p.shape.exterior.distance(Point(q))
+        face = q + n * (0.003 + (reach if not p.shape.contains(Point(q)) else -reach))
+        look = float(np.degrees(np.arctan2(*n)))
+        if p.style.get("panes"):
+            p.put("transom", *face, look, z=w.high + 0.09, scale=(w.width, 1, min(1.0, (p.high - w.high - 0.16) / 0.43)), loose=True)
+        spot = face - along * (w.width / 2 + 0.24)  # the number of the room hangs on the other side
+        if p.style.get("meter") == kind and p.high > 2.72 and p.shape.buffer(0.02).contains(Point(spot + n * 0.1)) and all(np.hypot(*(p._point(v.place) - spot)) > v.width / 2 + 0.16 for v in level.ways if v is not w):
+            p.hang("meter", near=spot)
 
 
 def _windows(p, kind: str) -> None:

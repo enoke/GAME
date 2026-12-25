@@ -421,22 +421,22 @@ def _wardrobe(p, wood) -> None:
             p.wire([(x + s * 0.035, 0.288, 0.96), (x + s * 0.035, 0.315, 0.99), (x + s * 0.035, 0.315, 1.13), (x + s * 0.035, 0.288, 1.16)], 0.006, STEEL)
 
 
-def _cell(p, deep: float, ajar: bool, wide: float = 0.475) -> None:
+def _cell(p, deep: float, ajar: bool, wide: float = 0.475, board: str = "gloss") -> None:
     """The boards of a stall on little feet, black hinges and a lock, and a door of the same colour."""
     for x in (-wide, wide - 0.02):
-        p.b(x, x + 0.02, -deep, deep, 0.10, 1.98, ANY, "gloss", 1)
-    p.b(-wide + 0.02, -0.32, deep - 0.02, deep, 0.10, 1.98, ANY, "gloss", 1)
-    p.b(0.34, wide - 0.02, deep - 0.02, deep, 0.10, 1.98, ANY, "gloss", 1)
+        p.b(x, x + 0.02, -deep, deep, 0.10, 1.98, ANY, board, 1)
+    p.b(-wide + 0.02, -0.32, deep - 0.02, deep, 0.10, 1.98, ANY, board, 1)
+    p.b(0.34, wide - 0.02, deep - 0.02, deep, 0.10, 1.98, ANY, board, 1)
     p.b(-wide, wide, deep - 0.025, deep + 0.005, 1.95, 2.0, STEEL, "metal")
     for x in (-0.38, 0.40):
         p.round(x, deep - 0.01, 0, 0.10, 0.018, DARK, "rubber", sides=6, top=False)
     for z in (0.28, 1.72):
         p.b(-0.335, -0.295, deep - 0.026, deep + 0.012, z, z + 0.07, DARK, "rubber")
     if ajar:
-        p.slope(-0.335, -0.315, deep - 0.62, 0.12, deep - 0.02, 0.12, 1.78, ANY, "gloss", 1)
+        p.slope(-0.335, -0.315, deep - 0.62, 0.12, deep - 0.02, 0.12, 1.78, ANY, board, 1)
         p.b(-0.345, -0.300, deep - 0.60, deep - 0.55, 0.98, 1.05, DARK, "rubber")
     else:
-        p.b(-0.32, 0.335, deep - 0.016, deep - 0.002, 0.12, 1.92, ANY, "gloss", 1)
+        p.b(-0.32, 0.335, deep - 0.016, deep - 0.002, 0.12, 1.92, ANY, board, 1)
         p.round(0.27, deep + 0.004, 0.98, 1.05, 0.022, DARK, "rubber", sides=8)
 
 
@@ -784,7 +784,7 @@ def low_shelf(p):
     _low_shelf(p, 31)
 
 
-@piece(0.90, 0.90, 2.0)
+@piece(0.90, 0.90, 1.0)
 def pillar(p):
     """Round, stretched to the height of the room."""
     p.round(0, 0, 0, 1.0, 0.42, (0.62, 0.61, 0.585), "paint", sides=22, top=False)
@@ -1084,10 +1084,9 @@ def basin(p):
     p.b(-0.45, 0.45, 0.20, 0.24, 0.55, 0.76, (0.44, 0.43, 0.40), "gloss", sides="Yz")
 
 
-@piece(1.0, 1.1, 2.0)
-def shower(p):
+def _shower(p, board: str = "gloss") -> None:
     """A stall with a hose on the wall, a rack for soap and a rail for clothes; its door stands open."""
-    _cell(p, 0.55, True, 0.5)
+    _cell(p, 0.55, True, 0.5, board)
     p.tube((0, -0.53, 1.0), (0, -0.53, 2.0), 0.011, STEEL)
     p.tube((0, -0.52, 1.92), (0, -0.44, 1.86), 0.038, STEEL, sides=8)
     p.b(-0.08, 0.08, -0.55, -0.49, 0.98, 1.05, STEEL, "metal")
@@ -1098,6 +1097,11 @@ def shower(p):
     p.round(0.36, -0.46, 1.255, 1.40, 0.028, (0.50, 0.30, 0.36), "gloss", sides=8)
     for y in (-0.30, -0.22, -0.14):
         p.tube((0.47, y, 1.78), (-0.47, y, 1.78), 0.007, STEEL)
+
+
+@piece(1.0, 1.1, 2.0)
+def shower(p):
+    _shower(p)
 
 
 @piece(1.0, 1.1, 2.0)
@@ -1524,7 +1528,7 @@ def fan(p):
             p.quad(*[(*(u * r + v * w), -0.497 + 0.02 * (w > 0)) for r, w in ((0.04, -1), (0.21, -1), (0.21, 1), (0.04, 1))][::s], (0.16, 0.26, 0.30), "gloss")
 
 
-@piece(0.45, 0.45, 2.0)
+@piece(0.45, 0.45, 1.0)
 def column(p):
     """Stretched to the height of the room."""
     p.b(-0.225, 0.225, -0.225, 0.225, 0, 1.0, (0.56, 0.55, 0.52), "paint", sides="xXyY")

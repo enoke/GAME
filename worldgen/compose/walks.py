@@ -29,10 +29,12 @@ from .terrain import sample
 
 # How walk.gdshader draws a sheet. The first ones are the layers of LAID in materials.py, the others are painted.
 SLABS, PAVERS, WAVES, PEBBLES, GRANITE, TURFSTONE, POURED, TAR, SETT = range(9)
+TILED = 9
 CARS, SCOOTERS, RUNNING, COURT, SOFT = range(10, 15)
 WIDTH = {"footway": 2.0, "path": 1.4, "pedestrian": 4.5, "cycleway": 2.4, "steps": 2.2, "living_street": 3.4, "track": 3.0}
 DOOR_FLOORS = ((PEBBLES, 0.32), (SLABS, 0.24), (PAVERS, 0.26), (GRANITE, 0.18))  # of a square before the houses of a school
 TOWN_FLOORS = ((SLABS, 0.28), (PAVERS, 0.26), (WAVES, 0.12), (POURED, 0.16), (PEBBLES, 0.12), (GRANITE, 0.06))
+PARK_FLOORS = ((TILED, 0.62), (PAVERS, 0.22), (PEBBLES, 0.16))  # of paths in parks and schools, where the map tells nothing closer
 CAMPUS = {"university", "school", "college", "kindergarten", "hospital"}
 # Metres across and along one court with the free space around it, and its number for the shader. What is not listed is played on grass.
 COURTS = {"basketball": (19.0, 32.0, 1), "tennis": (18.0, 36.0, 2), "volleyball": (15.0, 24.0, 3), "badminton": (9.0, 17.0, 4), "multi": (19.0, 32.0, 1)}
@@ -41,6 +43,7 @@ LANE = 1.22  # of a running track
 BAY, DEEP = 2.5, 5.2  # one parked car
 STALL, SHORT = 1.0, 2.0  # one scooter
 RISE = 0.155  # of a step
+STAIR, TOO_STEEP = 0.62, 0.30  # metres that a flight climbs in one at most, and from which on a laid path gets steps
 SKIRT = 0.15  # the edge reaches into the soil, so that no light falls through under it
 TILE = 512.0
 CENTIMETRE = 0.01
@@ -86,6 +89,11 @@ def urban(cover: np.ndarray, grid: Grid) -> np.ndarray:
     return ramp(ndimage.gaussian_filter(built, 90 / grid.spacing / 8), 0.28, 0.5).repeat(8, 0).repeat(8, 1)[:cover.shape[0], :cover.shape[1]]
 
 
+def _spot(item: dict, x: float, y: float) -> tuple[float, float]:
+    """What the chance of a path hangs on: its place on the map, which is the same in every scene and square."""
+    return tuple(item.get("spot", (round(x), round(y))))
+
+
 def _floor(x: float, y: float, choice=TOWN_FLOORS, apart: float = 170.0) -> int:
     """Neighbouring paths are laid with the same stones. apart: metres from which on they are no neighbours."""
     chance = _dice(round(x / apart), round(y / apart))
@@ -98,13 +106,13 @@ def _floor(x: float, y: float, choice=TOWN_FLOORS, apart: float = 170.0) -> int:
 
 def _style(item: dict, lived: float, x: float, y: float) -> int | None:
     """What a path or square is laid with. None: it stays bare ground."""
-    surface = item["tags"].get("surface", "")
+    surface, (x, y) = item["tags"].get("surface", ""), _spot(item, x, y)
     if surface in SETTS:
         return SETT
     if surface in ("asphalt", "chipseal"):
         return TAR
     if surface.startswith("concrete"):
-        return POURED if surface == "concrete:plates" or _dice(round(x), round(y), 3) < 0.7 else PEBBLES
+        return POURED if surface == "concrete:plates" or _dice(x, y, 3) < 0.7 else PEBBLES
     if surface in ("paving_stones", "bricks", "brick", "tiles"):
         return _floor(x, y, TOWN_FLOORS[:3] + TOWN_FLOORS[5:])
     if surface in LOOSE or surface in ("wood", "metal", "sand", "mud", "woodchips", "stepping_stones", "rock", "stone"):
@@ -175,6 +183,7 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
         houses = _Near([p for p in houses.shapes if real.share(p) < 0.5] + real.shapes)
     lanes = _Near(_lanes(features))
     campus = _Near([p for f in features if f["kind"] == "amenity" and f["type"] in CAMPUS and f["shape"] == "area" and (p := _polygon(f))])
+    parks = _Near(campus.shapes + [p for f in features if f["kind"] == "leisure" and f["type"] in ("park", "garden") and f["shape"] == "area" and (p := _polygon(f))])
     # Floors that a landmark lays itself are marked by the kit of the campuses.
     result.floors = [p for f in features if OWN in f["tags"] and (p := _polygon(f))]
     own = _Near([p for p in result.floors if houses.share(p) < 0.8])  # the others only keep the grass out of a house
@@ -196,7 +205,8 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
     order = {"track": 0, "pitch": 1, "motorcycle_parking": 2, "bicycle_parking": 3, "parking": 4, "playground": 5}
     for item, shape in sorted(areas, key=lambda entry: order.get(entry[0]["type"], 6)):
         kind, tags, (x, y) = item["type"], item["tags"], shape.centroid.coords[0]
-        around, seed = float(ground.at(lived, x, y)), _dice(round(x), round(y))
+        around, spot = float(ground.at(lived, x, y)), _spot(item, x, y)
+        seed = _dice(*spot)
         if OWN in tags or own.share(shape) > 0.4:
             continue
         if ground.at(wet, x, y) or tags.get("building", "no") != "no" or str(tags.get("layer", "0")).startswith("-"):
@@ -233,15 +243,15 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             style = TAR if kind == "service" and "surface" not in tags else _style(item, max(around, 0.31), x, y)
             if style is None:
                 continue
-            if style == SETT and not cobbles:
-                style = PAVERS
+            bands = (0.0, 0.0)
+            if style == SETT and not cobbles:  # small tiles in a grid, and pale rows between larger fields
+                style, bands = TILED, (5.0, 3.0)
             if style in (SLABS, PAVERS, WAVES, PEBBLES, GRANITE) and shape.area > 900:
                 style, seed = _square(shape, seed, seen, green, ground, houses)
             corner, across, along, short, _ = _frame(shape)
-            bands = (0.0, 0.0)
-            if style not in (SETT, TAR, POURED) and 25 < shape.area <= 900 and campus.holds(shape.centroid):  # fields between bands of another stone
-                style, bands = _floor(x, y, DOOR_FLOORS, 1.0), (short / max(1, round(short / 3.8)), 1.0 + int(2.99 * _dice(round(x), round(y), 5)))
-            if green is not None and shape.area > 600 and kind != "service":
+            if style not in (SETT, TAR, POURED, TILED) and 25 < shape.area <= 900 and campus.holds(shape.centroid):  # fields between bands of another stone
+                style, bands = _floor(*spot, DOOR_FLOORS, 1.0), (short / max(1, round(short / 3.8)), 1.0 + int(2.99 * _dice(*spot, 5)))
+            if green is not None and shape.area > 600 and kind != "service" and not item.get("holes"):
                 shape = _tidy(shape.difference(_beds(shape, green, ground)))
             if put(Piece(style, shape, seed, 0.035, size=bands, frame=(corner, across, along))):
                 result.done.add(id(item))
@@ -262,19 +272,22 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             points = _around(points, np.asarray(doors), ground)
             whole = LineString(points)
         x, y = whole.interpolate(0.5, normalized=True).coords[0]
-        style = _style(item, float(ground.at(lived, x, y)), x, y)
+        style, spot = _style(item, float(ground.at(lived, x, y)), x, y), _spot(item, x, y)
         if style is None:
             continue
         if style == SETT and not cobbles:
             style = PAVERS
-        width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (1.0 if item["type"] == "steps" else 0.85 + 0.45 * _dice(round(x), round(y), 1))
+        elif not cobbles and tags.get("surface", "") in ("", "paved", "paving_stones") and item["type"] != "steps" and parks.holds(Point(x, y)):
+            style = _floor(*spot, PARK_FLOORS)
+        width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (1.0 if item["type"] == "steps" else 0.85 + 0.45 * _dice(*spot, 1))
         free = own.cut(houses.cut(lanes.cut(whole.intersection(edge))))
         ends = {tuple(np.round(points[0], 1)), tuple(np.round(points[-1], 1))}
         for part in _parts(shapely.line_merge(free) if free.geom_type == "MultiLineString" else free, "LineString"):
             line = _bend(np.asarray(part.coords)[:, :2], [0.45 * width if tuple(np.round(p, 1)) in ends else 0.25 for p in (part.coords[0], part.coords[-1])])
             for dry in _dry(line, ground):
-                shape = LineString(dry).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=1.5)
-                strips.append(Piece(style, shape, _dice(round(x), round(y), 2), 0.045, dry, float(width), steps=item["type"] == "steps"))
+                for walk, steep in [(dry, True)] if item["type"] == "steps" else _climbs(dry, ground):
+                    shape = LineString(walk).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=1.5)
+                    strips.append(Piece(style, shape, _dice(*spot, 2), 0.045, walk, float(width), steps=steep))
         result.done.add(id(item))
 
     # Where paths meet, the wider one goes on and the others end at its edge, as they do at squares. If two sheets
@@ -693,6 +706,39 @@ def _sheet(heap: _Heap, piece: Piece, ground: _Ground) -> None:
         lay(np.vstack([edge, edge]), _grid_faces(2, n), np.repeat([piece.lift, -SKIRT], n))
 
 
+def _flight(run: np.ndarray, level: np.ndarray) -> np.ndarray:
+    """The lowest way over the ground that nowhere climbs more than a stair can."""
+    return np.maximum.reduce([np.maximum.accumulate((level + s * STAIR * run)[::s])[::s] - s * STAIR * run for s in (1, -1)])
+
+
+def _climbs(line: np.ndarray, ground: _Ground) -> list[tuple[np.ndarray, bool]]:
+    """A laid path in pieces, and which of them are so steep that they get steps."""
+    length = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+    if length[-1] < 3.0:
+        return [(line, False)]
+    at = np.linspace(0, length[-1], int(length[-1] / 0.5) + 1)
+    level = ground.top(*(np.interp(at, length, line[:, k]) for k in (0, 1)))
+    rise = np.gradient(_flight(at, level), at)
+    marks = np.zeros(len(at), int)
+    for sign in (1, -1):
+        steep = ndimage.binary_closing(np.pad(rise * sign > TOO_STEEP, 5), iterations=4)[5:-5]  # two or three steps every few metres become one flight
+        label, count = ndimage.label(steep)
+        for k in range(1, count + 1):
+            i = np.nonzero(label == k)[0]
+            a, b = max(i[0] - 1, 0), min(i[-1] + 1, len(at) - 1)
+            if abs(level[b] - level[a]) > 0.6 and stepped(abs(level[b] - level[a]), at[b] - at[a]) and not marks[a:b].any():
+                marks[a:b] = marks.max() + 1
+    if not marks.any():
+        return [(line, False)]
+    cuts = [0, *(np.nonzero(np.diff(marks[:-1]))[0] + 1), len(at) - 1]
+    result = []
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        if b > a:
+            part = np.column_stack([np.interp(at[a:b + 1], length, line[:, k]) for k in (0, 1)])
+            result.append((part, bool(marks[a])))
+    return result
+
+
 def stepped(climb: float, length: float) -> bool:
     """Whether a mapped flight gets steps. The map often draws the whole way with a few steps in it, and the heights know only its mean slope."""
     return climb >= max(0.35, 0.12 * length)
@@ -710,7 +756,8 @@ def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
     level = np.max([ground.top(*(fine + left * s).T) for s in (-half, -half / 2, 0.0, half / 2, half)], 0)
     if level[-1] < level[0]:
         fine, left, level = fine[::-1], -left[::-1], level[::-1]
-    level = np.maximum.accumulate(level)
+    soil = level
+    level = np.maximum.accumulate(_flight(at, level))
     climb = float(level[-1] - level[0])
     if not stepped(climb, length[-1]):
         return _sheet(heap, piece, ground)
@@ -739,9 +786,9 @@ def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
     cheek = Piece(POURED, piece.shape, piece.seed, piece.lift, line, 0.0)
     top = level[pick] + rise + 0.10
     for hand in (-1.0, 1.0):
-        rows = [(half, top), (half + 0.2, top), (half + 0.2, level[pick] - 0.5)]
+        rows = [(half, top), (half + 0.2, top), (half + 0.2, np.minimum(level, soil)[pick] - 0.5)]
         spots = [np.column_stack([fine[pick] + left[pick] * hand * s, z]) for s, z in rows]
-        inner = np.column_stack([fine[pick] + left[pick] * hand * half, level[pick] - 0.1])
+        inner = np.column_stack([fine[pick] + left[pick] * hand * half, np.minimum(level, soil)[pick] - 0.1])
         run = at[pick]
         heap.add(np.concatenate([inner, *spots]), np.concatenate([np.column_stack([np.full(len(pick), s), run]) for s in (0.0, 0.3, 0.5, 1.2)]), _grid_faces(4, len(pick)), cheek)
         for end in (0, -1):

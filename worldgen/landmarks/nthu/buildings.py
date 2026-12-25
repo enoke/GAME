@@ -16,6 +16,7 @@ import shapely
 from shapely import STRtree, union_all
 from shapely.geometry import Polygon
 
+from ...compose.buildings import number
 from . import kit as K
 
 GRID = dict(wall=K.WHITE, bay=3.1, pier=1.15, sill=1.15, head=0.75, depth=0.5)
@@ -40,7 +41,6 @@ TABLE: dict[str, dict] = {
                  porch=dict(gable=1.1, sign="", colour=K.PALE, surface="concrete", stone=None)),
     "加速器館": dict(storeys=2, sh=4.2, look=dict(RIBBON, bay=6.0, split=2, pier=2.2, sill=1.6, units=0.12), roof=SHEET, door=(-212, -190)),
     "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-262, -206)),
-    "生物科技館": dict(storeys=6, sh=3.7, look=dict(RIBBON, wall=(0.55, 0.55, 0.52), band=(0.46, 0.46, 0.43), bay=4.4, split=2, pier=0.7, fins=0.32, fin_wide=0.45, units=0.13), door=(-340, -55), wide=7.0),
     "生醫工程與環境科學館": dict(storeys=4, sh=3.7, look=dict(RIBBON, surface="mosaic", bay=4.4, split=2, pier=0.9, units=0.15), door=(-325, -132)),
     "同位素館": dict(storeys=2, sh=4.2, look=dict(GRID, surface="mosaic", bay=4.4, pier=2.0, sill=2.0, head=0.6), door=(-233, -160), wide=8.0, deep=4.0, letters=("原科中心同位素館", 0.42)),
     "社團辦公室": dict(storeys=2, sh=3.0, look=dict(RIBBON, wall=OLD_WHITE, bay=4.2, split=2, pier=0.8, units=0.17), door=(-3, 300)),
@@ -115,21 +115,21 @@ def ordinary(shape: Polygon, height: float, walls: str = "R") -> dict:
     return dict(storeys=levels, sh=float(np.clip((height - 0.7) / levels, 2.9, 4.8)), look=look | small, roof=roof)
 
 
-def others(m: K.Campus, features: list[dict], owned, use, folder: Path) -> None:
-    """The houses without a name, and those that only the survey shows. use(name, tags, shape, storeys, walls) tells what they are for."""
+def others(m: K.Campus, features: list[dict], owned, use, folder: Path, drawn=()) -> None:
+    """The houses without a name, and those that only the survey shows. use(name, tags, shape, storeys, walls) tells what they are for. drawn are parts of named houses that stand outside their outline."""
     walls = [m.shape(f) for f in features if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 3 and np.abs(m.points(f)).max() < 1500]
-    houses = [(f["tags"], m.shape(f), height_of(folder, m.shape(f).centroid.coords[0]), "R") for f in features if owned(f) and f["tags"].get(PLAIN)]
-    known = union_all(walls)
+    houses = [(f["tags"], m.shape(f), height_of(folder, m.shape(f).centroid.coords[0]) or number(f["tags"].get("height")), "R") for f in features if owned(f) and f["tags"].get(PLAIN)]
+    known = union_all([*walls, *drawn])
     for entry in surveyed(folder)["houses"]:
         shape = Polygon(entry["ring"])
         if known.intersection(shape).area < 0.25 * shape.area:  # else the map has learned of it
             houses.append(({}, shape, entry["height"], entry["walls"]))
     solid = [m.shape(f) for f in features if f["kind"] == "building" and f["type"] != "roof" and f["shape"] == "area" and len(f["points"]) > 3 and np.abs(m.points(f)).max() < 1500] + [h[1] for h in houses]
-    m.built = STRtree(solid)
+    m.built = STRtree(solid + m.stands(features))
     for tags, shape, height, code in houses:
         if any(s.area > shape.area * 1.05 and s.intersection(shape).area > 0.8 * shape.area for s in solid):
             continue  # a part that the map draws inside a house
-        if shape.area < 45.0:  # no stair has room in it: a shed, and the survey measured the roof of its neighbour
+        if shape.area < 47.0:  # no stair has room in it: a shed, and the survey measured the roof of its neighbour
             height = min(height or 3.3, 4.0)
         given = str(tags.get("building:levels", ""))
         spec = ordinary(shape, height or 0.7 + 3.3 * (int(given) if given.isdigit() else 1), code)
@@ -140,7 +140,7 @@ def others(m: K.Campus, features: list[dict], owned, use, folder: Path) -> None:
 
 
 # Houses with a builder of their own that takes its blocks from mass(): storeys and metres per storey, for tools/tiers.py.
-STEPPED = {"台達館": (9, 4.1), "化工館": (7, 3.6), "第二綜合大樓": (8, 3.7), "第三綜合大樓": (9, 3.6), "生命科學一館": (7, 3.2), "生命科學二館": (6, 3.6), "工科館": (4, 4.5), "清華會館": (10, 3.3), "第二招待所": (8, 3.1)}
+STEPPED = {"台達館": (9, 4.1), "第二綜合大樓": (8, 3.7), "第三綜合大樓": (9, 3.6), "生命科學一館": (7, 3.2), "生命科學二館": (6, 3.6), "工科館": (4, 4.5), "清華會館": (10, 3.3), "第二招待所": (8, 3.1)}
 
 
 @lru_cache(1)

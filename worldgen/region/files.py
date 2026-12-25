@@ -35,12 +35,14 @@ def write(path: Path, sections: dict, about: dict) -> int:
     return at
 
 
-def read(path: Path) -> tuple[dict, dict[str, bytes]]:
-    data = path.read_bytes()
-    size = struct.unpack_from("<I", data)[0]
-    about = json.loads(data[4:4 + size])
-    start, result = 4 + size, {}
-    for name, (at, length, raw) in about["sections"].items():
-        body = data[start + at:start + at + length]
-        result[name] = body if length == raw else zlib.decompress(body)
+def read(path: Path, wanted=lambda name: True) -> tuple[dict, dict[str, bytes]]:
+    """The directory, and the sections whose name is wanted."""
+    with open(path, "rb") as handle:
+        size = struct.unpack("<I", handle.read(4))[0]
+        about, result = json.loads(handle.read(size)), {}
+        for name, (at, length, raw) in about["sections"].items():
+            if wanted(name):
+                handle.seek(4 + size + at)
+                body = handle.read(length)
+                result[name] = body if length == raw else zlib.decompress(body)
     return about, result

@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 
 from ..config import MAPS_DIR, USER_AGENT
 from ..geo import LocalFrame
+from .osm import spot
 
 SERVICES = "https://i3s.nlsc.gov.tw/i3s/Service"
 CREDIT = {"source": "三維建物模型 (I3S)", "license": "free public web service", "credit": "內政部國土測繪中心", "url": "https://3dmaps.nlsc.gov.tw/"}
@@ -292,7 +293,8 @@ def features(frame: LocalFrame, half: float) -> list[dict]:
         data = _read(cell)
         if not len(data["rings"]):
             continue
-        x, y = frame.to_local(data["points"][:, 1] * 1e-7 + cell[0] * CELL, data["points"][:, 0] * 1e-7 + cell[1] * CELL)
+        lat, lon = data["points"][:, 1] * 1e-7 + cell[0] * CELL, data["points"][:, 0] * 1e-7 + cell[1] * CELL
+        x, y = frame.to_local(lat, lon)
         points = np.round(np.column_stack([x, y]), 2)
         ring_at = np.concatenate([[0], np.cumsum(data["lengths"])])
         house_at = np.concatenate([[0], np.cumsum(data["rings"])])
@@ -302,7 +304,7 @@ def features(frame: LocalFrame, half: float) -> list[dict]:
             rings = [[*ring, ring[0]] for ring in rings]
             kind = str(data["kind"][i])
             tags = {"building": "yes", "height": round(float(data["top"][i] - data["foot"][i]), 2), "survey": kind or "R"}
-            result.append({"kind": "building", "type": "yes", "shape": "area", "tags": tags, "points": rings[0], **({"holes": rings[1:]} if len(rings) > 1 else {})})
+            result.append({"kind": "building", "type": "yes", "shape": "area", "tags": tags, "points": rings[0], "spot": spot(float(lat[ring_at[house_at[i]]]), float(lon[ring_at[house_at[i]]])), **({"holes": rings[1:]} if len(rings) > 1 else {})})
     return result
 
 

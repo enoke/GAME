@@ -22,6 +22,33 @@ TENNIS_FLOOR = [(-499.5, 648.0), (-440.0, 660.5), (-435.0, 630.0), (-446.0, 621.
 VOLLEY, VOLLEY_FLOOR = [(-363.9, 350.0), (-363.9, 365.0), (-363.9, 380.0)], (-378.5, 339.0, -350.7, 390.8)
 STANDS = [(-388.0, 430.0, 489.0), (-385.2, 333.0, 387.0)]  # x of the middle, first and last y
 TRIBUNE = (-387.0, 408.0, 24.0, 10.0)
+ADDED = "worldgen:added"
+
+# After the aerial photograph of 2024: a place on a road that the map draws without its width, how wide it is, at which edge cars stand (seen in the
+# direction in which it is drawn), and the corner from which on, where it is a part of a longer line.
+ROADS = [((70.0, 545.0), 7.5, "right", None), ((118.0, 608.5), 7.5, "right", (84.8, 564.5)), ((150.0, 604.7), 7.5, "left", None)]
+# The strip before 桌球館 with its bays, and the free place before the door between them.
+APRON, BAYS = (-327.0, 404.8, -314.4, 429.0), [(-324.4, 406.6, -319.1, 416.7), (-324.4, 422.4, -319.1, 427.5)]
+
+
+def ways(features: list[dict], shift) -> None:
+    """Roads with parked cars and a small parking place, which the map lacks."""
+    features[:] = [f for f in features if f["tags"].get(ADDED) != "ways"]  # amend() may run again
+    for spot, width, side, corner in ROADS:
+        lines = [f for f in features if f["kind"] == "highway" and f["shape"] == "line" and f["type"] == "service" and len(f["points"]) > 1]
+        road = min(lines, key=lambda f: LineString(np.asarray(f["points"], float)[:, :2]).distance(Point(np.add(spot, shift))), default=None)
+        if road is None or LineString(np.asarray(road["points"], float)[:, :2]).distance(Point(np.add(spot, shift))) > 3.0:
+            continue
+        points = road["points"]
+        cut = 0 if corner is None else int(np.hypot(*(np.asarray(points, float)[:, :2] - np.add(corner, shift)).T).argmin())
+        if cut:  # the piece behind the corner becomes a road of its own
+            road["points"] = points[:cut + 1]
+            road = {**road, "points": points[cut:], "tags": dict(road["tags"])}
+            features.append(road)
+        road["tags"].update({"width": str(width), "surface": "asphalt", f"parking:{side}": "lane"})
+    for kind, type_, (x0, y0, x1, y1) in [("highway", "service", APRON), *(("amenity", "parking", bay) for bay in BAYS)]:
+        ring = (np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]) + shift).tolist()
+        features.append({"kind": kind, "type": type_, "shape": "area", "points": ring, "holes": [], "tags": {"area": "yes", "surface": "asphalt", ADDED: "ways"}})
 
 
 def _volley_floor() -> Polygon:

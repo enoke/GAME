@@ -147,6 +147,12 @@ def test_what_is_laid_is_not_painted_and_schools_have_lawns():
     assert share[ground.INDEX["asphalt"]].max() < 0.1
 
 
+def test_cars_stand_where_the_map_tells():
+    road = way("service", [[-90, 0], [90, 0]], width="7.5")
+    (free,), (full,) = (roads.lines([road | {"tags": road["tags"] | more}], 200) for more in ({}, {"parking:right": "lane"}))
+    assert not free["stand"].any() and full["stand"][:, 1].mean() > 0.8 and not full["stand"][:, 0].any()
+
+
 def test_strips_are_cut_into_squares_without_losing_a_triangle():
     items = [way("tertiary", [[-150, -150], [150, 160]])]
     strips = roads.build(roads.lines(items, 200), HILL, GRID, 200)
@@ -161,7 +167,7 @@ def test_a_green_patch_seen_from_space_becomes_a_lawn_in_a_square():
     green[int(GRID.index(0, 20)[0]) - 8 : int(GRID.index(0, 20)[0]) + 8, 118:138] = 0.7
     found = walks.plan([square], FLAT, GRID, np.zeros((256, 256), bool), np.ones((256, 256)), green=green, cobbles=False)
     laid = found.pieces[0].shape
-    assert found.pieces[0].style == walks.GRANITE and not laid.contains(Point(0, 20)) and laid.contains(Point(0, -20)) and laid.contains(Point(38, 38))
+    assert found.pieces[0].style == walks.TILED and not laid.contains(Point(0, 20)) and laid.contains(Point(0, -20)) and laid.contains(Point(38, 38))
     assert 300 < 6400 - laid.area < 1300
 
 
@@ -200,6 +206,40 @@ def test_no_ground_comes_through_a_strip():
         middle = vertex[strips["index"].reshape(-1, 3)].mean(1).astype(float)
         return (middle[:, 1] - ground.top(middle[:, 0], -middle[:, 2])).min()
     assert least(strips["vertex"]) < 0 < least(walks.lift(strips["vertex"], strips["index"], rough, GRID))
+
+
+def test_a_path_gets_steps_where_it_is_too_steep_and_only_there():
+    bank = np.broadcast_to(np.clip(GRID.x() * 0.9, 0, 4.0)[None, :], (256, 256)).astype(np.float32)
+    path = way("footway", [[-60, 3], [60, 3]], surface="concrete", width="2")
+    found = lay([path], bank)
+    flight, *sheets = sorted(found.pieces, key=lambda p: not p.steps)
+    assert flight.steps and len(sheets) == 2 and not any(p.steps for p in sheets)
+    west, _, east, _ = flight.shape.bounds
+    assert -7 < west < 0 and 4 < east < 7 and sum(p.shape.area for p in found.pieces) == pytest.approx(243.6, abs=3)  # its ends reach on a little
+    v, _, _, ramp = corners(found, bank)
+    slope = np.ptp(ramp[:, 1]) / np.ptp(ramp[:, 0])
+    assert np.ptp(ramp[:, 1]) == pytest.approx(4.0, abs=0.3) and slope < 0.7  # flatter than the bank, for the foot lies further out
+    assert not any(p.steps for p in lay([path], bank * 0.25).pieces)
+
+
+def test_short_steps_become_one_flight_and_a_kerb_none():
+    x = GRID.x()
+    treads = np.interp(x, [0, 1, 3, 4, 6, 7], [0, 0.7, 0.8, 1.5, 1.6, 2.3])  # three banks two metres apart
+    across = lambda profile: np.broadcast_to(profile[None, :], (256, 256)).astype(np.float32)
+    path = way("footway", [[-60, 3], [60, 3]], surface="concrete", width="2")
+    assert sum(p.steps for p in lay([path], across(treads)).pieces) == 1
+    assert not any(p.steps for p in lay([path], across(np.clip(x, 0, 0.45))).pieces)
+
+
+def test_paths_in_a_park_have_square_tiles():
+    park = area("leisure", "park", -100, -100, 100, 100)
+    paths = [way("footway", [[-60, y], [60, y]], **tags) for y, tags in ((-300, {}), (0, {}), (30, {"surface": "asphalt"}))]
+    kinds = {walks._floor(170.0 * k, 0.0, walks.PARK_FLOORS) for k in range(40)}
+    assert kinds == {walks.TILED, walks.PAVERS, walks.PEBBLES}
+    found = {round(float(p.shape.centroid.y)): p.style for p in walks.plan([park, *paths], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32), cobbles=False).pieces}
+    assert found[0] in kinds and found[30] == walks.TAR
+    abroad = walks.plan([park, paths[1]], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32)).pieces
+    assert all(p.style != walks.TILED for p in abroad)
 
 
 def test_a_path_leads_around_a_porch_and_ends_before_the_steps():

@@ -415,8 +415,9 @@ def bed(share: np.ndarray, wet: np.ndarray, key: str = "gravel") -> None:
         share[INDEX[key]] += under
 
 
-def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid, features: list[dict] = ()) -> None:
-    """Under trees on a lawn the grass is thin. There lie trodden soil and fallen leaves. Under the pines and palms of a park it is mown up to the trunks. Changes the shares in place."""
+def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid, features: list[dict] = (), height: np.ndarray | None = None) -> None:
+    """Under trees on a lawn the grass is thin. There lie trodden soil and fallen leaves. Under the pines and palms of a park it is mown up to the trunks,
+    and between the houses of a school and along the paths of a park it grows under every tree, if height says that the ground is level enough. Changes the shares in place."""
     lawn = share[INDEX["lawn"]]
     row, col = grid.index(trees["x"], trees["y"])
     airy, tall = np.isin(trees["kind"], [NAMES.index(n) for n in AIRY]), trees["height"] > 3.5
@@ -437,11 +438,21 @@ def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid, fe
             mown = share[INDEX[name]] * bright
             share[INDEX[name]] -= mown
             lawn += mown
+    tended = np.zeros_like(lawn)
+    if height is not None and marks:
+        used = _draw([f for f in features if f["kind"] in ("highway", "building") and f["shape"] != "point"], grid)
+        away = ndimage.distance_transform_edt(np.max([used[k] for k in used if k != "lane"], 0) < 0.3) * grid.spacing if used else np.full(lawn.shape, np.inf)
+        slope = slope_degrees(ndimage.gaussian_filter(height, 1.0), grid.spacing)
+        tended = np.maximum(marks.get("campus", 0), marks.get("lawn", 0)) * (1 - ramp(away + 9 * noise(grid, 14, 33), 16, 36)) * (1 - ramp(slope, 14, 22))
+        for name in ("forest", "moss", "grass"):
+            mown = share[INDEX[name]] * tended * 0.95
+            share[INDEX[name]] -= mown
+            lawn += mown
     on = tall & (lawn[np.clip(np.rint(row).astype(int), 0, grid.size - 1), np.clip(np.rint(col).astype(int), 0, grid.size - 1)] > 0.1)
     if not on.any():
         return
-    worn = ndimage.gaussian_filter(crowns(on, np.where(airy, 0.8, np.clip(trees["height"] * 0.30, 1.5, 5.0))), 0.9) * lawn * np.clip(0.75 + 0.45 * noise(grid, 18, 31), 0, 1)
-    leaves = np.clip(0.45 + 0.8 * noise(grid, 9, 32), 0, 1)
+    worn = ndimage.gaussian_filter(crowns(on, np.where(airy, 0.8, np.clip(trees["height"] * 0.30, 1.5, 5.0))), 0.9) * lawn * np.clip(0.75 - 0.30 * tended + 0.45 * noise(grid, 18, 31), 0, 1)
+    leaves = np.clip(0.45 - 0.33 * tended + (0.8 - 0.5 * tended) * noise(grid, 9, 32), 0, 1)  # gardeners sweep: bare earth with single leaves on it
     lawn -= worn
     share[INDEX["forest"]] += worn * leaves
     share[INDEX["soil"]] += worn * (1 - leaves)

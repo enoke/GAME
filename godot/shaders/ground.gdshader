@@ -336,7 +336,7 @@ void fragment() {
 	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
 	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
 	if (mown > 0.0) {
-		tuft = mix(tuft, land_even(mood, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
+		tuft = mix(tuft, land_even(mood, patches, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
 	}
 	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
 	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
@@ -346,7 +346,7 @@ void fragment() {
 		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
 	}
 	colour = mix(colour, land_cane_colour(colour, paint[1].rgb), cane);
-	colour *= mix(vec3(1.0), mix(CANE_LEAF * mix(0.68, 0.40, smoothstep(150.0, 700.0, away)), vec3(0.4), smoothstep(100.0, 15.0, away)), cane);  // near the feet one sees the deep shade between the canes, and far slopes are less than half as bright on photographs
+	colour *= mix(vec3(1.0), mix(CANE_LEAF * mix(0.68, 0.38, smoothstep(40.0, 200.0, away)), vec3(0.4), smoothstep(100.0, 15.0, away)), cane);  // near the feet one sees the deep shade between the canes, and far slopes are less than half as bright on photographs
 	vec3 split = vec3(0.0);
 	if (wall && alive < 0.5) {
 		colour *= land_split(spot, up, foot, land.colour.a, fine, split);
@@ -358,7 +358,7 @@ void fragment() {
 	float wet = clamp(1.0 - local.a * 1.992, 0.0, 1.0);  // see dampness() in ground.py
 	wet = max(wet, damp * smoothstep(0.52, 0.80, wide.r * 0.45 + (1.0 - mix(patches.r, wide.b, smoothstep(0.06, 0.25, foot))) * 0.55 - ridge * 0.4) * smoothstep(0.80, 0.97, up.y));
 	float soaked = smoothstep(0.0, 0.35, wet * 1.35 - land.colour.a * 0.5);
-	float pool = smoothstep(0.55, 0.70, wet - land.colour.a * 0.6 + (fine.r - 0.5) * 0.3) * smoothstep(0.985, 0.997, up.y);
+	float pool = smoothstep(0.55, 0.70, wet - land.colour.a * 0.6 + (fine.r - 0.5) * 0.3) * smoothstep(0.985, 0.997, up.y) * (1.0 - smoothstep(0.02, 0.03, skin[first].z) * (1.0 - alive));  // between loose stones the water runs off
 	colour *= mix(1.0, 0.50, soaked * (1.0 - 0.5 * alive));
 
 	float relief = mix(1.0, 0.25, pool);
@@ -371,8 +371,11 @@ void fragment() {
 
 	ALBEDO = colour;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * facing);
-	ROUGHNESS = mix(mix(clamp(land.rough, 0.45, 1.0), 0.50, soaked * (1.0 - 0.6 * alive)), 0.04, pool);
+	float gloss = mix(clamp(land.rough, 0.45, 1.0), 0.50, soaked * (1.0 - 0.6 * alive));
+	gloss = mix(gloss, max(gloss, 0.90), smoothstep(0.01, 0.12, foot));  // from far away the picture forgets how the stones lean, and would shine like a floor
+	ROUGHNESS = mix(gloss, 0.04, pool);
 	SPECULAR = mix(mix(0.28, 0.12 * land_shine(view, sunward), alive), 0.42, soaked);
+	SPECULAR *= mix(mix(0.35, 1.0, smoothstep(0.05, 0.45, dot(facing, -view))), 1.0, pool);  // seen along the ground the stones hide the wet sides of each other
 	float hollow = mix(1.0, smoothstep(0.05, 0.55, air_bump.b), (wall ? 0.7 : alive * 0.55 * (1.0 - mown)));
 	AO = mix(land.open * hollow, 1.0, pool);
 	AO_LIGHT_AFFECT = 0.55 + 0.35 * smoothstep(0.03, 0.045, skin[first].z) * (1.0 - alive);  // between coarse stones the sun does not reach the bottom either

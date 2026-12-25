@@ -1,7 +1,7 @@
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;
 // From heights seen from above to openness. Red: share of the sky that the ground sees. Green: height of the ground.
-// Blue: height from which on nothing is in the way any more.
+// Blue: height from which on nothing is in the way any more. Alpha: height of what stands there.
 
 uniform sampler2D heights : filter_linear, repeat_disable;
 uniform sampler2D ground : filter_linear, repeat_disable;  // without trees and houses, coarse
@@ -38,5 +38,5 @@ void fragment() {
 		tops += top;
 	}
 	seen = seen / 12.0 * mix(1.0, 0.6, covered);
-	COLOR = vec4(seen, level, level + max(max(tops / 12.0, here - level), 1.0), 1.0);
+	COLOR = vec4(seen, level, level + max(max(tops / 12.0, here - level), 1.0), here);
 }

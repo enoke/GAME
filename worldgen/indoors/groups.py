@@ -65,6 +65,12 @@ def groups() -> dict[str, list[tuple]]:
         "pair": [("low_table", 0, 0, 0, None, False), ("armchair", -0.98, 0, 90, "cover", False), ("armchair", 0.98, 0, 270, "cover", False)],
         "tea": [("low_table", 0, -0.45, 0, None, False), ("sofa", 0, 0.56, 180, "cover", False), ("armchair", -0.98, -0.45, 90, "cover", False), ("armchair", 0.98, -0.45, 270, "cover", False)],
         "sofas": [("low_table", 0, 0, 0, None, False), ("sofa", 0, 1.0, 180, "cover", False), ("sofa", 0, -1.0, 0, "cover", False), ("plant", 1.25, 1.1, 0, None, False)],
+        "new_titles": [("book_table", 0, 0, 0, None, False), ("poster_stand", -1.35, 0, 0, None, False)],
+        "seminar": [("rolling_board", 0, 0.72, 180, None, False), ("bench", 0, -0.66, 0, None, False)],
+        "prototype": [("robot", -0.55, 0, 0, None, False), ("poster_stand", 0.83, 0, 0, None, False)],
+        "team_cups": [("trophy_case", 0, 0.24, 0, None, False), ("bench", 0, -0.26, 180, None, False)],
+        "returns": [("tray_cart", -0.54, 0, 0, None, False), ("bins", 0.36, -0.11, 0, None, False)],
+        "intermission": [("planter", 0, 0, 0, None, False), ("bench", 0, 0.66, 0, None, False), ("bench", 0, -0.66, 180, None, False)],
         "ring": [("ring_sofa", 0, 0, 0, "cover", False)],
         "team": _tables(1),
         "teams": _tables(2),
@@ -148,7 +154,15 @@ def _bare(p) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             continue
         x, y = p._point(item[1:3])
         if ring is None and item[3] < 0.05:
-            taken.append((x - 0.25, y - 0.25, x + 0.25, y + 0.25))
+            if p.room.kind == "corridor" and p.storey.house.spec.get("directory"):
+                # The corridor sets heavy pieces down in the storey's frame, without a local rectangle.
+                w, d = PIECES[item[0]].size
+                axis = np.array([np.cos(item[4]), np.sin(item[4])])
+                c, s = abs(axis @ p.u), abs(axis @ p.n)
+                a, b = (c * w * item[5] + s * d * item[6]) / 2, (s * w * item[5] + c * d * item[6]) / 2
+                taken.append((x - a, y - b, x + a, y + b))
+            else:
+                taken.append((x - 0.25, y - 0.25, x + 0.25, y + 0.25))
         if item[0] in SEEN:
             half, far = PIECES[item[0]].size[0] / 2 * item[5], SEEN[item[0]]
             ahead = np.array([-np.sin(item[4]), np.cos(item[4])])
@@ -177,6 +191,16 @@ def _put(p, parts: list[tuple], x: float, y: float, turn: int) -> None:
         p.put(kind, x + c * dx + s * dy, y - s * dx + c * dy, look + turn, colour, z=z[0] if z else 0.0, loose=loose)
 
 
+# First choice in a public room. Only the usual groups go in the smaller spaces left over.
+PUBLIC = {
+    "人文社會館": ("new_titles", "journals"), "教育館": ("seminar", "team"), "工程一館": ("prototype", "model"),
+    "台達館": ("model", "screens"), "資電館": ("screens", "plan"), "theatre": ("intermission", "posters"),
+    "library": ("new_titles", "journals"), "sports": ("team_cups", "intermission"), "canteen": ("intermission", "seats"),
+    "engineering": ("model", "posters"), "science": ("posters", "glass"), "teaching": ("seminar", "journals"),
+    "chemistry": ("glass", "posters"), "computing": ("screens", "team"), "offices": ("copier", "journals"),
+}
+
+
 def gather(p) -> int:
     """Fill what is bare, the widest places first, never with the same group twice in a row. Returns how many groups were set."""
     names, count = FOR.get(p.room.kind), 0
@@ -184,6 +208,16 @@ def gather(p) -> int:
         return 0
     way = WAY + CROWD.get(p.room.kind, 0.0)
     order = [names[k] for k in p.turn.permutation(len(names))]
+    house = p.storey.house
+    if house.spec.get("directory"):
+        if p.room.kind == "atrium" and house.kind == "library":
+            order = ["new_titles", "intermission", "journals", "posters", "benches", "pair"]
+        elif p.room.kind in ("lobby", "corridor", "commons", "lounge") and p.shape.area >= 32:
+            options = PUBLIC.get(house.name, PUBLIC.get(house.kind))
+            if options:
+                order = list(dict.fromkeys([p.pick(options), *order]))
+        elif p.room.kind in ("food_street", "canteen") and p.shape.area > 60:
+            order.insert(0, "returns")
     for _ in range(1 + int(p.shape.area / 26)):
         if p.chance(0.12):  # some places nobody has thought of
             continue

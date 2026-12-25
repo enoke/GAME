@@ -8,8 +8,9 @@ from shapely.geometry import Polygon
 
 from worldgen.geo import LocalFrame
 from worldgen.landmarks import TREES, nycu
+from worldgen.landmarks.nthu import buildings
 from worldgen.landmarks.nthu import kit as K
-from worldgen.landmarks.nycu import blocks, gates, grounds, library, office, sports
+from worldgen.landmarks.nycu import blocks, gates, grounds, library, office, rooms, sports
 from worldgen.landmarks.nycu import parts as P
 from worldgen.mesh import Mesh
 
@@ -90,6 +91,19 @@ def test_library_has_eight_storeys_over_the_map_outline():
     assert top - FLOOR == pytest.approx(8 * 3.9)
     low, high = m.bounds()
     assert high[2] < top + 6 and high[0] - low[0] < 54 + 25
+
+
+def test_no_tall_house_without_a_name_is_drawn_with_one_storey():
+    """Three towers of flats stood there one storey high: the survey did not know them, and nobody asked the map."""
+    x, y, high = next(h for h in buildings.surveyed(nycu.FOLDER)["heights"] if h[2] > 16)
+    box = lambda x, y: rect(x - 10, y - 10, 20, 20)
+    spots = {(1200, 1200): {"height": "28.8"}, (1300, 1200): {"building:levels": "7"}, (x, y): {}}
+    features = [{"kind": "building", "type": "residential", "shape": "area", "points": box(*spot), "tags": {**tags, nycu.OWN: "nycu", buildings.PLAIN: "yes"}} for spot, tags in spots.items()]
+    m = K.Campus(LocalFrame(*K.ORIGIN), level, far=True)
+    buildings.others(m, features, nycu.replaces, rooms.plain, nycu.FOLDER)
+    for spot in spots:
+        house = next(h for h in m.houses if h.volumes[0].shape.distance(K.Point(spot)) < 1)
+        assert sum(v.storeys for v in house.volumes) >= 5, spot
 
 
 def test_heights_of_the_sports_halls():

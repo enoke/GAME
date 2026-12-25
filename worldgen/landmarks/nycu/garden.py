@@ -9,6 +9,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.polygon import orient
 
 from ...mesh import Mesh
+from ..nthu import kit as K
 from . import parts as P
 
 TILES, TIMBER = (0.45, 0.10, 0.045), (0.17, 0.085, 0.045)
@@ -89,14 +90,13 @@ def shore(m: Mesh, lake, ground, water: float, gaps=(), chain=(0.30, 0.055, 0.03
     for i, (p, z) in enumerate(zip(posts, tops)):
         if any(g.contains(Point(p)) for g in gaps):
             continue
-        m.lathe((*p, z - 0.8), list(post), "stone", P.PALE, segments=10)
+        m.lathe((*p, z - 0.8), list(post), "stone", P.PALE, segments=7)
         q, high = posts[(i + 1) % count], tops[(i + 1) % count]
         if any(g.contains(Point(q)) for g in gaps):
             continue
         t = np.linspace(0, 1, 5)
         sag = np.c_[p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, z + 0.58 + (high - z) * t - 0.72 * t * (1 - t)]
-        for a, b in zip(sag[:-1], sag[1:]):
-            m.beam(a, b, 0.035, 0.035, "painted_metal", chain, solid=False)
+        K.tube(m, sag, 0.02, "painted_metal", chain, sides=3)
 
 
 def goose_hut(m: Mesh, x: float, y: float, water: float, heading: float = 20.0) -> None:
@@ -129,9 +129,9 @@ def jet(m: Mesh, x: float, y: float, water: float) -> None:
     out = 2.6 * t * turn.normal(1, 0.09, n)
     at = np.c_[x + np.cos(a) * out, y + np.sin(a) * out, water + 0.45 + 6.4 * t * (1 - t) * turn.normal(1, 0.06, n) - 0.4 * t]
     size = turn.uniform(0.012, 0.035, n)[:, None, None]
-    corners = np.array([[1, 0, 0], [-0.5, 0.87, 0], [-0.5, -0.87, 0], [0, 0, 1.6], [0, 0, -1.6]], float)
-    faces = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3], [1, 0, 4], [2, 1, 4], [0, 2, 4]])
-    m.add((at[:, None] + corners * size).reshape(-1, 3), (faces + 5 * np.arange(n)[:, None, None]).reshape(-1, 3), "plaster", (0.72, 0.74, 0.75), solid=False)
+    corners = np.array([[1, 0, -0.6], [-0.5, 0.87, -0.6], [-0.5, -0.87, -0.6], [0, 0, 1.8]], float)  # open below: nobody sees that on a drop of two centimetres
+    faces = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3]])
+    m.add((at[:, None] + corners * size).reshape(-1, 3), (faces + 4 * np.arange(n)[:, None, None]).reshape(-1, 3), "plaster", (0.72, 0.74, 0.75), solid=False)
 
 
 def columns(m: Mesh, start, end, ground, count: int = 9, high: float = 3.6) -> None:

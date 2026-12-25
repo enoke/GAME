@@ -336,6 +336,7 @@ def pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
     K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
     if name in LOTUS:
         _lotus(m, shape, water)
+        _winter(m, shape, water)
         return
     edge = K.along(np.asarray(shape.buffer(0.6).exterior.coords), 1.6)
     turn = np.random.default_rng(len(edge))
@@ -365,8 +366,8 @@ def _boulder(seed: int) -> Mesh:
     return m
 
 
-def _leaf(seed: int, kind: str) -> Mesh:
-    """A lotus leaf about its stalk. pad: swims, with a slit. up: a wide bowl above the water. old: brown and hanging."""
+def _leaf(seed: int, kind: str, dress: str = "lotus") -> Mesh:
+    """A lotus leaf about its stalk. pad: swims, with a slit. up: a wide bowl above the water. old: brown and hanging. dress: lotus or lotus_dry, see models.gd."""
     m, turn = Mesh(), np.random.default_rng(seed)
     n = 11
     slit = 0.16 if kind == "pad" else 0.0
@@ -384,9 +385,48 @@ def _leaf(seed: int, kind: str) -> Mesh:
     if kind != "pad":  # it leans on its stalk, so one sees some from below
         v = v + np.c_[np.zeros((len(v), 2)), v[:, 0] * turn.uniform(0.12, 0.38)]
         under = np.concatenate([v[:1], v[1 + n:]]) - (0, 0, 0.006)
-        m.add(under, np.c_[np.zeros(n, int), 1 + j, 1 + i], "painted_metal", tuple(1.5 * c for c in colour), solid=False, smooth=True)
-    m.add(v, faces, "painted_metal", colour, solid=False, smooth=True)
+        m.add(under, np.c_[np.zeros(n, int), 1 + j, 1 + i], dress, tuple(1.5 * c for c in colour), solid=False, smooth=True)
+    m.add(v, faces, dress, colour, solid=False, smooth=True)
     return m
+
+
+def _withered(seed: int) -> Mesh:
+    """What is left of the lotus in winter: some forty stalks, red-brown, most of them broken, with their tips in the water. About 2 m wide."""
+    m, turn = Mesh(), np.random.default_rng(60 + seed)
+    n = 38
+    foot = turn.normal(0, 0.85, (n, 2))
+    way, lean = turn.uniform(0, 2 * np.pi, n), turn.uniform(0.25, 1.05, n)
+    out = np.c_[np.cos(way), np.sin(way)]
+    high, whole = turn.uniform(0.12, 0.50, n), turn.random(n) < 0.18
+    bend = np.c_[foot + out * (high * np.tan(lean))[:, None], high]
+    far = turn.uniform(0.25, 0.75, n)
+    tip = np.where(whole[:, None], bend * (1, 1, 1.25), np.c_[bend[:, :2] + (out * np.cos(turn.normal(0, 0.8, n))[:, None] + out[:, ::-1] * (-1, 1) * turn.normal(0, 0.6, n)[:, None]) * far[:, None], turn.uniform(-0.04, 0.10, n)])
+    root = np.c_[foot, np.full(n, -0.10)]
+    for i in range(n):
+        colour = ((0.115, 0.046, 0.030), (0.085, 0.036, 0.025), (0.160, 0.085, 0.052))[int(turn.choice(3, p=(0.5, 0.3, 0.2)))]
+        for a, b in ((root[i], bend[i]), (bend[i], tip[i])):  # seen from both sides, never from below: a narrow roof
+            along = (b - a) / max(np.linalg.norm(b - a), 1e-6)
+            side = np.cross(along, (0, 0, 1.0))
+            side *= 0.0065 / max(np.linalg.norm(side), 1e-6)
+            top = np.cross(side, along)
+            v = np.array([a - side, b - side, b + top, a + top, a + side, b + side])
+            m.add(v, [[0, 1, 2], [0, 2, 3], [3, 2, 5], [3, 5, 4]], "lotus_dry", colour, solid=False)
+    return m
+
+
+def _winter(m: K.Campus, shape: Polygon, water: float) -> None:
+    """From late autumn on: thickets of broken stalks over two thirds of the pond, a few pads that still swim."""
+    turn = np.random.default_rng(8)
+    x0, y0, x1, y1 = shape.bounds
+    inside = lambda q: np.array([p for p in q if shape.contains(Point(p))])
+    crowds = inside(turn.uniform((x0, y0), (x1, y1), (60, 2)))[:22]
+    spots = inside(np.concatenate([c + turn.normal(0, turn.uniform(2.0, 4.5), (9, 2)) for c in crowds]))[:150]
+    for k in range(5):
+        mine = spots[k::5]
+        m.stamp(_withered(k), np.c_[mine, np.full(len(mine), water)], turn.uniform(0, 360, len(mine)), 0.85 + 0.1 * k)
+    pads = inside(turn.uniform((x0, y0), (x1, y1), (70, 2)))
+    for k in range(3):
+        m.stamp(_leaf((0, 3, 9)[k], "pad", "lotus_dry"), np.c_[pads[k::3], np.full(len(pads[k::3]), water + 0.012 + 0.004 * k)], turn.uniform(0, 360, len(pads[k::3])), (0.13, 0.17, 0.11)[k])
 
 
 def _lotus(m: K.Campus, shape: Polygon, water: float) -> None:
@@ -408,7 +448,7 @@ def _lotus(m: K.Campus, shape: Polygon, water: float) -> None:
     stalk = Mesh()
     ring = lambda z: np.array([(0.006 * np.cos(t), 0.006 * np.sin(t), z) for t in np.arange(3) * 2.094])
     i = np.arange(3)
-    stalk.add(np.concatenate([ring(-1.0), ring(0.0)]), np.concatenate([np.c_[i, (i + 1) % 3, (i + 1) % 3 + 3], np.c_[i, (i + 1) % 3 + 3, i + 3]]), "painted_metal", (0.07, 0.10, 0.04), solid=False)
+    stalk.add(np.concatenate([ring(-1.0), ring(0.0)]), np.concatenate([np.c_[i, (i + 1) % 3, (i + 1) % 3 + 3], np.c_[i, (i + 1) % 3 + 3, i + 3]]), "lotus", (0.07, 0.10, 0.04), solid=False)
     m.stamp(stalk, np.c_[stands, high])
     flower = Mesh()
     for tilt, count, long, start in ((0.45, 6, 0.10, 0.0), (0.95, 7, 0.115, 0.4)):
@@ -416,8 +456,8 @@ def _lotus(m: K.Campus, shape: Polygon, water: float) -> None:
             out, side, up = np.array([np.cos(t) * np.sin(tilt), np.sin(t) * np.sin(tilt), np.cos(tilt)]), np.array([-np.sin(t), np.cos(t), 0.0]), np.array([0, 0, 0.012])
             v = np.array([(0, 0, 0), out * 0.5 * long + side * 0.028, out * long + up, out * 0.5 * long - side * 0.028])
             for faces in ([[0, 1, 2], [0, 2, 3]], [[2, 1, 0], [3, 2, 0]]):
-                flower.add(v, faces, "painted_metal", (0.62, 0.30, 0.36), solid=False)
-    flower.lathe((0, 0, 0), [(0.0, 0.0), (0.012, 0.015), (0.020, 0.040), (0.0, 0.042)], "painted_metal", (0.42, 0.36, 0.06), segments=7, solid=False)
+                flower.add(v, faces, "lotus", (0.62, 0.30, 0.36), solid=False)
+    flower.lathe((0, 0, 0), [(0.0, 0.0), (0.012, 0.015), (0.020, 0.040), (0.0, 0.042)], "lotus", (0.42, 0.36, 0.06), segments=7, solid=False)
     some = turn.permutation(len(stands))[:26]
     blooms = np.c_[stands[some] + 0.12, high[some] + turn.uniform(0.10, 0.30, len(some))]
     m.stamp(flower, blooms, turn.uniform(0, 360, len(some)), 1.1)

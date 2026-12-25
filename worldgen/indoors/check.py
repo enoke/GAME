@@ -94,7 +94,7 @@ class Ground:
         first = self.nearest(start)
         if first is None:
             return False
-        cost = 1.0 + 3.0 * np.clip(0.75 - self.gap, 0, 1)  # rather through the middle
+        cost = 1.0 + 3.0 * np.clip(0.75 - self.gap, 0, 1) + 15.0 * (self.gap <= BODY - STEP * 0.3)  # rather through the middle, and a long way round to one where the player just fits
         ids = np.arange(self.nx * self.ny).reshape(self.nx, self.ny)
         rows, cols, data = [], [], []
         for da, db, long in ((1, 0, 1.0), (0, 1, 1.0), (1, 1, 1.4142), (1, -1, 1.4142)):

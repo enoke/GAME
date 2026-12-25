@@ -53,36 +53,38 @@ LISTED = {"明齋": (2, 2.74, False, False, (1,), (), 60, 0.0, 3), "平齋": (2,
           "義齋": (4, 3.3, False, False, (2,), (3, 4), 19, 0.0, 4), "新齋": (4, 3.33, True, True, (1,), (1,), 27, 0.0, 4), "禮齋": (4, 3.32, False, False, (2,), (4,), 60, 0.0, 4), "仁齋": (4, 3.25, False, False, (1,), (1,), 18, 0.0, 3),
           "實齋": (2, 3.06, False, False, (1, 3), (3, 4, 5), 60, 0.0, 0), "碩齋": (2, 3.95, False, False, (1, 4), (1,), 60, 0.0, 5), "學齋": (2, 2.98, True, True, ALL, (), 60, 0.25, 0), "儒齋": (2, 2.98, True, True, ALL, (), 60, 0.0, 0),
           "文齋": (4, 3.38, False, True, (1,), (1,), 17, 0.0, 0), "靜齋": (4, 3.34, False, False, (2,), (1,), 10, 0.0, 0), "慧齋": (4, 3.45, False, False, (1,), (), 60, 0.0, 0)}
-# Seen on the photographs behind the list: laminate, chairs, doors in the washrooms storey by storey, curtains, fronts of the kitchen, floor of the bedrooms, stairs of shelves to the beds, what runs along the ceilings. "wash" is a trough of tiles where the bathrooms are shared.
-_BLUE, _TEAL, _SMOKE, _MESH = ("chair", (0.02, 0.10, 0.42)), ("chair", (0.01, 0.20, 0.17)), ("chair", (0.09, 0.17, 0.26)), ("office_chair", (0.03, 0.035, 0.045))
+# Seen on the photographs behind the list: laminate, chairs, doors in the washrooms storey by storey, curtains, fronts of the kitchen, floor of the bedrooms, stairs of shelves to the beds, what runs along the ceilings, doors of the bedrooms and their frames, panes above them, where the meters hang, showers with grain, where the desks of the 齋K stand. "wash" is a trough of tiles where the bathrooms are shared.
+_BLUE, _TEAL, _SMOKE, _MESH = ("shell_chair", (0.02, 0.10, 0.42)), ("shell_chair", (0.01, 0.20, 0.17)), ("shell_chair", (0.09, 0.17, 0.26)), ("office_chair", (0.03, 0.035, 0.045))
 _SKY, _PINK, _LIME, _CHALK, _MOSS = (0.08, 0.21, 0.48), (0.50, 0.26, 0.25), (0.33, 0.50, 0.08), (0.58, 0.57, 0.52), (0.26, 0.32, 0.20)
 _WARM, _PALE = dict(loft="loft_warm", top=(0.42, 0.215, 0.095)), dict(loft="loft_bed", top=(0.47, 0.37, 0.275))
-SEEN = {"誠齋": dict(_PALE, chairs=(_BLUE, _BLUE, _SMOKE), stalls=(_SKY,), curtain=(0.10, 0.16, 0.24), fronts=(0.58, 0.57, 0.54)),
-        "仁齋": dict(_PALE, chairs=(_TEAL, _BLUE), stalls=(_PINK, _LIME, _CHALK), curtain=(0.05, 0.09, 0.17), fronts=(0.40, 0.38, 0.18)),
-        "新齋": dict(_PALE, steps=True, chairs=(_SMOKE,), stalls=(_CHALK,), curtain=(0.52, 0.46, 0.33), fronts=(0.22, 0.36, 0.33), floor="tiles"),
-        "清齋": dict(_PALE, steps=True, chairs=(_MESH,), stalls=(_CHALK,), curtain=(0.26, 0.25, 0.22), fronts=(0.47, 0.37, 0.275), corridor="panel"),
-        "雅齋": dict(_WARM, chairs=(_TEAL,), stalls=(_MOSS, _CHALK), curtain=(0.14, 0.20, 0.31), fronts=(0.20, 0.03, 0.035)),
-        **dict.fromkeys(("明齋", "平齋"), dict(_WARM, chairs=(_TEAL,), stalls=((0.13, 0.16, 0.20),), curtain=(0.10, 0.15, 0.24), fronts=(0.58, 0.57, 0.52))),
-        "靜齋": dict(_PALE, chairs=(_TEAL,), stalls=((0.40, 0.36, 0.42), _PINK), curtain=(0.52, 0.51, 0.46), fronts=(0.32, 0.07, 0.04)),
-        "善齋": dict(_WARM, chairs=(_MESH,), stalls=(_PINK, (0.22, 0.28, 0.46)), curtain=(0.40, 0.31, 0.19), fronts=(0.58, 0.57, 0.52), floor="vinyl"),
-        "碩齋": dict(_WARM, steps=True, chairs=(_TEAL, _BLUE), stalls=(_SKY,), curtain=(0.24, 0.25, 0.25), fronts=(0.22, 0.02, 0.02)),
-        "儒齋": dict(_WARM, steps=True, chairs=(_TEAL,), stalls=((0.60, 0.27, 0.04),), curtain=(0.50, 0.42, 0.30), fronts=(0.60, 0.58, 0.53)),
-        "文齋": dict(_WARM, runs=("pipes",), steps=True, chairs=(_TEAL,), stalls=((0.28, 0.19, 0.13), (0.36, 0.38, 0.40)), curtain=(0.16, 0.13, 0.13), fronts=(0.38, 0.26, 0.20)),
-        "慧齋": dict(_PALE, steps=True, chairs=(_TEAL, _TEAL, _BLUE), stalls=((0.60, 0.30, 0.25), (0.48, 0.44, 0.40)), curtain=(0.30, 0.29, 0.29), fronts=(0.42, 0.42, 0.42)),
-        "鴻齋": dict(_WARM, runs=("cable_tray",), steps=True, chairs=(_TEAL, _BLUE), stalls=((0.10, 0.18, 0.42),), curtain=(0.09, 0.15, 0.25), fronts=(0.30, 0.20, 0.13)),
-        "義齋": dict(_WARM, runs=("pipes",), chairs=(_SMOKE, _SMOKE, _TEAL), stalls=((0.16, 0.25, 0.48),), curtain=(0.09, 0.16, 0.26), fronts=(0.14, 0.07, 0.05)),
-        "實齋": dict(_PALE, runs=("pipes",), chairs=(_TEAL, _BLUE), stalls=(_PINK, (0.27, 0.23, 0.20)), curtain=(0.12, 0.16, 0.26), fronts=(0.33, 0.34, 0.18)),
-        "禮齋": dict(_WARM, runs=("pipes",), steps=True, chairs=(_BLUE, _TEAL), stalls=((0.14, 0.24, 0.42), (0.24, 0.26, 0.27)), curtain=(0.25, 0.31, 0.39), fronts=(0.17, 0.17, 0.19)),
-        "華齋": dict(_WARM, chairs=(_TEAL, _BLUE), stalls=((0.06, 0.19, 0.50),), curtain=(0.20, 0.29, 0.42), fronts=(0.30, 0.29, 0.28)),
-        "信齋": dict(_WARM, runs=("pipes",), steps=True, chairs=(_BLUE, _TEAL), stalls=((0.05, 0.24, 0.50),), curtain=(0.30, 0.33, 0.30), fronts=(0.32, 0.03, 0.04)),
-        "學齋": dict(_WARM, steps=True, chairs=(_TEAL,), stalls=((0.66, 0.33, 0.05),), curtain=(0.46, 0.42, 0.34), fronts=(0.58, 0.58, 0.56))}
+_CREAM, _JAMB = (0.60, 0.545, 0.44), (0.44, 0.40, 0.31)
+SEEN = {"誠齋": dict(_PALE, door="louvre", chairs=(_BLUE, _BLUE, _SMOKE), stalls=(_SKY,), curtain=(0.10, 0.16, 0.24), fronts=(0.58, 0.57, 0.54)),
+        "仁齋": dict(_PALE, door="louvre", jamb=_JAMB, chairs=(_TEAL, _BLUE), stalls=(_PINK, _LIME, _CHALK), curtain=(0.05, 0.09, 0.17), fronts=(0.40, 0.38, 0.18)),
+        "新齋": dict(_PALE, door="cherry", steps=True, chairs=(_SMOKE,), stalls=(_CHALK,), curtain=(0.52, 0.46, 0.33), fronts=(0.22, 0.36, 0.33), floor="tiles"),
+        "清齋": dict(_PALE, door="cherry", steps=True, chairs=(_MESH,), stalls=(_CHALK,), curtain=(0.26, 0.25, 0.22), fronts=(0.47, 0.37, 0.275), corridor="panel"),
+        "雅齋": dict(_WARM, wall=_CREAM, door="cream", panes=True, chairs=(_TEAL,), stalls=(_MOSS, _CHALK), curtain=(0.14, 0.20, 0.31), fronts=(0.20, 0.03, 0.035)),
+        **dict.fromkeys(("明齋", "平齋"), dict(_WARM, floor="lino", door="cream", jamb=_JAMB, chairs=(_TEAL,), stalls=((0.13, 0.16, 0.20),), curtain=(0.10, 0.15, 0.24), fronts=(0.58, 0.57, 0.52))),
+        "靜齋": dict(_PALE, wall=_CREAM, door="louvre", jamb=_JAMB, panes=True, chairs=(_TEAL,), stalls=((0.40, 0.36, 0.42), _PINK), curtain=(0.52, 0.51, 0.46), fronts=(0.32, 0.07, 0.04)),
+        "善齋": dict(_WARM, door="cream", jamb=_JAMB, chairs=(_MESH,), stalls=(_PINK, (0.22, 0.28, 0.46)), curtain=(0.40, 0.31, 0.19), fronts=(0.58, 0.57, 0.52), floor="lino"),
+        "碩齋": dict(_WARM, door="cream", jamb=_JAMB, steps=True, chairs=(_TEAL, _BLUE), stalls=(_SKY,), curtain=(0.24, 0.25, 0.25), fronts=(0.22, 0.02, 0.02)),
+        "儒齋": dict(_WARM, door="cherry", steps=True, chairs=(_TEAL,), stalls=((0.60, 0.27, 0.04),), curtain=(0.50, 0.42, 0.30), fronts=(0.60, 0.58, 0.53)),
+        "文齋": dict(_WARM, wall=_CREAM, floor="lino", wet="grey_tiles", grain=(0.28, 0.19, 0.13), door="cream", jamb=_JAMB, panes=True, meter="corridor", cram="walls", runs=("old_pipes",), steps=True, chairs=(_TEAL,), stalls=((0.36, 0.38, 0.40),), curtain=(0.16, 0.13, 0.13), fronts=(0.38, 0.26, 0.20)),
+        "慧齋": dict(_PALE, wall=_CREAM, door="louvre", panes=True, meter="dorm", steps=True, chairs=(_TEAL, _TEAL, _BLUE), stalls=((0.60, 0.30, 0.25), (0.48, 0.44, 0.40)), curtain=(0.30, 0.29, 0.29), fronts=(0.42, 0.42, 0.42)),
+        "鴻齋": dict(_WARM, wall=_CREAM, door="cream", jamb=_JAMB, panes=True, meter="dorm", runs=("cable_tray",), steps=True, chairs=(_TEAL, _BLUE), stalls=((0.10, 0.18, 0.42),), curtain=(0.09, 0.15, 0.25), fronts=(0.30, 0.20, 0.13)),
+        "義齋": dict(_WARM, wall=_CREAM, door="blue", meter="dorm", cram="walls", runs=("old_pipes",), chairs=(_SMOKE, _SMOKE, _TEAL), stalls=((0.16, 0.25, 0.48),), curtain=(0.09, 0.16, 0.26), fronts=(0.14, 0.07, 0.05)),
+        "實齋": dict(_PALE, grain=(0.27, 0.23, 0.20), door="louvre", meter="dorm", runs=("old_pipes",), chairs=(_TEAL, _BLUE), stalls=(_PINK,), curtain=(0.12, 0.16, 0.26), fronts=(0.33, 0.34, 0.18)),
+        "禮齋": dict(_WARM, wet="grey_tiles", door="blue", meter="corridor", cram="walls", runs=("old_pipes",), steps=True, chairs=(_BLUE, _TEAL), stalls=((0.14, 0.24, 0.42), (0.24, 0.26, 0.27)), curtain=(0.25, 0.31, 0.39), fronts=(0.17, 0.17, 0.19)),
+        "華齋": dict(_WARM, door="cream", chairs=(_TEAL, _BLUE), stalls=((0.06, 0.19, 0.50),), curtain=(0.20, 0.29, 0.42), fronts=(0.30, 0.29, 0.28)),
+        "信齋": dict(_WARM, wall=_CREAM, door="blue", panes=True, meter="dorm", cram="walls", runs=("old_pipes",), steps=True, chairs=(_BLUE, _TEAL), stalls=((0.05, 0.24, 0.50),), curtain=(0.30, 0.33, 0.30), fronts=(0.32, 0.03, 0.04)),
+        "學齋": dict(_WARM, door="cherry", steps=True, chairs=(_TEAL,), stalls=((0.66, 0.33, 0.05),), curtain=(0.46, 0.42, 0.34), fronts=(0.58, 0.58, 0.56))}
 
 
 def _seen(name: str) -> tuple[dict, dict]:
-    """The style and the looks of a dormitory."""
+    """The style and the looks of a dormitory: plain walls down to a dark skirting, bare ceilings, one floor through all dry rooms."""
     own = dict(SEEN[name.rstrip("ABC")])
-    floor, corridor = own.pop("floor", "terrazzo"), own.pop("corridor", "paint" if "runs" in own else "")
-    return dict(own, seat=own["chairs"][0][1], wash="trough"), {"dorm": dict(floor=floor), "corridor": dict(floor=floor, **({"ceiling": corridor} if corridor else {}))}
+    wall, floor, wet, ceiling = own.pop("wall", (0.615, 0.605, 0.57)), own.pop("floor", "terrazzo"), own.pop("wet", "tiles"), own.pop("corridor", "paint")
+    dry = dict(paint=wall, floor=floor, ceiling="paint", band=False, plain=True)
+    return dict(own, seat=own["chairs"][0][1], wash="trough"), {"dorm": dry, "study": dry, "corridor": dict(dry, ceiling=ceiling), "stairs": dict(paint=wall, band=False), "dining": dict(paint=wall), "laundry": dict(paint=wall), "shower": dict(floor=wet), "toilet": dict(floor=wet)}
 
 
 CENTRES = {"義齋": "宿舍一區服務中心", "禮齋": "宿舍二區服務中心", "雅齋": "宿舍三區服務中心"}
@@ -171,7 +173,8 @@ def plain(name: str, tags: dict, shape, storeys: int, walls: str) -> tuple[str, 
         return "教職員宿舍", "flats" if storeys > 2 or shape.area > 330 else "house", {}
     if walls != "R" or shape.area < 45:
         return name or ("倉庫" if shape.area > 25 else "工具間"), "shed", {}
-    return name or ("辦公室" if shape.area < 400 else "研究室"), "offices" if shape.area < 400 else "science", {}
+    title = name or ("辦公室" if shape.area < 400 else "研究室")
+    return title, "offices" if shape.area < 400 else "science", {"directory": title}
 
 
 def use(name: str, tags: dict) -> tuple[str, str, dict]:
@@ -179,6 +182,9 @@ def use(name: str, tags: dict) -> tuple[str, str, dict]:
     found = USES.get(name)
     if found is None:
         kind = "dormitory" if tags.get("building") == "dormitory" else "teaching"
-        return name or "教職員宿舍", kind, {}
+        return name or "教職員宿舍", kind, ({"directory": name} if name and kind == "teaching" else {})
     kind, own = (found, {}) if isinstance(found, str) else found
-    return LABELS.get(name, name), kind, own
+    title = LABELS.get(name, name)
+    if kind not in ("dormitory", "house", "flats", "parking", "shed", "plant", "booth"):
+        own = dict(own, directory="人文社會學院" if title == "人文社會館" else title)
+    return title, kind, own

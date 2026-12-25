@@ -39,7 +39,7 @@ from ..geo import LocalFrame
 
 
 TREES = {"broadleaf": "闊葉樹（台灣欒樹等）", "alstonia": "黑板樹、小葉欖仁", "araucaria": "南洋杉", "camphor": "樟樹", "laurel": "楠木、青剛櫟", "acacia": "相思樹", "juniper": "龍柏", "hedge": "修剪過的綠籬", "betel": "檳榔", "banyan": "榕樹", "sweetgum": "楓香", "royal_palm": "大王椰子", "bald_cypress": "落羽松", "pine": "松樹", "cedar": "柳杉、檜木",
-         "cherry": "櫻花、梅花", "flame": "鳳凰木", "bamboo": "竹叢", "shrub": "灌木與綠籬"}
+         "cherry": "櫻花、梅花", "flame": "鳳凰木", "bamboo": "竹叢", "shrub": "灌木與綠籬", "bush": "高灌木", "clipped": "修剪成雲片的羅漢松", "poplar": "高瘦的淺色樹幹（白千層等）"}
 
 
 def everything() -> list:

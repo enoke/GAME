@@ -27,12 +27,14 @@ vec2 land_close(vec2 spot) {
 }
 
 // A lawn is cut everywhere alike, but every step another kind of grass has the upper hand, dark leaves of weeds sit between them,
-// thin places dry to straw, and every tuft throws a little shade. Without that it looks like cloth. fine: the fields every nine metres, close: see land_close().
-vec3 land_even(vec3 mood, vec4 fine, vec4 close) {
+// thin places dry to straw, and every tuft throws a little shade. Patches a few metres wide are thick and dark or short and pale.
+// Without that it looks like cloth. fine: the fields every nine metres, close: see land_close().
+vec3 land_even(vec3 mood, vec4 patches, vec4 fine, vec4 close) {
+	vec3 grown = mix(vec3(0.69, 0.76, 0.67), vec3(1.24, 1.25, 0.97), smoothstep(0.15, 0.85, patches.b * 0.4 + patches.r * 0.3 + fine.g * 0.3));
 	float weeds = smoothstep(0.48, 0.68, fine.g * 0.40 + close.r * 0.35 + fine.a * 0.25);
 	float dry = smoothstep(0.52, 0.82, fine.r * 0.45 + close.g * 0.35 + fine.a * 0.20);
 	vec3 kind = mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
-	return mix(vec3(1.0), mood, 0.75) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.79, 1.31, smoothstep(0.10, 0.90, close.a));
+	return grown * mix(vec3(1.0), mood, 0.5) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.68, 1.40, smoothstep(0.10, 0.90, close.a));
 }
 
 // Where a lawn wears thin and the soil shows: in the shade of trees and walls, and in spots here and there. sky: see sky_share().
@@ -65,10 +67,12 @@ float land_split(vec3 spot, vec3 up, float foot, float rough, vec4 fine, inout v
 	float tone = 1.0;
 	if (leaves_of_rock > 0.0) {
 		float at = land_bed_level(spot) / leaves_of_rock + (rough - 0.5) * 0.7 + (fine.r - 0.5) * 1.6;
+		at += 0.7 * sin(0.43 * at) + 0.4 * sin(0.97 * at + 2.0) + 2.4 * sin(0.11 * at + 1.0);  // thick beds and thin ones, or they would look like a net
 		for (int i = 0; i < 2; i++) {
 			float size = i == 0 ? 4.3 : 1.0, level = at / size, number = floor(level), part = level - number;
 			float clear = smoothstep(0.45, 0.12, foot / (leaves_of_rock * size)) * smoothstep(0.97, 0.80, up.y);
-			float gap = smoothstep(0.22, 0.04, part) * step(0.25, fract(number * 0.7549 + fine.g * 0.6));  // not every one is open
+			float along = abs(fract(number * 0.7549 + fine.g * 1.5 + fine.r) - 0.5) * 2.0;
+			float gap = smoothstep(0.22, 0.04, part) * smoothstep(0.45, 0.75, along);  // each is open for some metres only
 			tone *= mix(1.0, (0.78 + 0.44 * fract(sin(number * 12.9898) * 437.585)) * (1.0 - 0.6 * gap), clear);
 			lean += vec3(0.20, 1.0, -0.12) * (smoothstep(0.70, 1.0, part) * 0.45 - gap * 0.5) * clear;
 		}

@@ -7,6 +7,8 @@
 global uniform vec4 air_mist;  // the same for mist that lies on low land: strength, its top above the sea, how softly it ends there
 global uniform vec3 open_light;  // what a white sheet on open ground gives back
 
+const vec3 AIR = vec3(5.8e-6, 13.6e-6, 33.1e-6);  // share of the light that a metre of clean air at the sea scatters
+
 // Metres of air as dense as at the sea, on the way between two heights.
 float _air_path(float from, float to, float away, float scale) {
 	float d = (to - from) / scale;
@@ -37,8 +39,8 @@ vec4 air_between(vec3 eye, vec3 point) {
 	float away = length(way);
 	// The first metres stand in the shade of trees and houses as often as not, and nobody sees haze there but in a fog.
 	away -= 250.0 * (1.0 - exp(-away / 250.0)) * (1.0 - air_state.z);
-	vec3 lost = vec3(5.8e-6, 13.6e-6, 33.1e-6) * _air_path(eye.y, point.y, away, 8000.0)
-			+ mix(vec3(0.8, 1.0, 1.3), vec3(1.0), air_state.z) * air_state.x * _air_path(eye.y, point.y, away, air_state.y);  // smoke is finer than fog
+	vec3 smoke = mix(vec3(0.8, 1.0, 1.3), vec3(1.0), air_state.z) * air_state.x;  // finer than fog
+	vec3 lost = AIR * _air_path(eye.y, point.y, away, 8000.0) + smoke * _air_path(eye.y, point.y, away, air_state.y);
 	vec4 mist = air_misted(eye, point);
 	vec3 through = exp(-lost);
 	vec3 level = vec3(way.x, 0.0, way.z) + 1e-5;
@@ -49,7 +51,9 @@ vec4 air_between(vec3 eye, vec3 point) {
 	if (set > 0.0) {
 		glow = mix(glow, 0.55 * sky_light(normalize(level + vec3(0.0, 0.8 * length(level), 0.0))), set);
 	}
-	glow *= 1.0 - through;
+	// The horizon is the light of some 280 km of air. Over high mountains that is too little for red, so the air itself is less blue than it.
+	vec3 whole = AIR * 283000.0 * exp(-max(eye.y, 0.0) / 8000.0) + smoke * sqrt(1.0e7 * air_state.y) * exp(-max(eye.y, 0.0) / air_state.y);
+	glow *= min((1.0 - through) / (1.0 - exp(-whole)), vec3(1.0));
 	return vec4(mix(mist.rgb, glow, mist.w), 1.0 - dot(through, vec3(0.3, 0.45, 0.25)) * mist.w);
 }
 

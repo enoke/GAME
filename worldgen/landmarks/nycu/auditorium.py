@@ -14,7 +14,7 @@ from ...indoors.house import Volume, whole
 from ..nthu import kit as K
 from . import parts as P
 
-ORANGE, SEAM, PLASTER, TILE, RAW = (0.42, 0.180, 0.018), (0.085, 0.040, 0.016), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
+ORANGE, SEAM, PLASTER, TILE, RAW = (0.46, 0.205, 0.013), (0.085, 0.045, 0.014), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
 SH, PANEL = 3.8, 1.27  # metres per storey, and between two seams of the tiles
 SQUARE = (442.0, -262.0)  # on the road before the steps
 WEST, WING, HALL, STAGE = box(370, -270, 390.9, -222), box(429.5, -252.4, 436.2, -229.4), box(400.5, -256.5, 429.5, -224.5), box(401.0, -224.5, 430.0, -212.5)

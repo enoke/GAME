@@ -10,16 +10,17 @@ const SEEN := {"-fine": 150.0, "-small": 420.0}
 const SHADED := {"-fine": 40.0, "-small": 130.0}
 const PLAIN := {
 	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "doorway": [0.06, 0.0, 0.0], "window": [0.42, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
-	"tiles": [0.4, 0.0, 0.0], "mosaic": [0.4, 0.0, 0.0], "squares": [0.4, 0.0, 0.0], "floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
+	"lotus": [0.45, 0.0, 0.0], "lotus_dry": [0.85, 0.0, 0.0],  # leaves of summer, stalks of winter, see set_month()
+	"tiles": [0.4, 0.0, 0.0], "mosaic": [0.4, 0.0, 0.0], "squares": [0.4, 0.0, 0.0], "cladding": [0.4, 0.0, 0.0], "floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
 }
 ## How much a surface shows of the weather; 0.8 for all others.
-const WORN := {"marble": 0.55, "brick": 0.7, "wood": 0.6, "roof_metal": 0.40, "painted_metal": 0.40, "floodlit": 0.45, "gold": 0.12, "glass": 0.1, "doorway": 0.1, "lamp": 0.0, "grass": 0.0, "bark": 0.3, "rock": 0.6, "office": 0.55, "asphalt": 0.4, "tiles": 0.38, "mosaic": 0.38, "squares": 0.38, "plaster": 0.42, "facade": 0.5, "window": 0.25, "concrete": 0.7}
+const WORN := {"marble": 0.55, "brick": 0.7, "wood": 0.6, "roof_metal": 0.40, "painted_metal": 0.40, "floodlit": 0.45, "gold": 0.12, "glass": 0.1, "doorway": 0.1, "lamp": 0.0, "grass": 0.0, "bark": 0.3, "rock": 0.6, "office": 0.55, "asphalt": 0.4, "tiles": 0.38, "mosaic": 0.38, "squares": 0.38, "cladding": 0.38, "plaster": 0.42, "facade": 0.5, "window": 0.25, "concrete": 0.7}
 ## How much of the light and dark of its picture a surface shows, 1 for all others. Paint covers what is below it.
 const SPOTTY := {"plaster": 0.35, "facade": 0.35, "concrete": 0.75, "roof_metal": 0.6}
 ## Slabs of cut stone: width and height on walls, on floors.
 const SLABS := {"stone": Vector4(1.2, 0.6, 0.6, 0.6)}
-## Tiles on walls, as Taiwan has them: width, height, joint, laid in bond.
-const TILES := {"tiles": Vector4(0.235, 0.068, 0.008, 1.0), "mosaic": Vector4(0.10, 0.10, 0.006, 0.0), "squares": Vector4(0.20, 0.20, 0.014, 0.0)}
+## Tiles on walls, as Taiwan has them: width, height, joint, and how they are laid (see surface.gdshader).
+const TILES := {"tiles": Vector4(0.235, 0.068, 0.008, 1.0), "mosaic": Vector4(0.10, 0.10, 0.006, 0.0), "squares": Vector4(0.20, 0.20, 0.014, 0.0), "cladding": Vector4(0.30, 0.78, 0.026, 2.0)}
 ## Plain surfaces are not perfectly even either: [strength, metres] of the dents.
 const DENTS := {"painted_metal": [0.10, 2.0], "floodlit": [0.10, 2.0], "gold": [0.35, 5.0]}
 
@@ -28,6 +29,8 @@ var _solids := Solids.new()
 var lamps := Lamps.new()
 var _ranged: Array[Dictionary] = []  # nodes that are seen between two distances
 var _thin: Array[Dictionary] = []  # nodes that throw a shadow only close by
+var _seasonal: Array[MeshInstance3D] = []  # lotus in summer and in winter
+var _winter := false
 var _next := 0
 var _zoom := 1.0  # a long lens brings small things nearer
 var triangles := 0
@@ -91,6 +94,7 @@ func take_away(model: Node3D) -> void:
 	lamps.take_away(model)
 	_ranged = _ranged.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
 	_thin = _thin.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
+	_seasonal = _seasonal.filter(func(node: MeshInstance3D) -> bool: return not model.is_ancestor_of(node))
 	model.queue_free()
 
 
@@ -109,6 +113,9 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		var original := node.mesh.surface_get_material(0)
 		node.material_override = _surface(original.resource_name if original != null else "plaster")
+		if node.name.begins_with("lotus"):
+			_seasonal.append(node)
+			node.visible = node.name.begins_with("lotus_dry") == _winter
 		var box := node.mesh.get_aabb()
 		var entry := {"node": node, "until": until, "from": from, "middle": box.get_center()}
 		for kind: String in SEEN:
@@ -214,6 +221,15 @@ static func _tiles() -> Dictionary:
 	for entry: Dictionary in JSON.parse_string(FileAccess.get_file_as_string("res://assets/terrain/materials.json")):
 		sizes[entry.key] = entry.tile
 	return sizes
+
+
+## Counted from midwinter of that half of the world, 0 to 11. Lotus dies back in November and has new leaves in April.
+func set_month(after_winter: int, _latitude: float) -> void:
+	var winter := after_winter < 3 or after_winter > 9
+	if winter != _winter:
+		_winter = winter
+		for node in _seasonal:
+			node.visible = node.name.begins_with("lotus_dry") == winter
 
 
 func set_night(amount: float) -> void:

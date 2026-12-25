@@ -12,6 +12,29 @@ from shapely.geometry import Point, Polygon
 from . import kit as K
 
 
+DUCTS = {"生物科技館": 1.0, "固態電子系統大樓": 0.6}  # laboratories whose roofs lie under pipes, as the aerial photograph shows, and how densely
+
+
+def _ducts(m: K.Campus, room, top: float, heading: float, share: float, dice) -> None:
+    """Wide pale pipes in both directions on low trestles, some of which end in a chimney."""
+    out, side = K.outward(heading), K.rightward(heading)
+    middle = np.array(room.centroid.coords[0])
+    reach = float(np.hypot(*(np.subtract(room.bounds[2:], room.bounds[:2]))))
+    for along, across, step, lift in ((side, out, 2.1, 0.55), (out, side, 5.5, 1.45)):
+        for t in np.arange(-reach / 2, reach / 2, step / share):
+            line = shapely.LineString([middle + across * t - along * reach, middle + across * t + along * reach]).intersection(room)
+            for part in getattr(line, "geoms", [line]):
+                if part.is_empty or part.length < 4.5:
+                    continue
+                s0, s1 = part.length * dice.uniform(0.0, 0.25), part.length * dice.uniform(0.7, 1.0)
+                a, b = (np.array(part.interpolate(s).coords[0]) for s in (s0, s1))
+                z, radius = top + lift + dice.uniform(0.0, 0.35), float(dice.choice([0.13, 0.18, 0.26]))
+                end = top - 0.1 if dice.random() < 0.6 else z + dice.uniform(1.2, 2.4)
+                K.tube(m, [(*a, top - 0.1), (*a, z), (*b, z), (*b, end)], radius, "painted_metal", (0.50, 0.485, 0.44), sides=7)
+                for s in np.arange(1.5, np.hypot(*(b - a)) - 1.0, 4.0):
+                    m.box((*(a + (b - a) / np.hypot(*(b - a)) * s), top), (0.08, 0.08, z - radius - top), "painted_metal", K.STEEL, heading=heading, solid=False)
+
+
 def furnish(m: K.Campus) -> None:
     if m.far or not m.crowns:
         return
@@ -72,3 +95,5 @@ def furnish(m: K.Campus) -> None:
         for _ in range(1 + int(shape.area > 900)):
             if (p := place(1.25 * count, 1.0)) is not None:
                 m.stamp(K.condenser(), [(*(p + side * (1.25 * (k - (count - 1) / 2))), top) for k in range(count)], heading)
+        if share := DUCTS.get(house.name):
+            _ducts(m, room, top, heading, share, dice)

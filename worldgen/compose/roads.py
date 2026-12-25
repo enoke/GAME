@@ -27,12 +27,18 @@ DIVIDED = CROSSED | {"motorway"}
 ISLAND = 0.7  # least width of what divides two carriageways
 
 
+def parked(item: dict) -> np.ndarray:
+    """Whether the map tells of cars that stand on the road, at its left and at its right edge."""
+    tags = item["tags"]
+    return np.array([tags.get(f"parking:{side}", tags.get("parking:both")) == "lane" for side in ("left", "right")])
+
+
 def _style(item: dict, width: float) -> int:
     if item["kind"] == "railway":
         return TRACK
     if item["tags"].get("oneway") == "yes" or item["type"] in ("motorway", "trunk"):
         return ONEWAY if width >= 6 else LANE
-    if item["type"] == "service" and width >= 5.5 and "name" in item["tags"]:
+    if item["type"] == "service" and width >= 5.5 and ("name" in item["tags"] or parked(item).any()):
         return CAMPUS  # wide enough for two cars and with a name: the roads inside of universities, parks and works
     if width >= 11:
         return AVENUE
@@ -60,7 +66,7 @@ def lines(features: list[dict], limit: float) -> list[dict]:
     arms: dict[tuple, list] = defaultdict(list)  # at every node: width and importance of each arm, and a number that is its own
     for item in roads:
         if item["kind"] != "railway":
-            arm = road_width(item), item["type"] in LARGE, abs(item["points"][0][0] * 7.31 + item["points"][-1][1] * 3.17) % 1.0
+            arm = road_width(item), item["type"] in LARGE, _dice(item)[0]
             for i, point in enumerate(item["points"]):
                 arms[_key(point)] += [arm] if i in (0, len(item["points"]) - 1) else [arm, arm]
     result = []
@@ -92,11 +98,18 @@ def lines(features: list[dict], limit: float) -> list[dict]:
     return result
 
 
+def _dice(item: dict, count: int = 1) -> np.ndarray:
+    """Numbers from 0 to 1 that belong to one road in every scene and square."""
+    return np.random.default_rng([int(abs(v) * 10) for v in item.get("spot", item["points"][0][:2])]).random(count)
+
+
 def _stand(item: dict, width: float, run: np.ndarray, away: np.ndarray) -> np.ndarray:
-    """On the roads of a campus cars stand along one edge of a stretch of 64 m, or none do. There is no room for two rows."""
+    """On the roads of a campus cars stand along one edge of a stretch of 64 m, or none do, unless the map tells. There is no room for two rows."""
     stand = np.zeros((len(run), 2), bool)
+    if item["kind"] != "railway" and (told := parked(item)).any():
+        return told & (away > 9)[:, None]
     if item["kind"] != "railway" and _style(item, width) == CAMPUS and width >= 7.5:
-        dice = np.random.default_rng([int(abs(v) * 10) for v in (*item["points"][0][:2], *item["points"][-1][:2])]).random(int(run[-1] / 64) + 1)[(run / 64).astype(int)]
+        dice = _dice(item, int(run[-1] / 64) + 1)[(run / 64).astype(int)]
         stand[:, 0], stand[:, 1] = (dice < 0.26) & (away > 14), (dice > 0.74) & (away > 14)
     return stand
 

@@ -72,7 +72,7 @@ class Outline:
         # Halls of East Asia: timber, tiled roofs with wide eaves, no rows of windows. A temple in Rome is something else.
         self.sacred = not self.ruin and (self.kind in ("shrine", "pagoda") or self.kind == "temple" and self.tags.get("religion") in TIMBER_FAITHS)
         self.carries = 0.0  # the lowest part that rests on this building, such as a dome
-        self.seed = zlib.crc32(repr(item["points"][0]).encode())
+        self.seed = zlib.crc32(repr(item.get("spot", item["points"][0])).encode())
 
 
 def is_sunk(tags: dict) -> bool:

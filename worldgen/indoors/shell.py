@@ -161,10 +161,25 @@ def open_up(m, house: House, since: dict) -> None:
         if len(parts) > first + 1:
             parts[first:] = [tuple(np.concatenate([p[i] for p in parts[first:]]) for i in range(3))]
     house.settle()
+    for door in house.doors:
+        _keep_to_one_part(house, door)
     for space in _spaces(m, house, 0.012):
         carve(m, since, *space)
     for door in house.doors:
         _doorway(m, house, since, door)
+
+
+def _keep_to_one_part(house: House, door: Door) -> None:
+    """Where a door reaches over a gap between two parts of a house, a wall would end in the middle of it: it keeps to the wider part."""
+    a = np.radians(door.heading)
+    out, side = np.array([np.sin(a), np.cos(a)]), np.array([-np.cos(a), np.sin(a)])
+    floor = union_all([v.shape for v in house.volumes if v.base < door.z + 0.5 < v.base + v.sh * v.storeys]).buffer(-house.depth, join_style="mitre")
+    behind = door.place - out * (house.depth + 0.6)
+    line = LineString([behind - side * door.width / 2, behind + side * door.width / 2]).intersection(floor)
+    parts = [q for q in getattr(line, "geoms", [line]) if q.length > 0.5]
+    if len(parts) > 1:
+        ends = np.asarray(max(parts, key=lambda q: q.length).coords)
+        door.place, door.width = door.place + side * ((ends.mean(0) - behind) @ side), float(np.hypot(*(ends[-1] - ends[0]))) - 0.2
 
 
 def _doorway(m, house: House, since: dict, door: Door) -> None:

@@ -98,6 +98,20 @@ def fetch(frame: LocalFrame, half: float) -> list[dict]:
     return read(frame, cache.document("osm", text, download))
 
 
+def spot(lat: float, lon: float) -> list[float]:
+    """Where a thing begins, in hundred thousandths of a degree (about a metre). What is left to chance hangs on it, so a thing looks the same in every scene and square."""
+    return [round(lon * 1e5, 1), round(lat * 1e5, 1)]
+
+
+def mark(frame: LocalFrame, features: list[dict]) -> None:
+    """The same for what landmarks have added to the map in local metres."""
+    bare = [f for f in features if "spot" not in f and len(f["points"])]
+    if bare:
+        lat, lon = frame.to_latlon(*np.array([f["points"][0][:2] for f in bare], float).T)
+        for item, a, b in zip(bare, lat, lon):
+            item["spot"] = [round(v) for v in spot(a, b)]
+
+
 def read(frame: LocalFrame, elements: list[dict]) -> list[dict]:
     """Map elements as features in local metres."""
     features = []
@@ -114,5 +128,5 @@ def read(frame: LocalFrame, elements: list[dict]) -> list[dict]:
             closed = shape == "line" and len(points) > 3 and points[0] == points[-1]
             if closed and kind == "highway" and element["type"] == "way" and tags[kind] not in ("pedestrian", "platform") and tags.get("area") != "yes":
                 closed = False  # a path once around a block of houses, not a square as large as the block
-            features.append({"kind": kind, "type": tags[kind], "shape": "area" if closed else shape, "tags": tags, "points": points, **({"holes": holes} if holes else {})})
+            features.append({"kind": kind, "type": tags[kind], "shape": "area" if closed else shape, "tags": tags, "points": points, "spot": spot(**{k: next(node for node in nodes if node)[k] for k in ("lat", "lon")}), **({"holes": holes} if holes else {})})
     return features

@@ -81,7 +81,7 @@ def merge(mapped: list[dict], surveyed: list[dict], replaced=lambda f: False) ->
         if known or special or item["type"] in OPEN:
             kept.append(item)
         else:
-            levels = number(tags.get("building:levels")) or min(LEVELS.get(item["type"], 3), 1 if area < 45 else 2 + zlib.crc32(repr(item["points"][0]).encode()) % 3)
+            levels = number(tags.get("building:levels")) or min(LEVELS.get(item["type"], 3), 1 if area < 45 else 2 + zlib.crc32(repr(item.get("spot", item["points"][0])).encode()) % 3)
             joined.append({**item, "tags": {**tags, "height": number(tags.get("height")) or levels * STOREY, "survey": "B" if tags.get("building:material") == "brick" else "R"}})
         gone[found[over > 0.4 * areas[found]]] = True
     return kept + [f for f in mapped if f["kind"] == "building:part"], [h for h, away in zip(surveyed, gone) if not away] + joined
@@ -199,7 +199,8 @@ def build(houses: list[dict], height: np.ndarray, grid: Grid, features: list[dic
     tall = np.array([float(h["tags"]["height"]) for h in houses])
     tall = np.clip(tall, 2.2, 250)
     survey = np.array([h["tags"].get("survey", "R") for h in houses])
-    seed = ((np.abs(np.round((middle + grid.origin) * 10)).astype(np.int64) * (73856093, 19349663)).sum(1) % 1000003) / 1000003.0
+    begin = np.array([h.get("spot", at) for h, at in zip(houses, (middle + grid.origin).tolist())])
+    seed = ((np.abs(np.round(begin * 10)).astype(np.int64) * (73856093, 19349663)).sum(1) % 1000003) / 1000003.0
     dice = lambda k: np.modf(seed * (k * 7.13 + 3.7) * 91.7)[0]
     x, y = shapely.get_coordinates(shapes).T
     owner = np.repeat(np.arange(n), shapely.get_num_coordinates(shapes))

@@ -169,7 +169,7 @@ def cut(house: House, level, strip, spec: dict, turn: np.random.Generator, count
                 break
         if chosen is None:
             kind = "storage" if left < 2.7 or strip.depth < 3.0 or left * strip.depth < 9 else "office" if house.kind not in ("house", "flats", "dormitory", "guesthouse") else "storage"
-            chosen = kind, 1.4, left, max(left, 6.0)
+            chosen = (kind, 1.4, left, max(left, 6.0)) if left < 8.0 else (kind, 3.0, 4.8, 6.4)  # not one store as long as the corridor
         kind, low, usual, high = chosen
         if left <= high * 1.15 and (left < usual * 1.6 or left - usual < 2.6):
             end = hi
@@ -226,6 +226,8 @@ def _deep(room, strip, t0: float, t1: float, spec: dict, house: House) -> list:
     if not behind or not before:
         return [room]
     kind = {"dorm": "bath", "guest": "bath", "office": "storage", "bedroom": "bedroom", "bath": "bath", "living": "bedroom", "dining": "storage", "club": "storage"}.get(room.kind, back_room(behind[0].area, spec))
+    if kind == "bath" and behind[0].area > 14:
+        kind = back_room(behind[0].area, spec)
     if room.kind in CLOSED:  # a bath is no way through
         return [Room(whole(room.shape)[0], "bedroom" if house.kind in ("house", "flats") else "storage", beside=room.beside)]
     return [Room(before[0], room.kind, beside=room.beside), Room(behind[0], kind, beside=room.beside)]
@@ -293,7 +295,7 @@ def carve(house: House, levels: list, spec: dict, entries: list) -> None:
                 continue
         else:
             names = spec["open"]
-            kind = names[min(max(level.index - base.index, 0), len(names) - 1)]
+            kind = names.get(level.index - levels[0].index + 1) if isinstance(names, dict) else names[min(max(level.index - base.index, 0), len(names) - 1)]  # by storey, or from the entrance up
             if kind is None:  # a storey of plain rooms
                 continue
             for part in whole(rest, 14.0):

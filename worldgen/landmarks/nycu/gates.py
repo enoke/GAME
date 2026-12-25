@@ -15,7 +15,7 @@ MIDDLE = (300.0, -250.0)  # of the campus, in its metres
 
 
 def guard_house(m: K.Campus, shape: Polygon, ground) -> float:
-    """Dark louvres around a small room. The slab over it tips up towards the arriving cars and comes down to the ground behind."""
+    """Grey louvres around a small room. The slab over it tips up towards the arriving cars and comes down to the ground behind; at the north gate it ends on a long wedge of concrete."""
     side = max(P.faces(shape)[:2], key=lambda f: float(np.hypot(*(f.a - MIDDLE))))  # it starts at the end that looks away from the campus
     floor, foot = P.levels(m, shape, ground)
     m.prism(shape.exterior.coords, foot, floor + 0.18, "concrete", P.PALE)
@@ -30,37 +30,47 @@ def guard_house(m: K.Campus, shape: Polygon, ground) -> float:
     for f in P.faces(room):
         for s in np.linspace(0.05, f.length - 0.05, 1 + round(f.length / 1.6)):
             f.trim(m, s - 0.05, s + 0.05, 0.012, floor + 1.08, floor + 2.9, P.DARK)
-    low, high = floor + 2.95, floor + 4.7
-    under = lambda s: high - (high - low) * (s + 0.8) / (side.length + 1.6)
-    for z in np.arange(0.36, 4.4, 0.36):  # none before the panes, and above the room only as far as the slab leaves room
-        if 1.1 < z < 2.3:
+    low, high, back = floor + 2.95, floor + 4.7, side.length + 0.8
+    if tail := m.open is not None and m.open.name == "北大門":
+        back = 14.8
+        low = float(ground(*side.at(back, -depth / 2))) + 1.3
+    under = lambda s: high - (high - low) * (s + 0.8) / (back + 0.8)
+    for z in np.arange(0.22, 4.4, 0.2):  # none before the panes, and above the room only as far as the slab leaves room
+        if 1.0 < z < 2.3:
             continue
         for f in P.faces(P.shrink(shape, 0.15)):
             along = [(f.at(s) - side.a) @ side.u for s in (0.0, f.length)]
             ends = np.array([0.0, f.length])
             if z > 2.7:  # cut off where the slab comes down
-                reach = (high - floor - z - 0.2) / (high - low) * (side.length + 1.6) - 0.8
+                reach = (high - floor - z - 0.2) / (high - low) * (back + 0.8) - 0.8
                 if min(along) > reach:
                     continue
                 if abs(along[1] - along[0]) > 0.5:
                     stop = np.clip((reach - along[0]) / (along[1] - along[0]), 0, 1) * f.length
                     ends = np.array([0.0, stop]) if along[0] < along[1] else np.array([stop, f.length])
             if np.ptp(ends) > 0.3 and (z > 2.3 or abs(f.heading - end.heading) > 1):  # the door stays free
-                f.box(m, *ends, -0.10, 0.03, floor + z, floor + z + 0.17, "painted_metal", (0.105, 0.110, 0.118), solid=False)
-    back = side.length + 0.8
-    line = [(-0.8, high), (back, low), (back + 2.3, foot), (back + 2.75, foot), (back + 0.28, low + 0.40), (-0.8, high + 0.34)]
-    near, away = ([side.at(s, out, z) for s, z in line] for out in (0.7, -depth - 0.7))
-    k, v = len(line), np.array([*near, *away])
-    skin = [[i, (i + 1) % k, (i + 1) % k + k] for i in range(k)] + [[i, (i + 1) % k + k, i + k] for i in range(k)]
-    caps = [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4]]
-    faces_ = np.array(skin + [[a, c, b] for a, b, c in caps] + [[a + k, b + k, c + k] for a, b, c in caps])
-    volume = np.einsum("ij,ij->i", v[faces_[:, 0]] - v.mean(0), np.cross(v[faces_[:, 1]] - v.mean(0), v[faces_[:, 2]] - v.mean(0))).sum()
-    m.add(v, faces_ if volume > 0 else faces_[:, ::-1], "concrete", (0.37, 0.36, 0.335))
+                f.box(m, *ends, -0.10, 0.03, floor + z, floor + z + 0.12, "painted_metal", (0.165, 0.172, 0.185), solid=False)
+
+    def body(line, caps, wide):
+        """Concrete between two copies of an outline of (s, z), wide metres beyond the long sides of the house."""
+        near, away = ([side.at(s, out, z) for s, z in line] for out in (wide, -depth - wide))
+        k, v = len(line), np.array([*near, *away])
+        skin = [[i, (i + 1) % k, (i + 1) % k + k] for i in range(k)] + [[i, (i + 1) % k + k, i + k] for i in range(k)]
+        faces_ = np.array(skin + [[a, c, b] for a, b, c in caps] + [[a + k, b + k, c + k] for a, b, c in caps])
+        volume = np.einsum("ij,ij->i", v[faces_[:, 0]] - v.mean(0), np.cross(v[faces_[:, 1]] - v.mean(0), v[faces_[:, 2]] - v.mean(0))).sum()
+        m.add(v, faces_ if volume > 0 else faces_[:, ::-1], "concrete", (0.37, 0.36, 0.335))
+
+    if tail:
+        body([(-0.8, high), (back, low), (back, low + 0.42), (-0.8, high + 0.42)], [[0, 1, 2], [0, 2, 3]], 0.7)
+        start = side.length + 0.1
+        body([(start, foot), (back, foot), (back, low + 0.02), (start, under(start) + 0.02)], [[0, 1, 2], [0, 2, 3]], 0.45)
+    else:
+        body([(-0.8, high), (back, low), (back + 2.3, foot), (back + 2.75, foot), (back + 0.28, low + 0.40), (-0.8, high + 0.34)], [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4]], 0.7)
     for out in (-0.38, 0.38 - depth):
         for s in (0.5, side.length - 0.5):
             side.box(m, s - 0.09, s + 0.09, out - 0.09, out + 0.09, floor + 2.86, under(s) + 0.08, "painted_metal", P.STEEL)
         m.beam(side.at(0.38, out, low), side.at(side.length - 0.38, out, low), 0.18, 0.18, "painted_metal", P.STEEL)
-    m.beam(near[0] + (0, 0, 0.05), away[0] + (0, 0, 0.05), 0.08, 0.12, "lamp", (0.80, 0.68, 0.45), solid=False)
+    m.beam(side.at(-0.8, 0.7, high + 0.05), side.at(-0.8, -depth - 0.7, high + 0.05), 0.08, 0.12, "lamp", (0.80, 0.68, 0.45), solid=False)
     if m.open:
         K.paint(m, m.open.name, end.at(end.length * 0.5, 0.23, floor + 2.56), end.heading, 0.25, P.WHITE)
     return high
@@ -117,25 +127,34 @@ def plaque(m: Mesh, a, b, ground) -> None:
         write(m, words, face.at(1.42, 0.0, z + h), face.heading, 0.24, 0.03, "gold", BRONZE, font="latin", align="left")
 
 
-def name_wall(m: Mesh, line, ground, high: float, name: str = "國立陽明交通大學", english: str = "National Yang Ming Chiao Tung University") -> None:
-    """A concrete wall along a curved line, read from its right-hand side. The name stands in the middle."""
+def name_wall(m: Mesh, line, ground, high, name: str = "國立陽明交通大學", english: str = "National Yang Ming Chiao Tung University", middle: float = 0.5, width: float = 12.6, kerb: float = 0.14) -> None:
+    """A concrete wall along a curved line, read from its right-hand side. The name stands at a share of its length, over so many metres.
+
+    high is its height over the middle of the ground, with a level top; or one height for each end, with a straight top between them.
+    """
     line = K.curve(line, 1.1) if len(line) > 3 else np.asarray(line, float)
     z = np.asarray(ground(*line.T), float)
-    top = max(float(z.mean()) + high, float(z.max()) + 0.6)  # level, while the lane climbs beside it
-    normal = K.sideways(line)
-    K.wall_along(m, line + 0.22 * normal, z - 1.0, top, 0.44, "concrete", WALL)
-    K.wall_along(m, line - 0.14 * normal, z - 0.5, z + 0.11, 0.32, "stone", P.GREY)
     run = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
+    if np.ndim(high):
+        crest = np.maximum(np.interp(run, run[[0, -1]], z[[0, -1]] + high), z + 0.6)
+        high = float(np.interp(middle * run[-1], run, crest - z))
+    else:
+        crest = np.full(len(line), max(float(z.mean()) + high, float(z.max()) + 0.6))  # level, while the lane climbs beside it
+    normal = K.sideways(line)
+    K.wall_along(m, line + 0.22 * normal, z - 1.0, crest, 0.44, "concrete", WALL)
+    K.wall_along(m, line - kerb * normal, z - 0.5, z + 0.11, 0.32 if kerb < 0.3 else 0.16, "stone", P.GREY)
 
     def along(s):
         k = int(np.clip(np.searchsorted(run, s, "right") - 1, 0, len(line) - 2))
         face = P.Face(line[k], line[k + 1])
         return face, s - run[k]
 
-    width = min(12.6, run[-1] * 0.83)
+    width = min(width, run[-1] * 0.83)
     size = min(high * (0.37 if english else 0.56), width / max(1, len(name)))
+    centre = run[-1] * middle
+    top = float(np.interp(centre, run, crest))
     for i, letter in enumerate(name):
-        face, x = along(run[-1] / 2 + (i + 0.5 - len(name) / 2) * width / len(name))
+        face, x = along(centre + (i + 0.5 - len(name) / 2) * width / len(name))
         z0 = top - high * (0.54 if english else 0.73)
         write(m, letter, face.at(x, 0.015, z0), face.heading, size, 0.04, colour=(0.085, 0.049, 0.02), font="kai")
         K.paint(m, letter, face.at(x, 0.058, z0), face.heading, size, K.GOLD, "kai")
@@ -145,10 +164,23 @@ def name_wall(m: Mesh, line, ground, high: float, name: str = "國立陽明交�
         scale = min(0.46, high * 0.17 if name else 0.46, width / sizes.sum())
         for c, s in zip(english, np.cumsum(sizes) - (sizes + sizes.sum()) * 0.5):
             if c != " ":
-                face, x = along(run[-1] / 2 + s * scale)
+                face, x = along(centre + s * scale)
                 write(m, c, face.at(x, 0.02, top - high * (0.76 if name else 0.62)), face.heading, scale, 0.028, "gold", K.GOLD, font="latin")
     for s in np.arange(1, run[-1], 2.1):
         face, x = along(s)
         foot = float(np.interp(s, run, z))
-        face.trim(m, x - 0.008, x + 0.008, 0.006, foot, top, P.GREY)
+        face.trim(m, x - 0.008, x + 0.008, 0.006, foot, float(np.interp(s, run, crest)), P.GREY)
         face.box(m, x - 0.125, x + 0.125, 0.07, 0.24, foot + 0.1, foot + 0.14, "lamp", (0.84, 0.49, 0.17), solid=False)
+
+
+def hedges(wall, island, turn: np.random.Generator) -> list[dict]:
+    """A low clipped hedge at the foot of the wall with the name, bushes behind it and a hedge in front of the guard house."""
+    found = []
+    for line, rows in ((K.curve(wall, 0.9), ((-0.8, 0.65),)), (K.curve(island, 0.9), ((-0.35, 0.85), (0.35, 0.85)))):
+        side, ahead = K.sideways(line), np.gradient(line, axis=0)
+        for out, high in rows:
+            found += [{"species": "hedge", "x": float(x), "y": float(y), "height": high, "turn": float(np.arctan2(v, u))} for (x, y), (u, v) in zip(line + side * out, ahead)]
+    line = K.curve(wall, 1.4)
+    for out in (1.3, 2.7, 4.2):
+        found += [{"species": "shrub", "x": float(x), "y": float(y), "height": float(turn.uniform(0.9, 1.7))} for x, y in line + K.sideways(line) * out + turn.uniform(-0.35, 0.35, line.shape)]
+    return found

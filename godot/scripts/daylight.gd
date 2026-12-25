@@ -75,9 +75,10 @@ func _ready() -> void:
 	sun.add_to_group("sun")
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 700.0
-	sun.directional_shadow_split_1 = 0.04
-	sun.directional_shadow_split_2 = 0.13
-	sun.directional_shadow_split_3 = 0.4
+	# Wide first parts: a tree that stands in two of them is drawn twice, which costs more than finer edges are worth.
+	sun.directional_shadow_split_1 = 0.08
+	sun.directional_shadow_split_2 = 0.22
+	sun.directional_shadow_split_3 = 0.5
 	sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	add_child(sun)
 	_read_table()
@@ -385,6 +386,7 @@ func update() -> void:
 	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))
 	if is_inside_tree():
 		get_tree().call_group("night", "set_night", dark)
+		get_tree().call_group("night", "set_month", posmod(month - (1 if latitude >= 0.0 else 7), 12), absf(latitude))
 
 
 ## Light from one direction of the sky, for pictures that ask for every part of it in turn. The same as sky_light() in the shaders, with clouds as an average.

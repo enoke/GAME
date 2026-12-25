@@ -6,9 +6,11 @@ centre may lie anywhere. Outlines run counter-clockwise; for a side a -> b the o
 
 from __future__ import annotations
 
+import json
 import zlib
 from contextlib import contextmanager
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from shapely import STRtree, constrained_delaunay_triangles, union_all
@@ -27,7 +29,7 @@ ORIGIN = (24.7905, 120.9945)
 # Linear reflectance, estimated from daylight photographs.
 WHITE, CREAM, GREY, PALE = (0.62, 0.61, 0.58), (0.52, 0.48, 0.40), (0.30, 0.29, 0.27), (0.44, 0.43, 0.40)
 CONCRETE, DARK, STEEL, STAINLESS = (0.27, 0.26, 0.24), (0.035, 0.036, 0.040), (0.34, 0.345, 0.35), (0.42, 0.425, 0.43)
-PINK, BRICK, TERRACOTTA = (0.300, 0.188, 0.184), (0.34, 0.115, 0.070), (0.36, 0.15, 0.10)
+PINK, BRICK, TERRACOTTA = (0.370, 0.256, 0.250), (0.34, 0.145, 0.078), (0.36, 0.15, 0.10)
 ASPHALT, PAVING, PATH = (0.070, 0.070, 0.073), (0.20, 0.19, 0.17), (0.155, 0.15, 0.14)
 TIMBER, TIMBER_DARK, PLANK = (0.105, 0.048, 0.032), (0.045, 0.027, 0.020), (0.19, 0.115, 0.080)
 PURPLE, NAVY, RED, GOLD = (0.115, 0.018, 0.130), (0.030, 0.045, 0.075), (0.46, 0.022, 0.028), (0.60, 0.40, 0.10)
@@ -39,6 +41,7 @@ CUT = 0.3  # how far the ground stays below a floor
 FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
 COURT = "worldgen:court"  # marks the squares before main doors, see courts.py
 BASE = "worldgen:base"  # tells the height of the ground floor of a house, see cuts()
+DOOR = "worldgen:door"  # tells the house whose door way_in() put here, see cuts()
 
 
 def _whole(shape) -> list[Polygon]:
@@ -62,6 +65,20 @@ def floor(features: list[dict], name: str, shape, asphalt: bool = False) -> None
     for part in _whole(shape):
         features.append({"kind": "highway", "type": "service" if asphalt else "pedestrian", "shape": "area", "points": [[float(v) for v in p[:2]] for p in part.exterior.coords],
                          "tags": {"area": "yes", "surface": "asphalt" if asphalt else "paving_stones", FLOOR: name}})
+
+
+@lru_cache(1)
+def _outlines() -> dict:
+    """Ground plans of the houses that the map draws wrong: after the national survey, whose roofs lie on those of the aerial photograph of 2024."""
+    return json.loads((Path(__file__).parent / "outlines.json").read_text("utf-8"))
+
+
+def redraw(features: list[dict], shift=(0.0, 0.0)) -> None:
+    """Give those houses on the map their true outline and their courts, so that planting, paths and rooms follow it as well."""
+    for f in features:
+        rings = _outlines().get(f["tags"].get("name")) if f["kind"] == "building" and f["shape"] == "area" and len(f["points"]) > 3 else None
+        if rings and Polygon(f["points"]).centroid.distance(Polygon(np.add(rings[0], shift)).centroid) < 25:
+            f["points"], *f["holes"] = [np.add([*ring, ring[0]], shift).tolist() for ring in rings]
 
 
 def glazing(colour) -> tuple:
@@ -97,6 +114,7 @@ class Campus(Mesh):
         self.ways: STRtree | None = None  # roads and paths, so that doors look towards them
         self.built: STRtree | None = None  # outlines of all houses, so that no door opens into a wall
         self.known: tuple | None = None  # outlines of houses whose floors are settled, and their heights
+        self.chosen: dict[str, np.ndarray] = {}  # doors that way_in() found, by the key of the house
 
     @contextmanager
     def house(self, name: str, shape: Polygon, kind: str = "teaching", **spec):
@@ -123,9 +141,14 @@ class Campus(Mesh):
         """Remember where people walk and drive, and where houses stand or will stand."""
         lines = [self.campus(np.asarray(f["points"], float)[:, :2]) for f in features if f["kind"] == "highway" and len(f["points"]) > 1 and FLOOR not in f["tags"] and COURT not in f["tags"]]
         self.ways = STRtree([LineString(p) for p in lines]) if lines else None
-        self.built = STRtree([self.shape(f) for f in features if f["kind"] == "building" and f["type"] != "roof" and f["shape"] == "area" and len(f["points"]) > 3])
+        self.built = STRtree([self.shape(f) for f in features if f["kind"] == "building" and f["type"] != "roof" and f["shape"] == "area" and len(f["points"]) > 3] + self.stands(features))
         settled = [f for f in features if BASE in f["tags"]]
         self.known = (STRtree([self.shape(f) for f in settled]), [f["tags"][BASE] for f in settled])
+        self.chosen = {f["tags"][DOOR]: self.points(f)[0] for f in features if DOOR in f["tags"]}
+
+    def stands(self, features: list[dict]) -> list[Polygon]:
+        """Rows of bicycles below their roofs: no door shall open into them either."""
+        return [self.shape(f) for f in features if f["type"] == "bicycle_parking" and f["shape"] == "area" and len(f["points"]) > 3]
 
     @property
     def footprints(self) -> list[np.ndarray]:
@@ -245,8 +268,8 @@ def lid(m: Mesh, shape, z: float, surface: str, colour, up: bool = True, **optio
         m.add(np.c_[flat, np.full(len(flat), z)], order if up else order[:, ::-1], surface, colour, **options)
 
 
-def carpet(m: Campus, shape, lift: float, surface: str, colour, cell: float = 2.0, **options) -> None:
-    """A thin cover on the terrain with any outline, such as a paved square."""
+def carpet(m: Campus, shape, lift: float, surface: str, colour, cell: float = 2.0, along: float | None = None, **options) -> None:
+    """A thin cover on the terrain with any outline, such as a paved square. Its tiles lie along the axes of the map or along a heading."""
     shape = shape if hasattr(shape, "bounds") else Polygon(shape)
     x0, y0, x1, y1 = shape.bounds
     from shapely import box as boxes, intersection
@@ -263,6 +286,8 @@ def carpet(m: Campus, shape, lift: float, surface: str, colour, cell: float = 2.
                     flat += list(_cut(orient(piece).wkb).reshape(-1, 3, 2))
     if flat:
         flat = np.concatenate(flat)
+        if along is not None:
+            options["uv"] = np.c_[flat @ rightward(along), flat @ outward(along)]
         m.add(np.c_[flat, m.at(*flat.T) + lift], np.arange(len(flat)).reshape(-1, 3), surface, colour, **options)
 
 
@@ -273,8 +298,8 @@ def court(m: Campus, shape: Polygon, heading: float, cell: float, surface: str, 
     reach = int(np.hypot(*(np.subtract(shape.bounds[2:], shape.bounds[:2]))) / cell) + 1
     lines = [Polygon(rect(*(np.array([x, y]) + way * cell * k), *size, heading)) for k in range(-reach, reach + 1) for way, size in ((side, (wide, 2 * reach * cell)), (out, (2 * reach * cell, wide)))]
     grid = union_all(lines).intersection(shape)
-    carpet(m, shape.difference(grid), lift, surface, colour)
-    carpet(m, grid, lift, surface, joint)
+    carpet(m, shape.difference(grid), lift, surface, colour, cell=4.0)
+    carpet(m, grid, lift, surface, joint, cell=4.0)
 
 
 # ---------------------------------------------------------------- paths and railings
@@ -360,9 +385,14 @@ def log_railing(m: Mesh, line: np.ndarray, z: np.ndarray, colour=TIMBER, spacing
 
 # ---------------------------------------------------------------- facades
 
-def _sashes(m: Mesh, a, u, n, depth: float, frame, rows, panes: int) -> None:
-    """The windows of a wall that starts at a and runs along u, n is its outside: (low, high, [(from, to), ...]) for every storey. A wide window has more than one pair of sashes."""
+def _sashes(m: Mesh, a, u, n, depth: float, frame, rows, panes: int, division: int | None = None) -> None:
+    """The windows of a wall that starts at a and runs along u, n is its outside: (low, high, [(from, to), ...]) for every storey. A wide window has more than one pair of sashes.
+
+    division tells the shader how they are divided, else every house has its own: 0 fixed lights above wide sashes, 1 above and below narrow ones, 2 wide sashes alone, 3 fixed lights above narrow ones; 4 to 7 are the same with green glass.
+    """
     first = int(abs(a[0]) * 7 + abs(a[1]) * 13) % 80  # walls beside each other shall not have the same curtains
+    if division is None:
+        division = zlib.crc32(m.open.name.encode()) % 4 if getattr(m, "open", None) is not None else 0
     corners_, cells = [], []
     for i, (z0, z1, spans) in enumerate(rows):
         s0, s1 = np.asarray(spans, float).T
@@ -371,7 +401,7 @@ def _sashes(m: Mesh, a, u, n, depth: float, frame, rows, panes: int) -> None:
         s0, s1, z0, z1 = s0 - 0.015, s1 + 0.015, z0 - 0.015, z1 + 0.015  # no light through the joints
         for s, c, z, v in ((s0, c1 - pairs, z0, i), (s1, c1, z0, i), (s1, c1, z1, i + 1), (s0, c1 - pairs, z1, i + 1)):
             corners_.append(np.c_[a + s[:, None] * u - n * depth, np.full(len(s), z)])
-            cells.append(np.c_[c * 2.8, np.full(len(s), v * 3.3)])
+            cells.append(np.c_[c * 2.8, np.full(len(s), (v + 40 * division) * 3.3)])
     at, uv = (np.concatenate([np.stack(part[k:k + 4], 1) for k in range(0, len(part), 4)]).reshape(-1, width) for part, width in ((corners_, 3), (cells, 2)))
     k = np.arange(0, len(at), 4)
     m.add(at, np.concatenate([np.c_[k, k + 1, k + 2], np.c_[k, k + 2, k + 3]]), "window", frame, uv=uv)
@@ -396,7 +426,7 @@ def lattice(a, b, bay: float, below: Polygon | None = None) -> np.ndarray:
 
 def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wall=WHITE, surface: str = "plaster", glass=FRAME_DARK, bay: float = 3.6, pier: float = 0.6,
            sill: float = 0.95, head: float = 0.45, depth: float = 0.35, corner: float = 0.7, parapet: float = 1.0, panes: int = 1, down: int = 0, ground: str = "", pier_colour=None, blank: bool = False, band=None, band_out: float = 0.0, note: bool = True,
-           split: int = 1, mullion: float = 0.2, ledge: float = 0.06, fins: float = 0.0, fin_wide: float = 0.3, hood: float = 0.0, stripes=(), units: float = 0.0, pipes: bool = True, axes=None) -> None:
+           split: int = 1, mullion: float = 0.2, ledge: float = 0.06, fins: float = 0.0, fin_wide: float = 0.3, hood: float = 0.0, stripes=(), units: float = 0.0, pipes: bool = True, axes=None, lintel=None, division: int | None = None) -> None:
     """One side of a building: glass set back behind real piers and spandrels, so that light and shade fall on it.
 
     base is the floor of the first storey, foot the depth to which the wall reaches. down adds storeys below base for a slope.
@@ -406,6 +436,8 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
     fins and hood are sunshades that stand out so far: upright ones at the piers, level ones over the windows.
     stripes are bands of other tiles, (from, to, colour) in metres above each floor, with a surface of their own if a fourth word names one. units is the share of windows with an air conditioner (0.4 at most).
     With note=False the rooms behind are not told of these windows. axes are the places of the piers, see lattice(), or of every window: (from, to).
+    division is the pattern of the sashes, see _sashes().
+    lintel is a panel over the glass, as deep in the wall as the glass itself: (height, surface, colour). head counts from the glass.
     """
     a, b = np.asarray(a, float)[:2], np.asarray(b, float)[:2]
     length = float(np.hypot(*(b - a)))
@@ -449,11 +481,16 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
     if m.open is not None and note:
         m.open.sides.append(Side(a, b, np.array([(s0, s1, levels[i] + sill_at(i), levels[i + 1] - head) for i in range(storeys + down) for s0, s1 in edge]), depth))
     if glass in FRAMES:
-        _sashes(m, a, u, n, depth, glass, [(z + sill_at(i), z + sh - head, np.array([(corner, length - corner)]) if ground == "open" and i == 0 and not down else edge) for i, z in enumerate(levels[:-1])], panes)
+        _sashes(m, a, u, n, depth, glass, [(z + sill_at(i), z + sh - head, np.array([(corner, length - corner)]) if ground == "open" and i == 0 and not down else edge) for i, z in enumerate(levels[:-1])], panes, division)
     else:
         wide = (len(axes) + 1) * panes * 2.8
         u0, u1 = wide * first_s / length, wide * last_s / length
         face(first_s, last_s, low, top, depth, "office", glass, [(u0, 0), (u1, 0), (u1, (storeys + down) * 3.3), (u0, (storeys + down) * 3.3)])
+    if lintel:
+        for z in levels[1:]:
+            for s0, s1 in bays:
+                face(s0, s1, z - head, z - head + lintel[0], depth - 0.015, lintel[1], lintel[2])
+        head -= lintel[0]  # from here on it is the wall above the opening
     band = band or wall
 
     def spandrel(z0, z1, colour):
@@ -522,7 +559,7 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
             m.lathe((*p, foot - 0.6), [(0.055, 0), (0.055, top + 0.75 - foot)], "plaster", tuple(0.8 * c + 0.04 for c in wall), segments=6, solid=False)
 
 
-def rail(m: Mesh, line, z: float, high: float = 0.32, spacing: float = 4.5, colour=STAINLESS) -> None:
+def rail(m: Mesh, line, z: float, high: float = 0.32, spacing: float = 6.0, colour=STAINLESS) -> None:
     """A low steel rail on the edge of a roof: a round bar on short posts."""
     line = np.asarray(line, float)[:, :2]
     for p, q in zip(line[:-1], line[1:]):
@@ -539,8 +576,8 @@ def water_tank() -> Mesh:
     """The steel water tank that stands on every roof of Taiwan."""
     m = Mesh()
     for x, y in ((-0.4, -0.4), (0.4, -0.4), (0.4, 0.4), (-0.4, 0.4)):
-        m.box((x, y, 0), (0.07, 0.07, 0.5), "painted_metal", STEEL, solid=False)
-    m.lathe((0, 0, 0), [(0.60, 0.42), (0.60, 1.14), (0.63, 1.20), (0.60, 1.26), (0.60, 2.0), (0.0, 2.2)], "painted_metal", (0.50, 0.51, 0.52), segments=9)
+        tube(m, [(x, y, 0.0), (x, y, 0.5)], 0.045, "painted_metal", STEEL, sides=3)  # hundreds of tanks stand there
+    m.lathe((0, 0, 0), [(0.60, 0.42), (0.60, 1.14), (0.63, 1.20), (0.60, 1.26), (0.60, 2.0), (0.0, 2.2)], "painted_metal", (0.50, 0.51, 0.52), segments=8)
     return m
 
 
@@ -602,8 +639,12 @@ def settled(m: Campus, shape: Polygon) -> float | None:
 
 
 def cuts(m: Campus, features: list[dict]) -> list[dict]:
-    """Places where the terrain must not rise above the floors of the houses that were built, and before their doors. The floors are written into the map."""
+    """Places where the terrain must not rise above the floors of the houses that were built, and before their doors.
+
+    The floors are written into the map, and the doors that way_in() chose: on the levelled ground it would choose others."""
     result = []
+    features[:] = [f for f in features if f["tags"].get(DOOR) not in m.chosen]
+    features += [{"kind": "worldgen", "type": "door", "shape": "point", "points": m.scene(place[None]).tolist(), "holes": [], "tags": {DOOR: key}} for key, place in m.chosen.items()]
     for house in m.houses:
         for shape, base in house.grounds:
             if settled(m, shape) is None:
@@ -640,6 +681,9 @@ def way_in(m: Campus, house: House) -> None:
     volume = max((v for v in house.volumes if v.base < low + 1.0), key=lambda v: v.shape.area)
     broad = whole(volume.shape.buffer(-1.0, join_style="mitre").buffer(1.0, join_style="mitre").intersection(volume.shape))  # nobody can stand in a narrow strip at its side
     ring, best = corners(broad[0] if broad else volume.shape), None
+    old = m.chosen.get(house.key)
+    if old is not None and volume.shape.exterior.distance(Point(old)) > 0.4:
+        old = None  # the outline has changed since
     for a, b in zip(ring, np.roll(ring, -1, 0)):
         long = float(np.hypot(*(b - a)))
         if long < 1.6 or volume.shape.exterior.distance(Point((a + b) / 2)) > 0.1:
@@ -650,13 +694,17 @@ def way_in(m: Campus, house: House) -> None:
         score = min(long, 30.0) - 6.0 * abs(m.at(*ahead) - volume.base)
         lane = LineString([p + out * 1.0, p + out * 3.2]).buffer(0.8)
         near = [m.built.geometries[i] for i in m.built.query(lane, predicate="intersects")] if m.built is not None else []
-        if any(v.shape.contains(Point(ahead)) for v in house.volumes if v.base < volume.base + 2.2) or any(q.intersection(volume.shape).area < 0.5 * min(q.area, volume.shape.area) for q in near):
-            score -= 1000.0  # it would open into a wall
+        near += [v.shape for other in m.houses if other is not house for v in other.volumes if v.base < volume.base + 2.5 and v.shape.intersects(lane)]
+        shut = any(v.shape.contains(Point(ahead)) for v in house.volumes if v.base < volume.base + 2.2) or any(q.intersection(volume.shape).area < 0.8 * min(q.area, volume.shape.area) for q in near)
         if m.ways is not None:
             score -= 0.6 * min(40.0, m.ways.query_nearest(Point(ahead), return_distance=True, all_matches=False)[1][0])
+        if old is not None:
+            score = -float(np.hypot(*(p - old)))
+        score -= 1000.0 * shut  # it would open into a wall
         if best is None or score > best[0]:
             best = score, p, long
     if best is not None:
+        m.chosen[house.key] = best[1]
         area = sum(v.shape.area * v.storeys for v in house.volumes)
         if area > 2500 and best[2] > 9.0:
             entrance(m, volume.shape, *best[1], volume.base, volume.sh, 5.0, 3.0, min(volume.sh - 0.3, 3.0), PALE)
@@ -912,8 +960,8 @@ def solar(m: Mesh, x: float, y: float, w: float, d: float, heading: float, z: fl
             m.quad((*(p + u * left), z + 0.35), (*(p + u * right), z + 0.35), (*(q + u * right), z + 0.35 + 0.16 * deep), (*(q + u * left), z + 0.35 + 0.16 * deep), "glass", SOLAR, solid=False)
 
 
-def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = 0.34, landing: float = 1.4, cheeks: bool = True) -> float:
-    """Steps down from the front of a door at (x, y), facing heading as a compass direction, until they reach the ground. Returns their length.
+def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = 0.34, landing: float = 1.4, cheeks: bool | tuple = True) -> float:
+    """Steps down from the front of a door at (x, y), facing heading as a compass direction, until they reach the ground. Returns their length. cheeks are the walls beside them, with a surface and colour of their own if two words name them.
 
     The player glides over slopes but hangs on edges, so a ramp hidden inside the steps carries the feet.
     """
@@ -933,7 +981,7 @@ def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: flo
         wall_along(m, line[1:], low, np.array([top - 0.01, top - 0.16 * count - 0.17]), width - 0.02, surface, colour)
     if cheeks:
         for s in (-1, 1):
-            wall_along(m, line + side * s * (width / 2 + 0.15), low, np.array([top + 0.25, top + 0.25, top - 0.16 * count + 0.25]), 0.3, surface, colour)
+            wall_along(m, line + side * s * (width / 2 + 0.15), low, np.array([top + 0.25, top + 0.25, top - 0.16 * count + 0.25]), 0.3, *(cheeks if isinstance(cheeks, tuple) else (surface, colour)))
     if count > 2:  # steel handrails, one more in the middle of wide steps
         begin, end = c + out * (landing - 0.25), c + out * (deep + 0.15)
         for t in (-width / 2 + 0.12, width / 2 - 0.12) if width < 7.5 else (-width / 2 + 0.12, 0.0, width / 2 - 0.12):
@@ -1049,7 +1097,7 @@ def board(m: Mesh, x: float, y: float, z: float, heading: float, width: float, h
     share = height * 0.9 / len(lines)
     for k, words in enumerate(lines):
         words, scale = words if isinstance(words, tuple) else (words, 1.0)
-        tall = (size or share * 0.72) * scale
+        tall = min((size or share * 0.72) * scale, 0.92 * width / max(sum(1.0 if ord(c) > 255 else 0.56 for c in words), 1.0))  # no letter beyond the edge
         paint(m, words, (*face, z + legs + height * 0.95 - share * (k + 1) + (share - tall) / 2), heading, tall, ink, font)
 
 

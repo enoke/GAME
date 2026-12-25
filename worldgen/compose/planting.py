@@ -87,7 +87,7 @@ SPECIES = ((r"podocarpus|羅漢松", "clipped"), (r"ficus|榕", "banyan"), (r"al
 CONIFER = {"taiwan": "cedar", "japan": "cedar", "mediterranean": "stone_pine"}  # what "needleleaved" on the map means there, elsewhere it is a fir
 NEEDLES = ("cedar", "pine", "fir", "hemlock", "snag", "larch", "stone_pine", "column_cypress", "juniper", "bald_cypress", "araucaria", "creeper")
 # How the leaves of a kind differ from the mean of its picture: hue (above 0 yellower, below bluer) and brightness, and how much single trees differ.
-TONES = {"camphor": (-0.14, -0.27, 1.0), "banyan": (-0.24, -0.30, 0.8), "laurel": (-0.20, -0.22, 1.2), "acacia": (0.02, -0.16, 0.8), "bamboo": (0.14, 0.05, 1.0), "broadleaf": (-0.02, -0.06, 1.8), "bush": (-0.03, -0.10, 1.6),
+TONES = {"camphor": (-0.14, -0.27, 1.0), "sweetgum": (-0.05, -0.16, 1.2), "banyan": (-0.24, -0.30, 0.8), "laurel": (-0.20, -0.22, 1.2), "acacia": (0.02, -0.16, 0.8), "bamboo": (0.14, 0.05, 1.0), "broadleaf": (-0.02, -0.06, 1.8), "bush": (-0.03, -0.10, 1.6),
          "stone_pine": (-0.06, -0.10, 1.0), "column_cypress": (-0.16, -0.20, 0.7), "flame": (0.08, 0.05, 1.0), "birch": (0.04, -0.12, 1.5), "cherry": (0.02, -0.04, 1.2), "linden": (0.10, 0.04, 1.2), "cedar": (-0.08, -0.08, 1.0), "pine": (0.02, 0.04, 1.2), "alstonia": (-0.02, -0.08, 0.9), "araucaria": (-0.12, -0.20, 0.7), "juniper": (-0.16, -0.22, 0.8), "creeper": (0.10, -0.16, 1.2), "clipped": (-0.10, -0.22, 0.6)}
 
 
@@ -583,6 +583,7 @@ def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray
     # On a slope the neighbours below leave the light to a tree, so its crown reaches further down.
     crowd = _closed_in(x, y, np.array([KINDS[n].width for n in NAMES])[kind] * tall, grid.half) * (1 - np.clip(0.8 * at(slope, x, y), 0, 0.6))
     crowd[np.isin(kind, [NAMES.index(n) for n in ("column_cypress", "juniper", "clipped")])] *= 0.3  # these stay green down to the ground
+    crowd[len(x) - len(court):] = 0.8  # between walls a tree has leaves only where it reaches the light
     tall = np.clip(tall, 0.4, TALLEST)
     return {"x": x, "y": y, "z": sample(height, grid, x, y), "kind": kind, "height": tall, "turn": turn, "hue": hue, "light": light, "crowd": crowd}
 

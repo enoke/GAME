@@ -39,7 +39,7 @@ def _code() -> str:
 def _signature(house: House, level, windows: Windows) -> bytes:
     """Equal for storeys whose insides are the same."""
     spec = house.spec
-    rows = [str(round(level.high, 3)), repr([zone for zone in spec["_zones"] if zone["level"] == level.index]), repr(spec["_looks"].get(level.index)), str(level.index % 3 if any(r.kind in OWN for r in level.rooms) else 0)]
+    rows = [str(round(level.high, 3)), repr([zone for zone in spec["_zones"] if zone["level"] == level.index]), repr(spec["_looks"].get(level.index)), repr(spec.get("skylights")) if level is house.levels[-1] else "", str(level.index % 3 if any(r.kind in OWN for r in level.rooms) else 0)]
     for r in level.rooms:
         s = r.shaft
         ends = (level.index == s.low, level.index < s.high) if s is not None else ()

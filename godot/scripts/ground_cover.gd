@@ -84,7 +84,7 @@ func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: flo
 	var keys := materials.map(func(entry: Dictionary) -> String: return entry.key)
 	_rock = keys.find("rock")
 	_add("res://shaders/stones.gdshader", GRASS_SIDE, _pebbles(), 60.0)
-	_layers[-1].steps = [12.0, 32.0]
+	_layers[-1].steps = [7.0, 24.0]
 	_layers[-1].rocky = true
 	var plates := _add("res://shaders/stones.gdshader", PLATE_SIDE, _plates(), 24.0)
 	plates.set_shader_parameter("plates", float(PLATES))
@@ -374,7 +374,7 @@ static func _rosettes() -> Array:
 
 static func _pebbles() -> Array:
 	if not _meshes.has("pebbles"):
-		_meshes.pebbles = [_stones(STONES, 14, 8, 9), _stones(STONES, 8, 4, 9), _stones(FAR_STONES, 5, 3, 9)]
+		_meshes.pebbles = [_stones(STONES, 10, 5, 9), _stones(STONES, 6, 3, 9), _stones(FAR_STONES, 5, 3, 9)]
 	return _meshes.pebbles
 
 
