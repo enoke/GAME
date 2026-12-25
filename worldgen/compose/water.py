@@ -325,6 +325,7 @@ def apply(local: Local, height: np.ndarray, grid: Grid, sea: np.ndarray | None =
         wet |= sea
     if local.falls:
         height = waterfalls.clear(height, grid, local.falls, shapely.union_all(local.wide) if local.wide else None)
+        height = waterfalls.blunt(height, grid, local.falls)
     return height.astype(np.float32), level, wet
 
 

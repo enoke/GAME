@@ -58,6 +58,9 @@ float land_beds(vec3 spot) {
 	return tanh(1.3 * sin(0.19 * at) + sin(0.47 * at + 1.3) + 0.7 * sin(0.83 * at + 2.1));
 }
 
+// Leaves of dwarf bamboo in the sun are lighter and yellower than the satellite tells, which looks down into the shade between them as well.
+const vec3 CANE_LEAF = vec3(1.50, 1.30, 0.95);
+
 // How much of the green on rock is left high above the last trees, where wind and frost keep it bare. bamboo_from: see ground_cover.gd.
 float land_sheltered(float height, float bamboo_from) {
 	return 1.0 - 0.8 * smoothstep(bamboo_from + 800.0, bamboo_from + 1400.0, height);

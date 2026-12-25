@@ -142,3 +142,12 @@ def test_a_landmark_can_tell_where_the_ledge_is():
     middle = after[:, 128]
     row = lambda y: int(round(float(GRID.index(np.array([0.0]), np.array([y]))[0][0])))
     assert middle[row(-12)] > fall["top"] - 4 and middle[row(-24)] < fall["foot"] + 2
+
+
+def test_no_needle_is_left_at_a_waterfall():
+    grid = Grid(101, 2.0)
+    height = np.where(grid.x()[None, :] > 40, 50.0, 0.0).repeat(101, 0).astype(np.float32)
+    height[50, 68] = 50.0  # one cell before the wall
+    fall = {"x": 0.0, "y": 0.0, "width": 10.0, "radius": 80.0, "lip": [0.0, 0.0]}
+    done = falls.blunt(height, grid, [fall])
+    assert done[50, 68] < 2 and (done[:, 72:] == height[:, 72:]).all()

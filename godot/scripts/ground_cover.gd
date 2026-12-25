@@ -9,7 +9,8 @@ const PLANT_SIDE := 32.0
 const TUFTS := 1400
 const CARDS := 4000
 const PLANTS := 1600
-const STONES := 220
+const STONES := 600
+const FAR_STONES := 200  # the first of them reach further than thirty metres
 const FROND_PLANTS := 320
 const CRAG_SIDE := 48.0
 const CRAGS := 420
@@ -349,7 +350,7 @@ static func _rosettes() -> Array:
 
 static func _pebbles() -> Array:
 	if not _meshes.has("pebbles"):
-		_meshes.pebbles = [_stones(STONES, 14, 8, 9), _stones(STONES, 8, 4, 9), _stones(STONES, 5, 3, 9)]
+		_meshes.pebbles = [_stones(STONES, 14, 8, 9), _stones(STONES, 8, 4, 9), _stones(FAR_STONES, 5, 3, 9)]
 	return _meshes.pebbles
 
 
@@ -361,6 +362,7 @@ static func _blocks() -> Array:
 
 
 ## Six shapes, over and over. faces: how many cuts. ledge: broad blocks with a front, a flat top and an undercut foot, open at the back.
+## Of loose stones shapes 0 to 5 are worn round, 6 to 11 are slabs as frost breaks them.
 static func _stones(count: int, around: int, rings: int, faces: int, ledge := false) -> ArrayMesh:
 	var ball := SphereMesh.new()
 	ball.radius = 0.5
@@ -376,20 +378,24 @@ static func _stones(count: int, around: int, rings: int, faces: int, ledge := fa
 	var numbers := PackedVector2Array()
 	var shapes: Array[PackedVector3Array] = []  # corners of six stones, three for each face
 	var skins: Array[PackedVector3Array] = []  # and which way they look
-	for i in 6:
+	for i in (6 if ledge else 12):
 		# Cut flat faces into the ball, which makes it look broken instead of worn.
 		var cuts: Array[Plane] = []
+		var slab := i > 5
+		if slab:
+			for way: Vector3 in [Vector3(0, 1, 0), Vector3(0, -1, 0), Vector3(1, 0, 0), Vector3(-0.5, 0, 0.87), Vector3(-0.5, 0, -0.87), Vector3(0.3, 0, 0.95)]:
+				cuts.append(Plane((way + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.16).normalized(), dice.randf_range(0.16, 0.32)))
 		if ledge:
 			for way: Vector3 in [Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(0, -1, 0.5), Vector3(1, 0, 0.2), Vector3(-1, 0, 0.2)]:
 				cuts.append(Plane((way + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.12).normalized(), dice.randf_range(0.24, 0.34)))
-		for k in faces:
+		for k in (3 if slab else faces):
 			cuts.append(Plane(Vector3(dice.randfn(), dice.randfn(), dice.randfn()).normalized(), dice.randf_range(0.27, 0.42)))
 		var cut_ball := round_points.duplicate()
 		for k in cut_ball.size():
 			for cut in cuts:
 				var over := cut.distance_to(cut_ball[k])
 				if over > 0.0:
-					cut_ball[k] -= cut.normal * over * (1.0 if ledge else 0.85)  # water and frost have rounded the faces of loose stones
+					cut_ball[k] -= cut.normal * over * (1.0 if ledge or slab else 0.85)  # water and frost have rounded the faces of loose stones
 		var shape := PackedVector3Array()
 		var corners := {}  # which way all faces at a corner look together
 		for k in range(0, round_order.size(), 3):
@@ -408,15 +414,16 @@ static func _stones(count: int, around: int, rings: int, faces: int, ledge := fa
 			var first := k - k % 3
 			var normal := (shape[first + 2] - shape[first]).cross(shape[first + 1] - shape[first]).normalized()
 			var corner: Vector3 = corners[shape[k].snappedf(0.001)]
-			skin.append(normal.lerp(corner.normalized(), 0.35 if ledge else 0.75).normalized())  # worn edges, not sharp ones
+			skin.append(normal.lerp(corner.normalized(), 0.35 if ledge else 0.12 if slab else 0.75).normalized())  # worn edges, not sharp ones
 		shapes.append(shape)
 		skins.append(skin)
 	for stone in count:
-		points.append_array(shapes[stone % 6])
-		normals.append_array(skins[stone % 6])
+		var shape := stone % 6 + (6 if not ledge and (stone >= FAR_STONES or stone % 12 > 5) else 0)
+		points.append_array(shapes[shape])
+		normals.append_array(skins[shape])
 		var number := PackedVector2Array()
-		number.resize(shapes[stone % 6].size())
-		number.fill(Vector2(stone, stone % 6))
+		number.resize(shapes[shape].size())
+		number.fill(Vector2(stone, shape))
 		numbers.append_array(number)
 	var order := PackedInt32Array(range(points.size()))
 	return _pack(points, PackedVector2Array(), numbers, normals, order)

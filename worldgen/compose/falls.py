@@ -218,6 +218,26 @@ def clear(height: np.ndarray, grid: Grid, falls: list[dict], wide=None) -> np.nd
     return height
 
 
+def blunt(height: np.ndarray, grid: Grid, falls: list[dict]) -> np.ndarray:
+    """Where a wall has been cut, a single cell may be left standing at its corner like a needle. The ledge under the water stays as it is."""
+    if not falls:
+        return height
+    gx, gy = np.meshgrid(grid.x(), grid.y())
+    near = np.zeros(height.shape, bool)
+    for fall in falls:
+        lip = fall.get("lip", (fall["x"], fall["y"]))
+        near |= np.hypot(gx - fall["x"], gy - fall["y"]) < fall["radius"]
+        near &= np.hypot(gx - lip[0], gy - lip[1]) > fall["width"] / 2 + 6
+    if not near.any():
+        return height
+    rows, cols = (slice(max(int(v.min()) - 1, 0), int(v.max()) + 2) for v in np.nonzero(near))
+    part = height[rows, cols]
+    lone = part - ndimage.median_filter(part, 3)
+    height = height.copy()
+    height[rows, cols] = part - np.where(near[rows, cols], np.maximum(lone - 1.5, 0), 0).astype(height.dtype)
+    return height
+
+
 def bare(share: np.ndarray, height: np.ndarray, grid: Grid, falls: list[dict]) -> None:
     """Falling water and its spray leave no soil on the walls beside it. Changes the shares of the materials in place."""
     for fall in falls:

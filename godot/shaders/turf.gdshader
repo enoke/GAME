@@ -103,7 +103,7 @@ void vertex() {
 		VERTEX = at;
 		extent = vec2(wide, tall * left);
 		skyward = normalize(land.xyz + (lean * 0.30 + across * UV2.y * 0.35) * smoothstep(40.0, 6.0, away) * (1.0 - mown));
-		ground = land_growth(spot, material, land.xyz) * mix(1.0, 0.85 + 0.3 * hash(spot * 7.0), (1.0 - mown) * (layer == BAMBOO ? 0.4 : 1.0));
+		ground = land_growth(spot, material, land.xyz) * mix(1.0, 0.85 + 0.3 * hash(spot * 7.0), (1.0 - mown) * (layer == BAMBOO ? 0.4 : 1.0)) * (layer == BAMBOO ? CANE_LEAF : vec3(1.0));
 		if (!whole) {
 			UV.x = (UV.x + step(0.5, hash(spot * 17.0))) * 0.5;
 		}

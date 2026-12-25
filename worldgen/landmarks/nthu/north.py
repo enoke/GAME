@@ -53,62 +53,75 @@ def _blades(m: K.Campus, hall: Polygon, top: float) -> None:
 
 
 def library(m: K.Campus, shape: Polygon) -> None:
-    """旺宏館, the 學習資源中心: a curved house of brick in front, a white one with galleries of concrete at its ends behind, and glass between them."""
-    brick, grey = (0.30, 0.235, 0.175), (0.30, 0.285, 0.255)
-    base, sh = _floor(m, shape), 4.2
+    """旺宏館, the 學習資源中心: a curved house of brick in front, a white one with open galleries behind, and glass between them."""
+    brick = (0.30, 0.235, 0.175)
+    base = _floor(m, shape)
     oval = Polygon(K.circle(0, 0, 1, 72))
     oval = translate(scale(oval, 25.0, 17.0, origin=(0, 0)), 17.0, 525.5)
-    a, b, c, d = np.array([-43.0, 552]), np.array([-17.0, 533]), np.array([48.0, 548]), np.array([65.0, 572])  # the ends of the white house towards the road and towards the lawn
-    white = Polygon([(7, 614), a, b, (3.5, 559), (24, 562), c, d])
+    white = Polygon([(7, 614), (-43, 552), (-17, 533), (3.5, 559), (24, 562), (51, 553), (65, 572)])
     hall = shape.union(oval).difference(white).difference(oval).buffer(-0.3).buffer(0.3)
     hall = max(getattr(hall, "geoms", [hall]), key=lambda p: p.area)
-    _auditorium(m, oval, base, sh, brick)
+    # The oval: brick with long bands of windows, glass at the foot of its western end and a white balcony under the roof.
+    ring = K.corners(oval, 0.02)
+    m_top = base + 4 * 4.2
+    K.rooms(m, oval, base, 4, 4.2)
+    plain = dict(wall=brick, surface="tiles", ledge=0.0, pipes=False, corner=0.05, bay=9.0, parapet=0.0)
+    for k, (a, b) in enumerate(zip(ring, np.roll(ring, -1, 0))):
+        x, y = (a + b) / 2
+        south = y < 519
+        K.facade(m, a, b, base, m.at(x, y) - 1.0, 1, 4.2, **plain, ground="glass", head=0.5, depth=0.5, blank=not (south and x < 12))
+        K.facade(m, a, b, base + 4.2, base + 4.2, 2, 4.2, **plain, sill=1.4, head=1.3, depth=0.4, blank=not (south and k % 12 != 5))
+        K.facade(m, a, b, base + 12.6, base + 12.6, 1, 4.2, **{**plain, "wall": CLEAN if (high := south and 6 < x < 36) else brick, "surface": "plaster" if high else "tiles"}, sill=1.1, head=0.6, depth=1.0, blank=not high)
+    K.lid(m, oval, m_top, "concrete", (0.12, 0.115, 0.11))
+    K.rim(m, oval, m_top, m_top + 0.9, 0.4, "tiles", brick)
     _outer_stair(m, oval, base, brick)
-    _, top = K.block(m, hall, 4, sh, base=base, wall=K.DARK, surface="painted_metal", glass=K.FRAME_DARK, bay=2.8, pier=0.12, sill=0.12, head=0.10, depth=0.12, corner=0.12, parapet=0.2, cover="glass", roof=(0.045, 0.05, 0.055))
+    # The roof over the auditorium leans back and up to the glass.
+    sheet = np.array([(2, 515.5), (31, 518), (33.5, 541), (-2, 539)])
+    low, high = m_top + 0.9, m_top + 5.4
+    z = np.array([low, low, high, high])
+    m.quad(*np.c_[sheet, z], "roof_metal", (0.60, 0.60, 0.60))
+    for i in range(4):
+        j = (i + 1) % 4
+        m.quad((*sheet[i], m_top), (*sheet[j], m_top), (*sheet[j], z[j]), (*sheet[i], z[i]), "glass" if i == 2 else "painted_metal", K.DARK if i == 2 else ASH)
+    for x, y in ((-3.5, 512.5), (1.5, 509.6), (31, 509.3), (37, 512.4)):  # slanted legs under the curve
+        m.beam((x, y, m.at(x, y) - 0.5), (x + (2.0 if x < 17 else -2.0), y + 3.2, base + 4.4), 0.8, 0.8, "plaster", K.WHITE)
+    _, top = K.block(m, hall, 4, 4.2, base=base, wall=K.DARK, surface="painted_metal", glass=K.FRAME_DARK, bay=2.8, pier=0.12, sill=0.12, head=0.10, depth=0.12, corner=0.12, parapet=0.2, cover="glass", roof=(0.045, 0.05, 0.055))
     if not m.far:
         _blades(m, hall, top)
-    K.entrance(m, hall, -6.2, 540.0, base, sh, 3.4, 2.4, 3.2, K.DARK, "painted_metal", sign="旺宏館", ink=(0.62, 0.62, 0.60))
-    # The white house stands on round columns at both ends. Its lower storeys are glass there.
-    ends = [(p, q, (q - p) / np.hypot(*(q - p)), K.outward(K.compass(p, q))) for p, q in ((a, b), (c, d))]
-    lower = white
-    for (p, q, _, out), back in zip(ends, (7.0, 5.0)):
-        lower = _half(lower, p - out * back, q - out * back)
-    K.block(m, lower, 2, sh, base=base, wall=ASH, bay=2.8, pier=0.14, sill=0.2, head=0.2, depth=0.2, corner=0.4, parapet=0.0)
-    K.lid(m, white.difference(lower), base + 8.38, "wood", K.PLANK, up=False)
-    floor = base + 2 * sh
-    for (p, _, u, out), places in zip(ends, ((3.0, 10.7, 18.4, 26.1, 30.6), (4.0, 12.0, 20.0, 27.5))):
-        for s in places:
-            x, y = p + u * s - out * 1.6
-            m.lathe((x, y, m.at(x, y) - 0.8), [(0.62, 0), (0.62, floor - m.at(x, y) + 0.8)], "concrete", (0.42, 0.41, 0.385), segments=20)
-    # Three storeys of galleries are cut out of each end, two metres deep. Beside them small windows look towards the road and long ribbons towards the lawn.
-    at = lambda end, s, t: ends[end][0] + ends[end][2] * s + ends[end][3] * t
-    cuts = ((0, 13.0, 40.0), (1, -9.0, 12.9))
-    upper = white
-    for end, s0, s1 in cuts:
-        upper = upper.difference(Polygon([at(end, s0, -2.0), at(end, s1, -2.0), at(end, s1, 3.0), at(end, s0, 3.0)]))
-    glass = dict(surface="painted_metal", wall=K.DARK, bay=1.8, pier=0.10, sill=0.12, head=0.45, depth=0.12, corner=0.12)
-    look = dict(wall=CLEAN, surface="painted_metal", bay=9.0, pier=3.4, sill=1.4, head=1.2, depth=0.4, pipes=False)
-    road, lawn, side, inner = at(0, 6.0, 0), at(1, 20.0, 0), (d + (7.0, 614.0)) / 2, [(at(0, 20.0, -2.0), glass), (at(1, 6.0, -2.0), glass)]
-    ribbon = lambda *axes: dict(axes=list(axes), sill=1.25, head=1.65)
-    K.block(m, white, 1, sh, base=floor, foot=floor - 0.35, blank=(road, lawn), parapet=0.0, **look)
-    K.block(m, white, 1, sh, base=floor + sh, foot=floor + sh, parapet=0.0, sides=((road, ribbon((0.4, 26.0))), (lawn, ribbon((4.6, 23.2))), (side, ribbon((18.5, 47.0), (52.5, 65.0)))), **look)
-    small = lambda *places: dict(axes=[(s, s + 0.8) for s in places], sill=1.7, head=1.4)
-    K.block(m, upper, 1, sh, base=floor + 2 * sh, foot=floor + 2 * sh, parapet=0.0, sides=((road, small(2.4, 9.6)), (lawn, dict(axes=[(10.1, 16.2)], sill=0.8, head=0.9, depth=0.8)), (side, dict(axes=[(0.3, 3.6), (18.5, 47.0), (52.5, 65.0)], sill=0.8, head=0.9, depth=0.8)), *inner), **look)
-    _, top = K.block(m, upper, 2, sh, base=floor + 3 * sh, foot=floor + 3 * sh, roof=(0.10, 0.10, 0.10), parapet=1.2, sides=((road, small(4.8, 8.2)), (lawn, ribbon((3.8, 16.2))), (side, ribbon((0.3, 6.0), (18.5, 47.0), (52.5, 65.0))), *inner), **look)
-    piece = lambda end, s0, s1, t0, t1, low, high, surface, colour: K.slab(m, Polygon([at(end, s0, t1), at(end, s1, t1), at(end, s1, t0), at(end, s0, t0)]), low, high, surface, colour)
-    for end, s0, s1, fins in ((0, 13.0, float(np.hypot(*(b - a))), np.arange(13.5, 29.6, 1.78)), (1, 0.0, 12.9, np.arange(1.0, 12.6, 1.78))):
-        for i in range(2, 6):
-            z = floor + sh * i
-            piece(end, s0 - (0.6 if end else 0.0), s1, -2.0, 0.35, z - 0.38, z + (0.3 if i == 5 else 0.0), "concrete", grey)
-            for s in fins if i < 5 else ():
-                piece(end, s, s + 0.28, -1.6, 0.05, z, z + sh - 0.38, "concrete", grey)
-        piece(end, s0, s1, -0.22, 0.0, top + 0.3, top + 1.2, "painted_metal", CLEAN)
-    K.plate(m, d, white.exterior.coords[0], box(11.0, floor + 0.6, 17.6, top - 1.6), 0.02, 0.0, "tiles", (0.13, 0.125, 0.12))
-    piece(1, 12.9, 14.2, 0.0, 0.35, floor + 2 * sh, top + 0.3, "concrete", grey)
-    K.roof_boxes(m, top, [(-18, 556, 10, 8, 3.2, 51)], "plaster", (0.20, 0.195, 0.19))
-    K.roof_boxes(m, top, [(57, 572.8, 7, 9, 4.2, 51)], "tiles", (0.13, 0.125, 0.12))
-    K.roof_boxes(m, top, [(14, 582, 34, 12, 3.4, 51)], "plaster", CLEAN)
-    K.slab(m, K.rect(14, 582, 39, 17, 51), top + 3.4, top + 3.8, "painted_metal", CLEAN)
+    K.entrance(m, hall, -6.2, 540.0, base, 4.2, 3.4, 2.4, 3.2, K.DARK, "painted_metal", sign="旺宏館", ink=(0.62, 0.62, 0.60))
+    # The white house stands on round columns at its western end, where the galleries are open.
+    a, b = np.array([-43.0, 552]), np.array([-17.0, 533])
+    into = K.outward(K.compass(a, b)) * -7.0
+    lower = _half(white, a + into, b + into)
+    K.block(m, lower, 2, 4.2, base=base, wall=ASH, bay=2.8, pier=0.14, sill=0.2, head=0.2, depth=0.2, corner=0.4, parapet=0.0)
+    under = white.difference(lower)
+    K.lid(m, under, base + 8.38, "wood", K.PLANK, up=False)
+    floor = base + 8.4
+    u = (b - a) / np.hypot(*(b - a))
+    back = into / 7.0 * 2.4
+    _, top = K.block(m, _half(white, a + back, b + back), 5, 4.2, base=floor, foot=floor - 0.02, wall=CLEAN, surface="painted_metal", bay=9.0, pier=3.4, sill=1.4, head=1.2, depth=0.4, parapet=1.2, pipes=False, roof=(0.10, 0.10, 0.10),
+                     sides=((K.compass(a, b), dict(bay=3.3, pier=0.12, sill=0.15, head=0.15, depth=0.15, corner=0.3)),))
+    # Before its rooms stands a white wall with ribbons of windows, and at the glass hall a frame of three storeys with upright blades against the sun.
+    out, corner, grey = -back / 2.4, a + u * 21.4, (0.40, 0.385, 0.35)
+    ribbon = lambda first, last: [(s, s + 1.94) for s in np.arange(first, last - 1.9, 2.0)]
+    skin = dict(wall=CLEAN, surface="painted_metal", sill=1.5, head=1.5, depth=0.3, pipes=False, note=False)
+    K.facade(m, a, corner, floor, floor - 0.35, 5, 4.2, **skin, axes=ribbon(3.0, 19.0), parapet=1.2)
+    K.facade(m, corner, b, floor, floor - 0.35, 2, 4.2, **skin, axes=ribbon(1.0, 10.0), parapet=0.0)
+    for i in range(6):
+        K.slab(m, Polygon([a, b, b + back, a + back]), floor + 4.2 * i - 0.35, floor + 4.2 * i - 0.01, "plaster", CLEAN)
+    for p, depth, low, high, colour in ((a, back, floor - 0.35, top + 1.2, CLEAN), (corner - u * 0.36, back - out * 0.9, floor + 8.4, top + 0.5, grey), (b - u * 0.36, back - out * 0.9, floor + 8.4, top + 0.5, grey), (b - u * 0.3, back, floor - 0.35, floor + 8.4, CLEAN)):
+        q = p + (out * 0.9 if colour is grey else 0.0)
+        K.slab(m, Polygon([q, q + u * 0.36, q + u * 0.36 + depth, q + depth]), low, high, "plaster", colour)
+    for i in range(2, 6):
+        z = floor + 4.2 * i
+        K.slab(m, Polygon([corner + out * 0.9, b + out * 0.9, b, corner]), z - 0.3, z + (0.5 if i == 5 else 0.06), "plaster", grey)
+        if i < 5:
+            for s in np.linspace(0.9, np.hypot(*(b - corner)) - 0.9, 9):
+                K.slab(m, K.rect(*(corner + u * s + out * 0.45), 0.2, 0.86, K.compass(a, b) + 180), z, z + 3.9, "plaster", grey)
+    for s in (3.0, 10.7, 18.4, 26.1, 30.6):
+        x, y = a + u * s + into * 0.23
+        m.lathe((x, y, m.at(x, y) - 0.8), [(0.62, 0), (0.62, base + 8.4 - m.at(x, y) + 0.8)], "plaster", K.WHITE, segments=20)
+    K.roof_boxes(m, top, [(14, 582, 34, 12, 3.4, 51), (-18, 556, 10, 8, 3.2, 51)], "plaster", (0.20, 0.195, 0.19))
     for x, y in ((-20, 573), (-9, 566)):
         K.solar(m, x, y, 13, 11, 51, top + 0.6)
     K.solar(m, 23, 566, 16, 10, 51, top + 0.6)
@@ -117,40 +130,6 @@ def library(m: K.Campus, shape: Polygon) -> None:
     z = m.at(*line.T)
     K.wall_along(m, line, z - 0.6, float(z.max()) + 1.15, 0.5, "concrete", K.CONCRETE)
     K.write(m, "學習資源中心　旺宏館", (*(np.array([x, y]) + K.outward(208) * 0.27), float(z.max()) + 0.42), 208, 0.52, depth=0.04, colour=K.DARK, font="kai")
-
-
-def _auditorium(m: K.Campus, oval: Polygon, base: float, sh: float, brick) -> None:
-    """The curved house: three storeys of brick over a ground floor of glass and white pillars, a recessed balcony, and a storey of glass under a wide roof with six corners that rises to the north."""
-    K.rooms(m, oval, base, 4, sh)
-    middle, top = np.array(oval.centroid.coords[0]), base + 4 * sh
-    turn = lambda x, y: float(np.degrees(np.arctan2((y - middle[1]) / 17.0, (x - middle[0]) / 25.0)) % 360)
-    ring = K.corners(oval, 0.02)
-    plain = dict(wall=brick, surface="tiles", ledge=0.0, pipes=False, corner=0.05, bay=9.0, parapet=0.0)
-    for a, b in zip(ring, np.roll(ring, -1, 0)):
-        t = turn(*(a + b) / 2)
-        south, pair = 194 < t < 346, 216 < t < 231
-        K.facade(m, a, b, base, m.at(*(a + b) / 2) - 1.0, 1, sh, **plain, ground="glass", head=0.5, depth=0.5, blank=not south, note=t < 239)
-        K.facade(m, a, b, base + sh, base + sh, 1, sh, **plain, sill=1.4, head=1.3, depth=0.3, blank=not (pair or 233.5 < t < 251))
-        balcony = 233.5 < t < 296
-        K.facade(m, a, b, base + 2 * sh, base + 2 * sh, 1, sh, **{**plain, "wall": CLEAN if balcony else brick, "surface": "plaster" if balcony else "tiles"}, sill=1.1 if balcony else 1.4, head=0.6 if balcony else 1.3, depth=1.0 if balcony else 0.3, blank=not (pair or balcony))
-        K.facade(m, a, b, base + 3 * sh, base + 3 * sh, 1, sh, **plain, sill=0.95, head=0.2, depth=0.9, blank=not south)
-    for t in (203, 212, 221, 230, *range(243, 340, 8)):
-        x, y = middle + np.array([25.0, 17.0]) * (np.cos(np.radians(t)), np.sin(np.radians(t)))
-        out = np.array([(x - middle[0]) / 25.0 ** 2, (y - middle[1]) / 17.0 ** 2])
-        K.slab(m, K.rect(x, y, 0.55, 1.3, np.degrees(np.arctan2(out[0], out[1])) + 180), m.at(x, y) - 0.6, base + sh - 0.45, "plaster", K.WHITE)
-    # The roof leans up to the north, wood below and metal above, with the tower of the lift through it.
-    K.lid(m, oval, top, "concrete", (0.12, 0.115, 0.11))
-    cover = K.orient(Polygon([middle + np.array([25.0, 17.0]) * 1.18 * (np.cos(t), np.sin(t)) for t in np.radians(range(10, 370, 60))]))
-    high = lambda p: top + 0.18 + 0.06 * (np.asarray(p, float).reshape(-1, 2)[:, 1] - 507.0)
-    flat = K._cut(cover.wkb)
-    order = np.arange(len(flat)).reshape(-1, 3)
-    m.add(np.c_[flat, high(flat)], order, "roof_metal", (0.34, 0.34, 0.335))
-    m.add(np.c_[flat, high(flat) - 0.35], order[:, ::-1], "wood", K.PLANK)
-    for line, low, up, surface, colour in ((np.asarray(cover.exterior.coords), lambda p: high(p) - 0.36, high, "painted_metal", (0.10, 0.10, 0.105)), (np.vstack([ring, ring[:1]]), lambda p: np.full(len(p), top - 0.01), lambda p: np.maximum(high(p) - 0.3, top), "painted_metal", K.DARK)):
-        z0, z1 = low(line), up(line)
-        for i in range(len(line) - 1):
-            m.quad((*line[i], z0[i]), (*line[i + 1], z0[i + 1]), (*line[i + 1], z1[i + 1]), (*line[i], z1[i]), surface, colour)
-    K.slab(m, K.rect(14, 531, 7, 6), top, base + 22.0, "tiles", brick)
 
 
 def _outer_stair(m: K.Campus, oval: Polygon, base: float, colour) -> None:

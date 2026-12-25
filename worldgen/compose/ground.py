@@ -155,7 +155,7 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
             width = road_width(item) if item["type"] in ROAD_WIDTH else 2
             surface = tags.get("surface", "")
             hard = surface in PAVED or (not surface and width > 4)
-            name = "sett" if surface in SETTS else "paving" if surface == "paving_stones" else "road" if hard and width > 3 else "gravel_road" if width > 3 else "path"
+            name = "sett" if surface in SETTS else "paving" if surface == "paving_stones" else "road" if hard and width > 3 else "gravel_road" if width > 3 else "trail" if item["type"] == "path" and "width" not in tags else "path"
             if id(item) in laid:  # the road lies on top with straight edges, so the paint stays well inside
                 name, width = "lane", width - 2.5
             pen(name).line(points, fill=255, width=max(1, round(width / grid.spacing)), joint="curve")
@@ -171,8 +171,8 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
                 width = 12 if item["type"] == "river" else 3
             pen("stream").line(points, fill=255, width=max(1, round(width * 1.6 / grid.spacing)), joint="curve")
     soft = {name: ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.7) for name, sheet in sheets.items()}
-    # Lines one cell wide lose half their strength in the blur and would look broken.
-    return {name: np.minimum(mask * 2.0, 1) if name in ("verge", "path", "road", "lane", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
+    # Lines one cell wide lose half their strength in the blur and would look broken. What feet alone have trodden is only a metre wide.
+    return {name: np.minimum(mask * 1.3, 1) if name == "trail" else np.minimum(mask * 2.0, 1) if name in ("verge", "path", "road", "lane", "gravel_road", "stream", "paving", "sett") else mask for name, mask in soft.items()}
 
 
 def clear_haze(reflect: np.ndarray, cover: np.ndarray, usual: dict[int, float] | None = None) -> np.ndarray:
@@ -356,7 +356,7 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
         marks["road"] = np.maximum(marks.get("road", 0), marks["lane"] * street)
     if "road" in marks and np.any(street > 0):  # asphalt reaches up to the houses
         marks["road"] = np.maximum(marks["road"], ndimage.grey_dilation(marks["road"], size=(5, 5)) * street)
-    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None), ("floor", "asphalt", None)):
+    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("trail", "path", "paving"), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None), ("floor", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
             hard = lived if name == "gravel_road" else street

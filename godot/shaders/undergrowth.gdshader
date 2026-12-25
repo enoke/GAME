@@ -55,7 +55,7 @@ void vertex() {
 	if (sort == PLUMES) {
 		sort -= step(0.25, hash(spot * 23.0));
 	}
-	if (land.w < -9e4 || land.y < 0.6 || sort < 0.0 && land.w > ferns_until + 300.0 * (more - 0.8) || land.w > bamboo_from && (sort > PLUMES || dice > 0.3)) {
+	if (land.w < -9e4 || land.y < 0.6 || sort < 0.0 && land.w > ferns_until + 300.0 * (more - 0.8) || land.w > bamboo_from && (sort > PLUMES || dice > 0.06)) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
 		float turn = dice * TAU, c = cos(turn), s = sin(turn);

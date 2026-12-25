@@ -301,10 +301,11 @@ void fragment() {
 		vec3 copy = vec3(fract(vec2(0.754877, 0.569840) * floor(at + 0.5)), kind.x);
 		vec2 slide = view.xz / max(-view.y, 0.25) * kind.z * smoothstep(9.0, 5.0, away);
 		float level = 1.0, before = 1.0, height = 1.0, last = 1.0;
-		for (int i = 0; i < closely; i++) {
+		int count = length(slide) > 0.07 ? closely * 2 : closely;  // a stone must not slip through between two steps
+		for (int i = 0; i < count; i++) {
 			before = level;
 			last = height;
-			level -= 1.0 / float(closely);
+			level -= 1.0 / float(count);
 			height = textureGrad(_texture_array_albedo, vec3((spot.xz + slide * (1.0 - level)) * kind.y + copy.xy, copy.z), grad_x.xz * kind.y, grad_y.xz * kind.y).a;
 			if (height >= level) {
 				break;
@@ -340,7 +341,8 @@ void fragment() {
 	if (habit[first].w > 1.5) {  // algae on concrete where the sun hardly comes, at walls and under trees
 		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
 	}
-	colour *= 1.0 - 0.6 * smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive * smoothstep(100.0, 15.0, away);  // the deep shade between the canes
+	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
+	colour *= mix(vec3(1.0), mix(CANE_LEAF * 0.85, vec3(0.4), smoothstep(100.0, 15.0, away)), cane);  // near the feet one sees the deep shade between the canes
 	if (wall && alive < 0.5) {
 		alive = land_wall(colour, air, paint[moss].rgb * local.rgb, land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions * land_sheltered(spot.y, bamboo_from));
 	}

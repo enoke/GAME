@@ -81,7 +81,7 @@ void vertex() {
 		vec3 skin = mix(vec3(0.75, 0.95, 0.75), vec3(1.20, 1.18, 0.75), hash(spot * 7.0 + blade));
 		// A blade of grass is dead as a whole, a leaf of bamboo withers from its tip.
 		float dead = cane ? smoothstep(0.62, 1.0, more) * (0.25 + 0.75 * t) : step(0.88, more);
-		root = land_growth(spot, material, land.xyz) * mix(skin, cane ? vec3(2.1, 1.65, 1.6) : vec3(2.6, 1.9, 1.7), dead);
+		root = land_growth(spot, material, land.xyz) * mix(skin, cane ? vec3(1.6, 1.35, 1.6) : vec3(2.6, 1.9, 1.7), dead) * (cane ? CANE_LEAF : vec3(1.0));
 		rib = cane ? edge * (1.0 - step(0.9, t)) : 2.0;
 	}
 	MODELVIEW_MATRIX = VIEW_MATRIX;

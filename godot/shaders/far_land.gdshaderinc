@@ -88,7 +88,7 @@ vec3 heath(vec2 spot, float pixel, vec3 colour) {
 		p = vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
 		fine += (noise(p / size) - 0.5) * (1.0 - smoothstep(0.25, 0.8, pixel / size));
 	}
-	return colour * mix(vec3(0.62, 0.74, 0.80), vec3(1.42, 1.20, 1.02), smoothstep(0.30, 0.70, wide)) * exp2(fine * 1.5);
+	return colour * mix(vec3(0.74, 0.83, 0.86), vec3(1.26, 1.14, 1.02), smoothstep(0.30, 0.70, wide)) * exp2(fine * 1.2);
 }
 
 // Land with a colour from the map: place.y is its height, `up` its slope, `colour` its reflectance. Gives back the share of wood.
@@ -101,7 +101,7 @@ float far_land(vec3 place, float pixel, float rill, inout vec3 up, inout vec3 co
 	}
 	// Seen from space the air above a wood makes it paler and bluer than it is, and one on a steep slope nearly grey.
 	float light = min(dot(colour, vec3(0.33)), 0.055);
-	colour = mix(colour, mix(light * vec3(0.90, 1.18, 0.92), colour, smoothstep(0.02, 0.20, 1.0 - 0.5 * (colour.r + colour.b) / max(colour.g, 0.01))) * vec3(0.78, 0.94, 0.62), wood);
+	colour = mix(colour, mix(light * vec3(0.90, 1.12, 0.74), colour, smoothstep(0.02, 0.20, 1.0 - 0.5 * (colour.r + colour.b) / max(colour.g, 0.01))) * vec3(0.78, 0.94, 0.62), wood);
 	float patches = noise(spot / 61.0) * 0.5 + noise(spot / 23.0) * 0.5;
 	patches = mix(patches, 0.5, smoothstep(8.0, 30.0, pixel));
 	colour *= mix(vec3(0.84 + 0.32 * patches), vec3(0.72 + 0.56 * patches, 0.80 + 0.40 * patches, 0.86 + 0.28 * patches), wood);

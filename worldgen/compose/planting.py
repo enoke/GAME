@@ -25,7 +25,7 @@ from .bridges import is_bridge
 from .buildings import cover as covered, is_sunk
 from .ground import ROAD_WIDTH, fill, ramp, road_width, vegetation_index
 from .terrain import _along, _dice, noise, sample
-from .walks import aside
+from .walks import WIDTH as WAY_WIDTH, aside
 
 TILE, FAR_CELL, NEAR_CELL = 1024.0, 256.0, 64.0
 TALLEST = 60.0
@@ -178,6 +178,18 @@ def _on_road(features: list[dict], x: np.ndarray, y: np.ndarray) -> np.ndarray:
     strips = [shapely.LineString(np.asarray(item["points"], float)[:, :2]).buffer(road_width(item) / 2 + 0.8) for item in features
               if item["kind"] == "highway" and item["shape"] == "line" and item["type"] in ROAD_WIDTH and len(item["points"]) > 1 and not item["tags"].get("tunnel") and not is_bridge(item)]
     return _within(strips, x, y)
+
+
+def _trails(features: list[dict], paths: list) -> list[shapely.Polygon]:
+    """Strips along the ways of the map that are no paths with an outline of their own, such as trails in the mountains."""
+    ways = [item for item in features if item["kind"] == "highway" and item["shape"] == "line" and item["type"] in WAY_WIDTH and len(item["points"]) > 1
+            and not item["tags"].get("tunnel") and not is_bridge(item)]
+    if not ways:
+        return []
+    lines = np.array([shapely.LineString(np.asarray(item["points"], float)[:, :2]) for item in ways], object)
+    wide = np.array([WAY_WIDTH[item["type"]] for item in ways])
+    middle = shapely.get_coordinates(shapely.line_interpolate_point(lines, 0.5, normalized=True))
+    return list(shapely.buffer(lines, wide / 2, cap_style="flat")[~_within(paths, *middle.T)])
 
 
 def _in_picture(spot: tuple[float, float, float], x: np.ndarray, y: np.ndarray, wide: np.ndarray) -> np.ndarray:
@@ -479,7 +491,7 @@ def scatter(height: np.ndarray, grid: Grid, share: np.ndarray, cover: np.ndarray
     wide = np.array([KINDS[n].width for n in NAMES])[kind] * tall
     low = np.array([KINDS[n].clear for n in NAMES])[kind] * tall < 1.6
     before = np.column_stack([x, y])
-    places, free = aside(list(paths), before, np.where(low, np.clip(wide / 2 - 0.15, 0.3, 1.8), 0.3 + 0.01 * tall))
+    places, free = aside([*paths, *_trails(features, list(paths))], before, np.where(low, np.clip(wide / 2 - 0.15, 0.3, 1.8), 0.3 + 0.01 * tall))
     x, y = places.T
     beside = free & ~_on_road(features, x, y) & ~(at(blocked, x, y) & (places != before).any(1))
     if start:

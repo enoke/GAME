@@ -1,5 +1,5 @@
 shader_type spatial;
-// Loose stones, half sunk in the soil. VERTEX: place on a stone of one metre, UV2.x: number of the stone, UV2.y: its shape.
+// Loose stones, half sunk in the soil. VERTEX: place on a stone of one metre, UV2.x: number of the stone, UV2.y: its shape, from 6 on slabs with sharp edges.
 
 #include "land.gdshaderinc"
 #include "shade.gdshaderinc"
@@ -7,7 +7,7 @@ shader_type spatial;
 #include "sunlight.gdshaderinc"
 
 uniform float side = 16.0;
-uniform float stones = 256.0;
+uniform float first = 200.0;  // the other ones end where the mesh for far away begins
 uniform float reach = 70.0;
 uniform int rock = 0;
 uniform int moss = 0;
@@ -26,21 +26,25 @@ void vertex() {
 	vec2 spot = land_place(corner + 1.5, number, side);
 	float dice = hash(spot * 97.0), more = hash(spot.yx * 131.0), third = hash(spot * 61.0);
 	float away = distance(spot, viewer.xz);
-	float left = smoothstep(reach, reach * 0.8, away);
+	float left = smoothstep(reach, reach * 0.8, away) * (number < first ? 1.0 : smoothstep(30.0, 18.0, away));
+	bool slab = UV2.y > 5.5;
 	int material = left > 0.0 ? land_material(spot, dice) : -1;
 	float size = 0.0;
-	if (material >= 0 && material < 16 && grows[material].w > more * (0.4 + 1.2 * noise(spot / 5.0))) {
+	if (material >= 0 && material < 16 && grows[material].w * (slab ? 1.0 : 2.2) > more * (0.4 + 1.2 * noise(spot / 5.0))) {
 		// Many small ones and a few large ones.
 		size = 0.06 + 0.60 * pow(hash(spot * 13.0), 6.0) + 0.12 * hash(spot * 17.0);
+		size *= slab ? 1.25 : 1.0;
 		size *= mix(1.0, smoothstep(0.0, 0.1, size * 30.0 / max(away, 1.0) - 0.05), step(15.0, away)) * left;
 	}
 	vec4 land = size > 0.0 ? land_surface(spot) : vec4(0.0, 1.0, 0.0, -1e5);
-	if (land.w < -9e4) {
+	// Frost breaks rock into slabs. Water, and soil in the lowlands, have worn the others round.
+	if (land.w < -9e4 || slab != (material == rock || grows[max(material, 0)].w > 0.5 || land.w > bamboo_from)) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
 		vec4 local_tint = land_tint(spot);
 		// Among plants lie pieces of the rock below them.
 		tint = paint[grows[material].y > 0.12 ? rock : material].rgb * local_tint.rgb * (0.70 + 0.65 * hash(spot * 19.0)) * mix(vec3(1.06, 0.99, 0.90), vec3(0.95, 1.0, 1.07), hash(spot * 43.0));
+		tint *= slab && hash(spot * 71.0) > 0.86 ? vec3(1.35, 1.0, 0.66) : vec3(1.0);  // some are rusty
 		plants = paint[moss].rgb * local_tint.rgb;
 		kept = cushions * 0.8 * land_sheltered(land.w, bamboo_from);
 		wet = clamp(1.0 - local_tint.a * 1.992, 0.0, 1.0);

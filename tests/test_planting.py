@@ -114,9 +114,11 @@ def test_no_trunk_stands_on_a_footpath():
     assert inside(usual) and not inside(kept) and len(kept["x"]) >= len(usual["x"]) - 1
 
 
-def test_no_leaves_hang_before_the_face_on_a_footpath():
-    path = shapely.LineString([[-200, 5], [200, 5]]).buffer(1.0, cap_style="flat")
-    trees = plant(np.full((SIDE, SIDE), 6.0, np.float32), cover=lc.TREE, material="forest", where=ICELAND, paths=[path])
+@pytest.mark.parametrize("outlined", [True, False])
+def test_no_leaves_hang_before_the_face_on_a_footpath(outlined):
+    trail = {"kind": "highway", "type": "footway", "shape": "line", "points": [[-200.0, 5.0], [200.0, 5.0]], "tags": {}}  # a mountain path has no outline of its own
+    path = shapely.LineString(trail["points"]).buffer(1.0, cap_style="flat")
+    trees = plant(np.full((SIDE, SIDE), 6.0, np.float32), cover=lc.TREE, material="forest", where=ICELAND, paths=[path] * outlined, features=[trail] * (not outlined))
     kinds = [KINDS[NAMES[k]] for k in trees["kind"]]
     low = np.array([kind.clear for kind in kinds]) * trees["height"] < 1.6
     reach = np.array([kind.width for kind in kinds]) * trees["height"] / 2

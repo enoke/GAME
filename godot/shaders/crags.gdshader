@@ -34,7 +34,7 @@ void vertex() {
 		float crowd = smoothstep(0.25, 0.75, noise(spot / 14.0)) * 0.8 + 0.2;
 		crowd *= 0.25 + 0.9 * smoothstep(-0.2, 0.7, land_beds(vec3(spot.x, land.w, spot.y)));  // most on the hard beds
 		if (land.w > -9e4 && more < 0.42 * steep * crowd / max(land.y, 0.16)) {
-			size = (1.1 + 4.2 * pow(third, 2.4)) * mix(0.75, 1.25, steep) * left;
+			size = (1.1 + 4.2 * pow(third, 2.4)) * mix(0.45, 1.25, steep) * left;  // on a slope a large one would lie there like a coffin
 			size *= smoothstep(0.0025, 0.0045, size / max(away, 1.0));
 		}
 	}
@@ -47,7 +47,7 @@ void vertex() {
 		along = normalize(along + vec3(0.0, dot(along.xz, vec2(-0.20, 0.12)) + (dice - 0.5) * 0.24, 0.0));
 		vec3 up = normalize(cross(out_of, along));
 		mat3 stand = mat3(along, up, out_of);
-		vec3 stretch = vec3(mix(1.1, 2.6, dice), mix(0.40, 0.95, hash(spot * 29.0)), mix(0.45, 0.80, more / 0.42)) * size;
+		vec3 stretch = vec3(mix(1.1, 2.6, dice) * mix(1.0, 0.6, smoothstep(1.5, 4.0, size)), mix(0.40, 0.95, hash(spot * 29.0)), mix(0.45, 0.80, more / 0.42)) * size;
 		float turned = hash(spot * 71.0) < 0.5 ? 1.0 : -1.0;
 		vec3 body = VERTEX * vec3(turned, 1.0, 1.0) * stretch;
 		depth = body.z / size;

@@ -53,7 +53,7 @@ MATERIALS = [
     Material("rock", "marble_cliff_02", "岩壁", 6.8, (0.105, 0.098, 0.090), variety=0.35, relief=0.10, gaps=0.9, mate="columns", share=0.42, damp=0.15),
     Material("grass", "withered_grass", "草地", 2.2, (0.070, 0.092, 0.032), variety=0.35, alive=1.0, relief=0.03, gaps=0.75, mate="moss", share=0.12),
     Material("moss", "aerial_grass_rock", "苔蘚", 11.0, (0.092, 0.105, 0.035), variety=0.5, alive=0.9, relief=0.03, gaps=0.4, mate="grass", share=0.45),
-    Material("scree", "rocks_ground_01", "碎石坡", 2.6, (0.130, 0.120, 0.105), relief=0.07, gaps=0.85, mate="gravel", share=0.3),
+    Material("scree", "gray_rocks", "碎石坡", 1.8, (0.130, 0.122, 0.110), relief=0.045, gaps=0.85, mate="gravel", share=0.3),
     Material("gravel", "rock_ground_02", "礫石", 3.0, (0.115, 0.110, 0.102), relief=0.03, gaps=0.7, mate="cobbles", share=0.4, damp=0.45),
     Material("sand", "coast_sand_04", "沙", 3.9, (0.300, 0.240, 0.160), variety=0.35, relief=0.01, gaps=0.3, damp=0.3),
     Material("path", "rocky_trail", "步道", 2.2, (0.160, 0.145, 0.120), relief=0.02, gaps=0.6, mate="soil", share=0.3, damp=0.1),
