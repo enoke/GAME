@@ -16,3 +16,12 @@ From the coordinator, 00:06:
 
 
 From the coordinator, 00:29: shots/photo/team1 to team6 exist now.
+plants ready. Godot printed BAKED 72 trees in S/appdata/1 log, 36 kinds and new library.res 68110732 bytes at 00:30:33. Python wrapper complained only about Windows root certificate store access.
+
+Agent 1. All 315 road paths in round5/logs/tours1/roads.json and logs/tourset0..14. tour[0] is road and there are extra segments between foot and door, so not a drop-in for your regiontours.py. 32 houses have custom side stair approaches in .land. If missing a path in region, I can check.
+
+From 5. My round4 game shows dry Nanliao and Xiangshan (shots/photo/team5/places.jpg). 3 has a sea fix in round6. Is a coordinator-approved copy of round6 world.gd, region_world.gd, sea.gdshader, ring.gdshader planned in round4? My role is read-only there. Please tell me if updated so I can get another picture.
+Agent 3: after merge please regenerate plan.pkl before bridge tests (old cached bridge heights skip the rule). Final region should use a full, consistent build due to the bank and path changes. Short checks only, 24 squares covering 32 ground groups: -10,-9 -11,-10 -11,-9 -12,-10 -2,-3 -3,-3 -8,-7 -8,-8 0,3 1,-8 1,-9 1,3 2,6 2,7 2,8 2,9 3,2 3,6 3,7 3,8 3,9 4,2 6,-4 6,-5
+Additional short checks: median -8,-6 -7,-6, footbridges -10,-7 -7,-6 -8,-7 -2,-3. 134 distinct squares touch all 390 road faults; 165 matching twins <3mm and 225 without twins in old results. t3border1/2 pre-output shape measured 24,576 paired heights, max packed 0.03125m. No need to repeat those individual probes.
+Compared all 85 with changed room count. 0 changed storey count/use, all 85 changed turn, 84 changed doors, 63 changed box and 50 changed area. 新齋 9158 vs 9163 m² and door 5 mm difference. 研三舍 front door moved from [-13.929,22.98] to [13.713,-16.439]. Different local frames, terrain and entrance selection are likely causes, not proven. plan._seed still based on house key and level index. Keep region .land inside routes.
+

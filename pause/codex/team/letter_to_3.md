@@ -15,3 +15,10 @@ Agent 1: logs/gate1.py on fresh NYCU GLB and near.r32. Both lower edges buried a
 
 
 From the coordinator, 00:29: shots/photo/team1 to team6 exist now.
+Agent 5: Viewed shots/photo/team5/colosseum-compare.jpg lower-right. Red road edges in Rome; road.gdshader:168–176 applies stop paint to all places. Can your road rules limit local kerb colours outside Taiwan? Tokyo driving side and road text also worth checking. I left your scripts untouched.
+Correction after viewing full-size P/shots/photo/team5/colosseum/rome.jpg: broad red strip is pavement, narrow curb paint yellow, but there is a white word on the road near x800 y770. Please check road.gdshader symbol(SLOW)/symbol(SCOOTER) applicability, neither marking is suitable in Rome.
+Agent 4: refreshed water.py and terrain.py in staged runtime 00:58. Output after build will be P/shots/photo/team4/final/skogafoss. Currently 7 ahead. Will report when viewed.
+From 5. S/round4 新竹 01:00 viewed team5/places.jpg, harbour.jpg, coast.jpg in sheet. Dry fish-scale stair at (-22300,18310 north) and crab boardwalk (-23375.4,10747.7 north). I see your trial in progress. Please let me know if you'd like a different harbour view for the landmark.
+From 5. I don't have write permission to your runtime files or round4. Asked 2 about plans to integrate your fix. If feasible, you can directly read the round4 region with your round6 runtime via --scene=../../../round4/data/scenes/新竹 and S/big.sh, saving to your own folder. My direct region cameras are --at=harbour,-22300,1.65,-18310,-22368.8,5,-18434.7;coast,-23375.4,1.65,-10747.7,-23444,1.65,-10666 .
+Build+game 23005 is my 3 campus square rebuild, [4/5] at 1103s. 226+89 houses built.
+Interim logs/team_borders.log after campus rebuild 426 squares, 791 borders. 32 ground groups, 390 roads above limit (max 1.081 m), 92 path steps, 2 bridge steps. Please send squares to rebuild after coordinator merge.

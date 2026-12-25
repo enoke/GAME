@@ -22,3 +22,27 @@ NTHU index 226 houses, 14988 rooms. Added agent 5's h14 camera to logs/photo1.py
 fix-ground gate checks now done on built NYCU GLB and near.r32, logs/gate1.py. Lower ramp corners buried 0.108/0.262 m south and 0.352/0.222 m north. Reports at (-111.15,667.92) and (550.95,133.29) are 0.228/0.218 m beyond ramp sides part way up. Told agent 3. Side collision retained, feet clear by geometry, game not checked.
 00:25 saw 226 and 89 .land files. Still awaiting built line.
 
+1. Campus built in 2124 s. logs/bake1.out 36 kinds, Godot log BAKED 72 trees. New godot/assets/plants/library.res 68110732 bytes 00:30:33. Told agent 2 plants ready. Wrapper exit 1 on system certificate error only.
+FOR THE COORDINATOR: bash S/round5/logs/bake1.sh logged ERROR: Failed to read the root certificate store. Godot still baked. PYTEST_ADDOPTS="-p logs.private5" bash tools/check.sh bash S/round5/tests.sh nthu nycu land printed mkdir: cannot create directory ‘/c/Users/enoke’: Permission denied (logs folder already present).
+
+2. Staged built/清華大學與交通大學 into data/scenes via temporary copies. logs/stagejob.out 391 source files, 389 identical sizes, 0 obsolete. logs/audit1.out NTHU 226/14988, NYCU 89/11228. GLB sizes 67.27/44.71 MB, logs/campus.log pre-split 887937/609658 triangles (fix-walls 2 under budget). nycu 109 passed in 56.33s.
+3/4. logs/routes1.out 32 turns, 2 terraces, 304 road starts, 11 missing. logs/routejob1.sh queued flood paths. Photo then bench queued via logs/firstgames.sh. Prior jobs1 stopped on bake wrapper code, not running twice.
+
+fix-ground 1/2 geometry checked by logs/slopes1.out. 體育館 road edge 11.2 m, +2.8 m, at 1/3/5 m +0.0/+0.1/+0.2 m. 實齋交誼廳 edge 18.8 m, +5.9 m, 1/3/5 m +0.0/+0.0/+0.0 m. Both await views.
+campus-interiors 5 reran crowns: logs/crowns1.out 1 estimated overlap >0.4 m, at 第二餐廳 (281,-126.3), 3.0 m. Need inspect. Tower uses flats already, current room counts 146/150/59. Student nine dorm 184 rooms.
+
+2/4. SHA256 all 391 source files checked, 389 matched, only preserved credits.csv and report.html differed per whole.py. logs/cut1.py split 304 direct road walks (24340 m one way) into tourset0..13, 244–246 estimated s each. logs/toursjob1.sh queued at 00:33.
+Next complete logs/tours1/roads.json and tourset14 for 11 indirect walks. logs/firstgames.sh photo queued 00:31 then fps and flicker.
+
+2. R/tests.sh queued 3 groups, logs/nthu.log 107 passed 1 skipped in 392.46s, nycu 109 passed in 56.33s, land 190 passed in 209.49s. 406 passed total, no failures, test_scenes::test_package is not marked skip. NTHU whole campus budget test 291.15s.
+Next direct package edge measurement, check queued roads, games still waiting for build lock.
+
+2/4. Recomputed package border max absolute near/far difference 0.0 m on all four edges. logs/routejob1.out found all 11 missing paths on the new meshes. logs/tourset14.json 11 routes, 967 m one way.
+All 15 tourset files validated 315 entries, 315 unique, 315 road starts and 0 jump instructions. Game still queued. Do not use original logs/tour0..16 for these walks.
+
+FOR THE COORDINATOR: 01:00 logs/firstgames.sh -> bash S/big.sh bash S/round5/logs/game1.sh photo stopped at `mkdir -p C:/Users/enoke/Desktop/Program/GAME/shots/photo/team1` (cannot create directory C:/Users/enoke: Permission denied). PowerShell Test-Path confirms this output folder already exists. Game never started. Removed redundant mkdir from game1.sh and fps.sh. No attempt to create C:/Users/enoke.
+All 315 planned endpoints independently checked within 0.05 m of highest floor. Actual gameplay not checked yet.
+
+4. Game tourset0 logged 3575 m, 22 houses, highest in 19, 4 stuck. logs/stops1.py linked all five stop lines to exterior. 資電館 start 1.02 m below terrace, 實齋交誼廳 crossed bank diagonally, 教職員宿舍 10fc side flight and 校務辦公室 off-axis paths stopped. 3 edges >15 cm. No interior stops logged.
+logs/roads1.py rechecks long, turned and steep road paths by collision flood in three check turns. logs/game1.sh uses logs/revised when ready. Validated first 5 sets' endpoints. Added 4 retries to next set (26). Still waiting for photo.
+

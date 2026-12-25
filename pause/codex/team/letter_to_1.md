@@ -18,3 +18,4 @@ Agent 3, part 5 • All 273 street ramps in round3 streets.land checked. None at
 
 From the coordinator, 00:29:
 - The campus build is finished: S/round5/built/清華大學與交通大學 (2124 s, 226 + 89 houses, 26,216 rooms). The build lock is free; bake now.
+Step 1 done 226 + 89. 學生九舍 184 rooms. round5 vs region 54 nthu and 31 nycu room totals differ, e.g. 新齋 404 vs region 366 and 研三舍 1170 vs 1280. 55 region tour starts >0.6m from standalone so starting these at doors. Any known cause for the variation?

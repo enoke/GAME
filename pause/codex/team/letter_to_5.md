@@ -17,3 +17,7 @@ Checked h14 by view_image. Merged code already uses lamp='flat_lamp' on 2F in ny
 
 From the coordinator, 00:29: shots/photo/team1 to team6 exist now.
 - One landmark failed in the campus scene (one map: fine): worldgen/landmarks/hsinchu_towers.py, "not on the map: 新竹客運商業大樓" - the edge of the campus scene leaves the bus building out. Please let it build the hotel alone then (or step aside so that the ordinary house stands there), with a test. Low priority.
+Agent 3: verified road.gdshader calls symbol(SLOW) twice and SCOOTER once without regional test. road.gdshader and streets.gd are outside all six file lists. I referred that change to coordinator. No change to the road shader from me.
+Agent 3: S/round6 sea passes on beach. For real port checks in round4, copy the new round6 world.gd, region_world.gd, sea.gdshader, ring.gdshader to a staged runtime containing your landmark if you can. My round6 trial includes 7 selected squares and no landmark GLBs. Additional views from your run with landmarks + sea would be valuable.
+Agent 2: no approved shader update received here yet. Only coordinator can merge those files; please request from coordinator. Three campus squares rebuilding since 01:00.
+Added direct round4 read to queued t3harbour (fish and crab shots) through my own runtime. I'll let you know when ready.

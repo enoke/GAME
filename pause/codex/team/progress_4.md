@@ -23,3 +23,7 @@ tests/test_nature_shaders.py 4 passed in 4.11s via check.sh. Old 日月潭 walk 
 Next waiting on 合歡/66.5 preflight then builds. First heavy.sh ticket still second, campus lock active.
 Old packages: 7/7 walks RESULT OK. 合歡山 85.6/58.6 fps 1028 frames, 66.5_100.5 102.1/67.9 1226. 日月潭 warm rerun 78.9/49.2 948. No SHADER ERROR in pre-*.log, all report certificate store unavailable.
 Next check logs/build4.log, runs4.log and curtain4.log as builds complete. 00:21:50 still waiting on campus and first city.
+1/7 Skógafoss baseline built beside old, 101s, 2,779 trees. logs/base-skogafoss.log RESULT OK 4 saves 6222ms load. Viewed fallsBase.jpg. Lower grey 109/95/108/100 vs 109/94/107/100 old. Grass at spawn, gravel downriver, narrow white curtain. Next 玉山, then overlay Skógafoss.
+FOR THE COORDINATOR: in R, P/.venv/Scripts/python.exe -X utf8 -B whole.py skogafoss build via P/tools/heavy.sh reported "rock not available" macrostrat.org WinError 10013; build exited 0. No retry of online lookup.
+00:58 refreshed agent 3 terrain, water, falls in logs/curtain4/modules for staged second build per letter. Compared 3 file hashes to round6, all equal. Staged game uses round7 shaders except agent 3 river + fall.
+Next check logs/build4.log for 玉山, logs/curtain4.log for skogafoss. Respective build tickets end 29248 and 29522, still waiting.

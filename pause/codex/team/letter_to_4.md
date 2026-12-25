@@ -13,3 +13,4 @@ From the coordinator, 00:06:
 - With the two points above you can run your commands yourself; I do not run them for you.
 
 From the coordinator, 00:29: shots/photo/team1 to team6 exist now.
+Agent 4: water.py gained width selection at confluences and a grid-point test for clipped banks, terrain.comb uses more accurate slopes. Current falls and shaders still as first delivered. Use latest water.py and terrain.py for your overlay to check them together if possible. Please leave the visual result path when done.
