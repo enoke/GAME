@@ -23,7 +23,7 @@ from ..colour import luminance
 from ..geo import Grid
 from ..sources import landcover
 from . import roads
-from .bridges import is_bridge
+from .bridges import Way, is_bridge
 from .ground import LOOSE, OWN, SETTS, ramp, road_width
 from .terrain import sample
 
@@ -896,7 +896,10 @@ def _signed(shape, side: int, spacing: float, half: float) -> np.ndarray:
     way = ways[which]
     inward = way[:, 0] * off[:, 1] - way[:, 1] * off[:, 0]  # the inside is on the left
     beside = np.abs((way * off).sum(1)) < 0.13
-    result[rows, cols] = np.clip(np.where(beside, inward, np.sign(inward) * away), -REACH, REACH)
+    sign = np.sign(inward)
+    shapely.prepare(shape)
+    sign[~beside] = np.where(shapely.contains_xy(shape, *place[~beside].T), 1.0, -1.0)  # at a corner two lines meet, and only one of them tells the right side
+    result[rows, cols] = np.clip(np.where(beside, inward, sign * away), -REACH, REACH)
     return result
 
 
@@ -908,7 +911,8 @@ def borders(plan_: Plan, features: list[dict], half: float, rooms=()) -> Image.I
     side = int(2 * half / spacing)
     lanes = [LineString(np.asarray(f["points"], float)[:, :2]).buffer(road_width(f) / 2 - 0.1, cap_style="flat") for f in features if f["kind"] == "highway" and roads.is_road(f)]
     houses = [p for f in features if f["kind"] == "building" and f["shape"] == "area" and f["type"] not in ("roof", "carport", "canopy") and (p := _polygon(f))] + [_tidy(Polygon(r)) for r in rooms if len(r) > 2]
-    laid = shapely.union_all([p.shape for p in plan_.pieces] + lanes + plan_.floors, grid_size=CENTIMETRE)
+    decks = [LineString(np.asarray(f["points"], float)[:, :2]).buffer(Way(f, half).width / 2, cap_style="flat") for f in features if is_bridge(f)]  # tall herbs would grow through them
+    laid = shapely.union_all([p.shape for p in plan_.pieces] + lanes + decks + plan_.floors, grid_size=CENTIMETRE)
     walls = shapely.union_all(houses, grid_size=CENTIMETRE)
     pack = lambda field_: Image.fromarray(np.round((field_ / REACH * 0.5 + 0.5) * 255).astype(np.uint8))
     return Image.merge("RGB", [pack(_signed(laid, side, spacing, half)), pack(_signed(walls, side, spacing, half)), Image.new("L", (side, side))])

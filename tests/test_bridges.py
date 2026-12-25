@@ -51,9 +51,23 @@ def test_deck_stays_above_the_water():
 
 
 def test_tunnels_ruled_out_ways_and_the_outside_are_left_out():
-    features = [way((0, 0), (50, 0), tunnel="yes"), way((0, 50), (50, 50), name="x"), way((3000, 0), (3100, 0))]
+    features = [way((0, 0), (50, 0), tunnel="yes"), way((0, 50), (50, 50), name="x"), way((3000, 0), (3100, 0)), way((0, 90), (50, 90), kind="proposed", proposed="primary")]
     mesh, count = bridges.build(features, FLAT, GRID, replaced=lambda f: f["tags"].get("name") == "x")
     assert count == 0 and not mesh.groups
+
+
+def test_no_earth_comes_through_a_low_deck():
+    """A short bridge over a ditch between two level banks: the ground is as high as the deck there, and rough. At its ends nothing changes."""
+    rough = (10 + 0.12 * np.sin(X * 1.7) * np.cos(Y * 2.3) + 0.25 * (np.abs(Y) > 2.5)).astype(np.float32)
+    decks = bridges.plan([way((-8, 0), (8, 0), kind="service", lanes="2")], lambda x, y: sample(rough, GRID, x, y), GRID.half)
+    line, z = decks[0][0].line, decks[0][1]
+    half = decks[0][0].width / 2 - 0.3
+    over = lambda ground: np.max([sample(ground, GRID, line[:, 0], line[:, 1] + a) for a in np.linspace(-half, half, 9)], 0) - z
+    free = bridges.clear(rough, GRID, decks)
+    assert over(rough)[1:-1].max() > 0.1 and over(free)[3:-3].max() < 0.0 and over(free)[1:-1].max() < 0.06
+    assert np.abs(free - rough)[np.abs(X) > 9].max() == 0 and np.abs(free - rough)[np.abs(Y) > half + 3].max() == 0
+    ditch = bridges.clear(VALLEY, GRID, bridges.plan([way((-120, 0), (120, 0))], lambda x, y: sample(VALLEY, GRID, x, y), GRID.half))
+    assert np.abs(ditch - VALLEY)[np.abs(X) < 60].max() == 0, "far below a high deck nothing is dug"
 
 
 def test_parallel_fast_tracks_share_one_level():

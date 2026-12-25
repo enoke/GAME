@@ -57,12 +57,12 @@ def main(name: str, start: tuple[float, float]) -> None:
         tunnel = way["tags"].get("tunnel", "no") != "no"
         missing = is_bridge(way) and np.hypot(*np.diff(line, axis=0).T).sum() > 4 and tuple(np.round([*line[0], *line[-1]]).astype(int)) not in spans
         reason = "tunnel" if tunnel else "bridge without a plan" if missing else ""
-        foot = way["type"] in FOOT
+        foot = way["type"] in FOOT and not (way["type"] == "track" and way["tags"].get("surface") in ("asphalt", "concrete", "paved"))  # some forest roads are
         for a, b in zip(line, line[1:]):
             middle, long = (a + b) / 2, float(np.hypot(*(b - a)))
             inside = (int(np.floor(middle[0] / SIDE)), int(np.floor(-middle[1] / SIDE))) in built
             rows.append((node(a), node(b), long, foot))
-            why.append(reason if inside else reason or "outside")
+            why.append(reason if inside else "outside")
     places, rows, why = np.array(places), np.array(rows), np.array(why)
     first, second, long, foot = rows[:, 0].astype(int), rows[:, 1].astype(int), rows[:, 2], rows[:, 3] > 0
     road, open_way = ~foot & np.isin(why, ("", "tunnel", "bridge without a plan")), why == ""
@@ -114,7 +114,7 @@ def main(name: str, start: tuple[float, float]) -> None:
     print(f"{len(cut)} pieces of more than 200 m are cut off for a car, {sum(c['km'] for c in cut):.0f} km, {sum(not c['on_foot'] for c in cut)} of them on foot as well. They lead on by: {dict(reasons)}")
     for c in cut[:25]:
         print("  ", json.dumps(c, ensure_ascii=False))
-    missed = [{"square": list(k), "km": round(total[k] / 1000, 2), "on_foot": reached["on foot"][k] > 0.5, "with_tunnels": reached["with tunnels"][k] > 0.5} for k in sorted(total) if reached["by car"][k] <= 0.5]
+    missed = [{"square": list(k), "km": round(total[k] / 1000, 2), "on_foot": bool(reached["on foot"][k] > 0.5), "with_tunnels": bool(reached["with tunnels"][k] > 0.5)} for k in sorted(total) if reached["by car"][k] <= 0.5]
     print(f"squares whose roads cannot be reached by car: {json.dumps(missed)}")
     graph = coo_array((np.maximum(long[use], 0.01), (first[use], second[use])), (len(places),) * 2)
     far = dijkstra(graph.tocsr(), directed=False, indices=home)

@@ -26,7 +26,6 @@ STEP = 0.05  # metres, what is felt as a step on a road or path
 INSIDE = 256.0  # metres from the border to the line inside a square that shows what is usual
 NEAR = 4.5  # pieces of a strip are up to 4 m long and belong to the square of their middle
 SIDES = {"east": (0, 1), "west": (0, -1), "south": (2, 1), "north": (2, -1)}  # axis of the game and direction
-ROAD = ("vertex", "place", "look", "index")
 
 
 def numbers(raw: bytes, columns: int = 1, kind: str = "<f4") -> np.ndarray:
@@ -80,8 +79,8 @@ def doubled(one: np.ndarray, two: np.ndarray) -> list[tuple]:
 
 def gather(folder: Path, key: tuple[int, int], decks: bool) -> dict:
     """What lies at the four sides of a square, places in metres of the region in the axes of the game."""
-    wanted = ("height", "rim", "control", "level", "far", *(f"road.{k}" for k in ROAD), *(f"water.{k}" for k in ("vertex", "flow", "index")))
-    about, parts = files.read(folder / f"{key[0]}_{key[1]}.land", lambda n: n in wanted or n.startswith("walk."))
+    wanted = ("height", "rim", "control", "level", "far", *(f"water.{k}" for k in ("vertex", "flow", "index")))
+    about, parts = files.read(folder / f"{key[0]}_{key[1]}.land", lambda n: n in wanted or n.startswith(("walk.", "road.")))
     middle = np.array([(key[0] + 0.5) * SIDE, 0, (key[1] + 0.5) * SIDE])
     height = numbers(parts["height"]).reshape(CELLS, CELLS)
     control = numbers(parts["control"], kind="<u4").reshape(CELLS, CELLS) >> 27
@@ -89,15 +88,15 @@ def gather(folder: Path, key: tuple[int, int], decks: bool) -> dict:
     result = {"about": about, "sides": {}, "paths": 0}
     beyond = dict(zip(("west", "east", "north", "south"), numbers(parts["rim"]).reshape(4, -1))) if "rim" in parts else {}
     ends, flows, walks, natural = {s: [] for s in SIDES}, {s: [] for s in SIDES}, {s: [] for s in SIDES}, {s: 0 for s in SIDES}
-    if "road.vertex" in parts:
-        vertex, place, look = numbers(parts["road.vertex"], 3), numbers(parts["road.place"], 2), numbers(parts["road.look"], 4)
-        edge = loose(numbers(parts["road.index"], 3, "<i4"))
+    for head in ["road"] if "road.vertex" in parts else [f"road.{tile}" for tile in about.get("roads", ())]:
+        vertex, place, look = (numbers(parts[f"{head}.{k}"], n) for k, n in (("vertex", 3), ("place", 2), ("look", 4)))
+        edge = loose(numbers(parts[f"{head}.index"], 3, "<i4"))
         across = np.abs(place[edge[:, 0], 1] - place[edge[:, 1], 1]) < 1e-3
         edge = edge[across]
         for side, (axis, way) in SIDES.items():
             mine = edge[(np.abs(vertex[edge][:, :, axis] * way - HALF) < NEAR).any(1)]
-            natural[side] = int((np.abs(vertex[edge][:, :, axis].mean(1) * way - HALF + INSIDE) < 2.6).sum())
-            ends[side] = np.column_stack([vertex[mine].reshape(-1, 6) + np.tile(middle, 2), look[mine[:, 0], 2], look[mine[:, 0], 0]])
+            natural[side] += int((np.abs(vertex[edge][:, :, axis].mean(1) * way - HALF + INSIDE) < 2.6).sum())
+            ends[side].append(np.column_stack([vertex[mine].reshape(-1, 6) + np.tile(middle, 2), look[mine[:, 0], 2], look[mine[:, 0], 0]]))
     if "water.vertex" in parts:
         vertex, flow = numbers(parts["water.vertex"], 3), numbers(parts["water.flow"], 2)
         edge = loose(numbers(parts["water.index"], 3, "<i4"))
@@ -124,7 +123,7 @@ def gather(folder: Path, key: tuple[int, int], decks: bool) -> dict:
         across = (far[:, 3 if axis == 0 else 11] - middle[axis]) * way - HALF
         close, inner = np.abs(across) < 40, np.abs(across + INSIDE) < 40
         result["sides"][side] = {
-            "height": rim(height, side, 12).copy(), "control": rim(control, side, 12).copy(), "level": rim(level, side, 2).copy(), "ends": np.reshape(ends[side], (-1, 8)), "flows": np.reshape(flows[side], (-1, 6)),
+            "height": rim(height, side, 12).copy(), "control": rim(control, side, 12).copy(), "level": rim(level, side, 2).copy(), "ends": np.concatenate([np.zeros((0, 8)), *ends[side]]), "flows": np.reshape(flows[side], (-1, 6)),
             "sheets": walks[side], "houses": far[close].copy(), "beyond": beyond.get(side), "natural": natural[side],
             "usual": len(doubled(far[inner & (across < -INSIDE)], far[inner & (across >= -INSIDE)])), "deck": deck[np.abs(deck[:, axis] - middle[axis] - way * HALF) < 6]}
     result["houses"] = np.column_stack([far[:, 3], far[:, 11]]) if len(far) else np.zeros((0, 2))

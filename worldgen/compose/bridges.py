@@ -22,10 +22,11 @@ CLEARANCE = 5.0  # metres above what lies below, per level
 SLOPE = {"steps": 0.5, "footway": 0.12, "path": 0.12, "cycleway": 0.08, "rail": 0.03, "light_rail": 0.04}
 RAILS = ("rail", "light_rail", "narrow_gauge")
 ASPHALT, PAVING, CONCRETE, RAIL = (0.075, 0.075, 0.078), (0.17, 0.16, 0.14), (0.30, 0.29, 0.27), (0.20, 0.20, 0.20)
+AIR = 0.35  # metres between the ground and a low deck
 
 
 def is_bridge(item: dict) -> bool:
-    way = item["kind"] == "highway" or item["kind"] == "railway" and item["type"] in RAILS
+    way = item["kind"] == "highway" and item["type"] not in ("proposed", "construction") or item["kind"] == "railway" and item["type"] in RAILS
     return way and item["shape"] == "line" and item["tags"].get("bridge") not in (None, "no") and not item["tags"].get("tunnel")
 
 
@@ -104,15 +105,14 @@ def profile(way: Way, level: dict, below) -> np.ndarray:
     return smooth + (lifted[0] - smooth[0]) * np.exp(-at / 6) + (lifted[-1] - smooth[-1]) * np.exp(-(at[-1] - at) / 6)
 
 
-def build(features: list[dict], height: np.ndarray, grid: Grid, water=lambda x, y: np.full(np.shape(x), -np.inf), replaced=lambda item: False) -> tuple[Mesh, int]:
+def build(features: list[dict], height: np.ndarray, grid: Grid, water=lambda x, y: np.full(np.shape(x), -np.inf), replaced=lambda item: False, decks: list | None = None) -> tuple[Mesh, int]:
+    """decks: what plan() gave, if the ground has been shaped for them since."""
     mesh = Mesh()
     below = lambda x, y: np.maximum(sample(height, grid, x, y), water(x, y))
-    ways = [way for way in (Way(item, grid.half) for item in features if is_bridge(item) and not replaced(item)) if way.length >= 3]
-    if not ways:
-        return mesh, 0
-    for way, z in _profiles(ways, features, below):
+    decks = plan(features, below, grid.half, replaced) if decks is None else decks
+    for way, z in decks:
         _deck(mesh, way, z, below)
-    return mesh, len(ways)
+    return mesh, len(decks)
 
 
 def _profiles(ways: list[Way], features: list[dict], below) -> list[tuple[Way, np.ndarray]]:
@@ -142,9 +142,29 @@ def _side_by_side(decks: list[tuple[Way, np.ndarray]], reach: float = 20.0) -> l
     return decks
 
 
-def plan(features: list[dict], below, half: float) -> list[tuple[Way, np.ndarray]]:
+def plan(features: list[dict], below, half: float, replaced=lambda item: False) -> list[tuple[Way, np.ndarray]]:
     """All bridges of a region with the height of their decks, so that one which crosses several squares fits together."""
-    return _profiles([way for way in (Way(item, half) for item in features if is_bridge(item)) if way.length >= 3], features, below)
+    ways = [way for way in (Way(item, half) for item in features if is_bridge(item) and not replaced(item)) if way.length >= 3]
+    return _profiles(ways, features, below) if ways else []
+
+
+def clear(height: np.ndarray, grid: Grid, decks: list[tuple[Way, np.ndarray]], move=(0.0, 0.0)) -> np.ndarray:
+    """Take away the ground that would come through a deck. At its two ends the deck lies on the ground, from there on it has some air below."""
+    result = height.copy()
+    for way, z in decks:
+        line = way.line - np.asarray(move, float)
+        near = np.nonzero(np.abs(line).max(1) < grid.half - way.width / 2 - 4)[0]
+        if len(line) < 3 or not len(near):
+            continue
+        ahead = np.gradient(line, axis=0)
+        side = np.column_stack([-ahead[:, 1], ahead[:, 0]]) / np.maximum(np.hypot(*ahead.T), 1e-6)[:, None]
+        t = np.clip((np.minimum(near, len(line) - 1 - near) - grid.spacing) / 3.0, 0, 1)  # nearer to its ends a hole would reach out into the way before it
+        top = z[near] - AIR * t * t * (3 - 2 * t)
+        for across in np.arange(-way.width / 2 - 0.6, way.width / 2 + 0.7, 1.0):
+            row, col = (np.rint(v).astype(int) for v in grid.index(*(line[near] + side[near] * across).T))
+            low = height[row, col] - z[near] < 1.5  # else the way leads into a slope, and the map knows more than the heights
+            np.minimum.at(result, (row[low], col[low]), top[low])
+    return result
 
 
 def piece(mesh: Mesh, way: Way, z: np.ndarray, below, limit: float, move: tuple[float, float], avoid=None) -> None:

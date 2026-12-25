@@ -2,7 +2,8 @@
 
 import numpy as np
 import pytest
-from shapely.geometry import LineString, Point, box
+import shapely
+from shapely.geometry import LineString, Point, Polygon, box
 
 from worldgen.compose import ground, package, roads, street, terrain, walks
 from worldgen.geo import Grid, LocalFrame
@@ -307,3 +308,13 @@ def test_steep_paths_above_the_trees_have_posts_with_a_chain():
     assert 80 < len(found["stake"]) < 100 and len(found["chain"]) == len(found["stake"]) - 1
     assert (found["stake"][:, 11] > 0.5).all(), "they stand where one would fall, which is south"
     assert not street.rails(path, slope, GRID, 200, 3100.0) and not street.rails(path, FLAT + 3000, GRID, 200, 2900.0)
+
+
+def test_no_spot_in_the_middle_of_a_road_counts_as_meadow():
+    """Where a path joins a road a gap of a few centimetres may stay between them. Behind its tip the nearest spot of the edge is a corner,
+    and of the two lines that meet there only one tells the right side. Weeds grew on roads and in rooms."""
+    road = box(-50, -6, 50, 6).difference(shapely.union_all([Polygon([(x, 6.1), (x + 0.05, 6.1), (x + lean, 4.6)]) for x, lean in zip(range(-40, 41, 8), (1.6, -1.6, 0.9) * 4)]))
+    away = walks._signed(road, 128, 1.0, 64.0)
+    x, y = np.meshgrid(np.arange(128) - 64.0, 64.0 - np.arange(128))
+    true = shapely.distance(road.boundary, shapely.points(x, y)) * np.where(shapely.contains_xy(road, x, y), 1, -1)
+    assert np.abs(away - np.clip(true, -walks.REACH, walks.REACH)).max() < 0.3

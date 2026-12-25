@@ -156,6 +156,9 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         wet_level[lake["near"]] = lake["level"]
     if running:
         wet_level = np.where(running["wet"], running["level"], wet_level)
+    soil = near
+    decks = bridges.plan(found["map"], lambda x, y: np.maximum(terrain.sample(soil, near_grid, x, y), _over(wet_level, near_grid)(x, y)), near_grid.half, replaced)
+    near = bridges.clear(soil, near_grid, decks)
     views = [m.VIEW for m in built if hasattr(m, "VIEW")]
     spawn = terrain.view_spawn(near, near_grid, *(frame.to_local(*p) for p in views[0]), blocked) if views else None
     spawn = spawn or lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked)
@@ -194,7 +197,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     flowing = write_water(folder, running, near, near_grid, log) if running else None
     if flowing:
         flowing["colour"] = water.tone((seen or {}).get("colours", {}))
-    models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
+    models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log, decks)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
     streets = write_streets(folder, laid, found["map"], near, near_grid, wet, found["cover"], walled, log, walks.outlines(built.values()), crowd, (place.lat, place.lon))
     settled = town.write(folder / "town.land", crowd, near, near_grid, found["map"])
@@ -451,7 +454,12 @@ def chosen_trees(famous: list, frame: LocalFrame, features: list[dict], log) -> 
     return result
 
 
-def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, built: dict, wet_level: np.ndarray | None, log) -> list[dict]:
+def _over(level: np.ndarray, grid: Grid):
+    """The height of the water at places in metres."""
+    return lambda x, y: level[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))]
+
+
+def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, features: list[dict], houses: list, built: dict, wet_level: np.ndarray | None, log, decks: list | None = None) -> list[dict]:
     """Save ordinary buildings, bridges and landmarks as models. Without wet_level the bridges are left as they are."""
     ground_at = lambda x, y: terrain.sample(near, grid, x, y)
     target = folder / "models"
@@ -463,15 +471,11 @@ def write_models(folder: Path, frame: LocalFrame, near: np.ndarray, grid: Grid, 
             city.write(target / "buildings.glb", ground=ground_at, fine=0.8)
             models.append({"name": "建物", "file": "models/buildings.glb", "count": len(houses), "triangles": city.triangles})
             log(f"      {len(houses)} buildings, {city.triangles:,} triangles")
-    def water(x, y):
-        row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(x, y))
-        return wet_level[row, col]
-
-    decks, count = bridges.build(features if wet_level is not None else [], near, grid, water, lambda f: any(m.replaces(f) for m in built))
-    if decks.triangles:
-        decks.write(target / "bridges.glb", ground=ground_at)
-        models.append({"name": "橋", "file": "models/bridges.glb", "count": count, "triangles": decks.triangles})
-        log(f"      {count} bridges, {decks.triangles:,} triangles")
+    spans, count = bridges.build(features if wet_level is not None else [], near, grid, _over(wet_level, grid), lambda f: any(m.replaces(f) for m in built), decks)
+    if spans.triangles:
+        spans.write(target / "bridges.glb", ground=ground_at)
+        models.append({"name": "橋", "file": "models/bridges.glb", "count": count, "triangles": spans.triangles})
+        log(f"      {count} bridges, {spans.triangles:,} triangles")
     for landmark, model in built.items():
         key = landmark.__name__.rsplit(".", 1)[-1]
         if not model.triangles:  # it only corrects the map
