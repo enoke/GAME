@@ -1,3 +1,16 @@
+# State of the work, 25 December 2026, 20:30
+
+Codex writes the code (one session at a time), the coordinator (Claude) runs, looks, checks and puts things into the project. The five Claude agents are not started again. What follows the line further down is the state at the pause of 16:10, kept because the folders of the parts refer to it.
+
+- **Campus, round three: IN THE PROJECT since 20:23 (commit 4f90030, build of 19:11).** 清大 226 houses, 14,986 rooms; 交大 89 houses, 11,296 rooms. Checked in the game: all 315 doors reached from the road, all 315 houses walked to the top storey and back without an obstacle inside; frame rates at 12 places 62.7 to 97.6 on the average, slowest 1 % 47.4 to 63.0; loading 7.1 s. Tests 683 passed, 22 skipped.
+  - Known: at the outermost line of the map (2 km out) the near ground misses the backdrop by up to 3.1 m in eight places, because lots were levelled after the edge was closed. The rule is repaired (terrain.keep_edge); the next build of the campus has it. test_scenes fails on the scene until then.
+  - What still differs from the photographs: codex/notes_round3.md and codex/task2.md.
+- **One map (新竹 with both campuses and their rooms): under way** in scratchpad/round4 (branch onemap of the clone scratchpad/round3). Rules merged, tests 690 passed. fresh.py builds; first the three squares of the campuses, then all 426.
+- **Codex, second task**: codex/task2.md, works in scratchpad/round5; quota again from 23:01.
+- After that: other scenes beside photographs, disk below 8 GB (coordinator/disk.md), show the user stage 3 before stage 4.
+
+---
+
 # Paused on 25 December 2026, about 16:10, at the wish of the user
 
 The user wrote 「暫停這個任務 暫時性收尾」. Nothing goes on until the user says so: no agents, no builds, no Codex (it was to start again at 17:34; it does not).
