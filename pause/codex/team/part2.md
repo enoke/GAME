@@ -1,0 +1,8 @@
+You are agent 2: THE ONE MAP (新竹 with both campuses). R = S/round4, with its own data/regions/新竹 (work files) and data/scenes/新竹 (what the game reads). You change no code but tools/ and the scripts in R; faults go by letter to agent 1 (houses, rooms), agent 3 (ground, paths, bridges, sea), agent 5 (city and county landmarks). Also yours: the open points of P/pause/fix-plants and P/pause/one-map.
+1. Ask P/pause/codex/team/letter_to_2.md for "plants ready" (agent 1), then copy S/round5/godot/assets/plants here. Rebuild the campus squares: `bash S/big.sh bash R/some.sh " -8,-6" -8,-7 -7,-6` (12 minutes). R/logs/regiontours.py must then show 226 houses of 清大 and 89 of 交大 with rooms (學生九舍 failed last time, the rule is repaired).
+2. Every house walked: R/houses.sh I (I = 0..14, about 3 minutes each; change it to use S/big.sh). Aim: no stop inside a house.
+3. Long ways: R/routes.sh a1 a2 a3 b c1 c2 d (LIMIT=1500 for b, c1, c2; through big.sh). a2 (清大 over 清交小徑 to 交大, 1,837 m) and d passed at 23:24. a1 stopped at (-16773, -12878.5) beside a petrol station below a viaduct, a3 at a footbridge that lay on 光復路 and is lifted now.
+4. R/fps.sh (12 places on the campuses and in the city): average 55 or more, slowest 1 % 30 or more. Say how much memory the game takes.
+5. The twelve views of R's campuses against the campus scene (S/onemap/cams_region.txt; pictures of 20:50 in P/shots/photo/region4).
+6. tools/borders.py 新竹 and tools/roadnet.py 新竹 " -17661.6,12724.0" after the last build of anybody; 315 of 316 squares with roads could be reached on foot at 22:58.
+7. When agent 3 has a rule that needs other squares again, build them here (R/some.sh, WORKERS=2) after the coordinator has merged it.

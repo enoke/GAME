@@ -1,0 +1,2 @@
+4 / baseline. No previous entry. Read whole.py and scene_package.gd. Started queued whole.py builds for 7 scenes in S/round7 (logs/build4.log), no swap. No build verified yet.
+fix-ground open #8 pending measurements. fix-light outdoor ridges and sun haze pending. Dropped its indoor lamps, contrast, reflections, shadows and court windows from my work because they belong to indoor/lighting owners. Next compare standard pictures from ../../built/<name>.
