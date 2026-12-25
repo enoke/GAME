@@ -1,0 +1,7 @@
+﻿5 • Checked e66a2a4 against pause/fix-light/changed. indoors.gdshader identical, daylight and lake differ. No edits yet. Three builds queued via tools/heavy.sh, 11 region shots and 11 room shots queued via big.sh. No results yet.
+FOR THE COORDINATOR: Git Bash refused mkdir -p "/c/Users/enoke/Desktop/Program/GAME/shots/photo/team5" (cannot create directory /c/Users/enoke: Permission denied). Please create P/shots/photo/team5. Will check save results when the games run.
+Next inspect reference photos, generation rules and old shots.
+Viewed accept3/sheet1.jpg, region4/stops/sheet.jpg and the three *_1.jpg reference sheets. Point 7 in progress. Changed R/godot/scripts/models.gd + shaders/surface.gdshader: variable bonded stone joints, polish marble and tilt gold sheets, amber light by height for tall floodlit meshes only.
+git diff --check clean. Shader run queued on old 東京鐵塔, no visual or performance result yet. Next numeric tests and ordinary Hsinchu houses.
+Old 東京鐵塔 (not rebuilt) --tasks=light,bench: 79.5 average, 40.6 slowest 1%, 955 frames. 3 saves failed, lake.gdshader grass_tip base conflict, letter_to_4.md sent. No surface shader error logged.
+FOR THE COORDINATOR: P/tools/godot/Godot_v4.8-stable_win64_console.exe --path S/round8/godot -- --automatic --scene=東京鐵塔 --tasks=light,bench --clean could not write user://logs/godot.log or user://light_{noon,evening,night}.jpg. S/team5-check.log. Next tests, photos under team5 when provided.

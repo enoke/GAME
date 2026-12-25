@@ -27,3 +27,5 @@ RULES
 Final message, short: per step done or not, numbers as printed, what you did not check.
 
 YOUR PART
+
+ADDED 00:10: export APPDATA="$(cygpath -w "C:/Users/enoke/AppData/Local/Temp/claude/s/579422097956/scratchpad/appdata/N")" (N is your number) before every game; paths for mkdir and --out as C:/..., not /c/...; games and builds only through the queue.
