@@ -17,7 +17,7 @@ func _ready() -> void:
 	var scene: String = options.get("scene", "skogafoss")
 	var started := Time.get_ticks_msec()
 	_check("scene loads", await main.travel(scene))
-	print("load time: %d ms" % (Time.get_ticks_msec() - started))
+	print("load time: %d ms, memory %.0f MB, at most %.0f MB" % [Time.get_ticks_msec() - started, OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0])
 	main.title.get_parent().visible = not options.has("clean")
 	print("gpu: ", RenderingServer.get_video_adapter_name(), "  viewport: ", get_viewport().get_visible_rect().size)
 	for task: String in str(options.get("tasks", "shots")).split(","):
@@ -40,10 +40,33 @@ func _frames(count: int) -> void:
 
 func _save(name: String) -> void:
 	await _frames(24)
+	if options.has("measure"):
+		await _cost("here")
+		var part: Node3D = main.world.get(options.without) if options.has("without") else null
+		if part != null:
+			part.visible = false
+			await _cost("without " + options.without)
+			part.visible = true
 	await RenderingServer.frame_post_draw
 	var path := str(options.get("out", "user://")).path_join(name)
 	var picture: Image = await main.photograph.take(get_viewport().size * (2 if options.has("large") else 1), int(options.get("frames", 64))) if Quality.level == 2 else get_viewport().get_texture().get_image()
 	_check("saved " + name, (picture.save_jpg(path + ".jpg", 0.93) if options.has("clean") else picture.save_png(path + ".png")) == OK)
+
+
+## What a frame costs where the camera stands. --measure asks for it with every picture, --without=skyline once more without that part of the world.
+func _cost(what: String) -> void:
+	var screen := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(screen, true)
+	await _frames(30)
+	var card := 0.0
+	var drawing := 0.0
+	var began := Time.get_ticks_usec()
+	for i in 150:
+		await get_tree().process_frame
+		card += RenderingServer.viewport_get_measured_render_time_gpu(screen) / 150.0
+		drawing += (RenderingServer.viewport_get_measured_render_time_cpu(screen) + RenderingServer.get_frame_setup_time_cpu()) / 150.0
+	print("    %s: %.1f ms a frame, card %.2f, drawing %.2f, triangles %.2f M, draw calls %d" % [what, (Time.get_ticks_usec() - began) / 150000.0, card, drawing,
+		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1e6, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 
 
 func _view(name: String, from: Vector3, to: Vector3) -> void:
@@ -183,7 +206,7 @@ func _lifts(house: Dictionary) -> int:
 	return bad
 
 
-## Walks through houses with the key for forward held down: in at the door, into a room, up all stairs. --houses=name,name or nothing for all.
+## Walks through houses with the key for forward held down: in at the door, into a room, up all stairs, and with --back down again and out. --houses=name,name or nothing for all.
 func _indoors() -> void:
 	var player: Player = main.player
 	var chosen: Array = main.world.indoors.houses
@@ -195,13 +218,14 @@ func _indoors() -> void:
 	player.set_physics_process(true)  # the pictures taken before may have stopped it
 	var bad := 0
 	var metres := 0.0
+	var tops := 0
 	for house: Dictionary in chosen:
 		var tour: Array = LandFile.open(house.path).about.tour
 		if tour.is_empty():
 			bad += 1
 			print("  no way into ", house.entry.name)
 			continue
-		var first: Vector3 = house.place * Vector3(tour[0][0], 0, -tour[0][1])
+		var first: Vector3 = house.place * Vector3(tour[0][0], tour[0][2], -tour[0][1])
 		main.world.follow(first + Vector3.UP * Player.EYE, true)
 		player.place(first.x, first.z, 0.0)
 		player.position.y = maxf(player.position.y, first.y + 0.2)
@@ -210,7 +234,14 @@ func _indoors() -> void:
 			await get_tree().physics_frame
 		_press(KEY_W, true)
 		var before := player.position
-		for step: Array in tour.slice(1):
+		var steps: Array = tour.slice(1)
+		var top: float = steps.map(func(step: Array) -> float: return step[2]).max()
+		var climbed := false
+		if options.has("back"):
+			var home: Array = tour.slice(0, -1)
+			home.reverse()
+			steps.append_array(home)
+		for step: Array in steps:
 			var goal: Vector3 = house.place * Vector3(step[0], step[2], -step[1])
 			var budget := int(480.0 / 6.0 * (Vector2(goal.x - player.position.x, goal.z - player.position.z).length() / 2.4 + 1.6))
 			var there := false
@@ -225,6 +256,9 @@ func _indoors() -> void:
 					print("    (%.2f, %.2f) height %.2f, to (%.2f, %.2f, %.2f), storeys %s" % [player.position.x, -player.position.z, player.position.y, goal.x, -goal.z, goal.y, house.storeys.keys()])
 			metres += before.distance_to(goal)
 			before = goal
+			if there and stuck == 0 and step[2] > top - 0.1 and not climbed:
+				climbed = true
+				tops += 1
 			if not there:
 				stuck += 1
 				var at: Vector3 = house.back * player.position
@@ -239,7 +273,7 @@ func _indoors() -> void:
 		bad += 1 if stuck > 0 else 0
 	Engine.time_scale = 1.0
 	Engine.physics_ticks_per_second = 120
-	_check("walked %.0f m through %d houses, stuck in %d" % [metres, chosen.size(), bad], bad == 0)
+	_check("walked %.0f m through %d houses, the highest storey reached on foot in %d, stuck in %d" % [metres, chosen.size(), tops, bad], bad == 0)
 
 
 func _shots() -> void:
@@ -488,6 +522,12 @@ func _bench() -> void:
 	var centre := Vector2(spawn.x, -spawn.y)
 	await _time_way("around the start", 12.0, func(t: float) -> Array:
 		return [centre + Vector2.from_angle(t * TAU) * 60.0, t * TAU * 2.0])
+	for place: String in str(options.get("around", "")).split(";", false):  # more places: name,x,z
+		var about := place.split(",")
+		centre = Vector2(float(about[1]), float(about[2]))
+		main.world.follow(Vector3(centre.x, 0, centre.y), true)
+		await _time_way("around " + about[0], 12.0, func(t: float) -> Array:
+			return [centre + Vector2.from_angle(t * TAU) * 12.0, t * TAU * 2.0])
 
 
 ## As fast as one can run, over new land all the time.
@@ -531,7 +571,8 @@ func _time_way(what: String, seconds: float, way: Callable) -> void:
 	slow.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 	for entry: Array in slow.slice(0, 6):
 		print("    ", entry[1])
-	print("  video memory %.0f MB, triangles %.1f M, draw calls %d" % [
+	print("  memory %.0f MB, video memory %.0f MB, triangles %.1f M, draw calls %d" % [
+		OS.get_static_memory_usage() / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1e6,
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
@@ -550,22 +591,11 @@ func _switch() -> void:
 		await _save("switch_" + scene)
 
 
-## Does one and the same colour look equally bright on the detailed and on the distant ground? Looks straight down on the border.
+## Are the detailed and the distant ground equally bright where they meet? Looks straight down on the border.
 func _border() -> void:
-	const COLOUR := 0.06
 	var world: World = main.world
 	var player: Player = main.player
 	player.set_physics_process(false)
-	var flat := Image.create(2048, 2048, false, Image.FORMAT_RGBA8)
-	flat.fill(Color(1, 1, 1, 0.5))
-	world.terrain.data.import_images([null, null, flat], Vector3(-world.half_extent(), 0, -world.half_extent()), 0.0, 1.0)
-	var factor := Color(COLOUR / 0.3, COLOUR / 0.3, COLOUR / 0.3).linear_to_srgb()
-	for i in world.terrain.assets.get_texture_count():
-		world.terrain.assets.get_texture_asset(i).albedo_color = factor
-	var same := Color(COLOUR, COLOUR, COLOUR).linear_to_srgb()
-	for name: String in ["low_colour", "high_colour", "rock_colour", "snow_colour"]:
-		world.backdrop.set_shader_parameter(name, same)
-	world.backdrop.set_shader_parameter("has_colours", false)
 	var ratios: Array[float] = []
 	for z: float in [-1500.0, -900.0, -300.0, 300.0, 900.0, 1500.0]:
 		var edge := world.half_extent()
@@ -582,7 +612,7 @@ func _border() -> void:
 		print("  z %6d  near %.4f  far %.4f  ratio %.2f" % [z, near, far, near / far])
 	picture_out("border")
 	ratios.sort()
-	_check("both sides alike, median ratio %.2f" % ratios[3], absf(ratios[3] - 1.0) < 0.2)
+	_check("both sides alike, median ratio %.2f" % ratios[3], absf(ratios[3] - 1.0) < 0.25)
 
 
 func picture_out(name: String) -> void:

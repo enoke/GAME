@@ -23,7 +23,7 @@ uniform vec3 eye_b = vec3(0.0);
 uniform vec2 moved_a = vec2(0.0);
 uniform vec2 moved_b = vec2(0.0);
 uniform float newer = 0.0;  // share of map b
-uniform float sight = 40000.0;  // metres in which haze hides a cloud to a third
+uniform float sight = 20000.0;  // metres on the way to the clouds in which haze hides them to a third
 
 const float RISE = 1.6;  // the map is finer near the horizon
 
@@ -73,7 +73,8 @@ float _share_in_cloud(vec3 p, int fine, float long) {
 	return clamp(inside / max(long * 1.3, soft) + 0.4, 0.0, 1.0);
 }
 
-// Shares of sunlight, skylight and light from the ground, and how much is covered. All of it already multiplied by the cover.
+// Shares of sunlight, skylight and light from the ground, and how much is covered. All of it already multiplied by the cover, and less the farther away,
+// because haze lies before it.
 vec4 heaps_towards(vec3 eye, vec3 way, float seen, float jump, int steps) {
 	float up = way.y, near = 0.0, far = 0.0;
 	float low = base, high = base + thick * 1.25;
@@ -91,7 +92,7 @@ vec4 heaps_towards(vec3 eye, vec3 way, float seen, float jump, int steps) {
 	far = min(min(far, seen), 70000.0);
 	if (near >= far) return vec4(0.0);
 	float t = near, through = 1.0;
-	vec3 light = vec3(0.0);
+	vec4 light = vec4(0.0);
 	float angle = dot(way, to_sun);
 	// Drops throw most light onwards: rims glow against the sun.
 	float ahead = 0.75 + 0.25 * angle + 2.6 * pow(max(angle, 0.0), 24.0) + 0.7 * pow(max(angle, 0.0), 5.0);
@@ -102,12 +103,12 @@ vec4 heaps_towards(vec3 eye, vec3 way, float seen, float jump, int steps) {
 		vec3 p = eye + way * t;
 		// Wide around there is nothing.
 		if (kind.a < 0.5 && dot(textureLod(heaps, (p.xz - moved) / span, 4.0).rgb, kind.rgb) < 0.004) {
-			t += 230.0;
+			t += max(230.0, t * 0.012);
 			continue;
 		}
 		float soft, inside = _depth_in_cloud(p, t < 12000.0 ? 2 : 1, soft);
 		if (inside <= 0.0) {
-			t += clamp(-inside * 0.45, reach, max(60.0, reach));
+			t += clamp(-inside * 0.45, reach, max(60.0, t * 0.012));  // from far away the way through the layer is long
 			continue;
 		}
 		float d = min(inside / soft, 1.0);
@@ -121,12 +122,12 @@ vec4 heaps_towards(vec3 eye, vec3 way, float seen, float jump, int steps) {
 		float h = clamp((p.y - base) / 600.0, 0.0, 1.0);
 		vec3 share = vec3(0.55 * exp(-over * 0.9) * ahead + 0.45 * exp(-over * 0.20) + 0.12 * exp(-over * 0.035), mix(0.22, 0.85, sqrt(h)), 0.65 * (1.0 - h));
 		float hold = exp(-d * THICKNESS * reach);
-		light += through * (1.0 - hold) * share;
+		light += through * (1.0 - hold) * exp(-t / sight) * vec4(share, 1.0);
 		through *= hold;
 		if (through < 0.015) break;
 		t += reach;
 	}
-	return vec4(light, 1.0 - through);
+	return light;
 }
 
 // A map was painted from another place and at another time. Clouds are about as far as their base.
@@ -155,15 +156,17 @@ vec4 cloud_colours(vec4 shares) {
 	return vec4(sunlight * shares.r + skylight * shares.g + groundlight * shares.b, shares.a) * fading;
 }
 
+// The same as heaps_towards(), from the map.
+vec4 heaps_known(vec3 eye, vec3 way) {
+	vec4 low = newer < 1.0 ? _old_map(map_a, eye, way, eye_a, moved_a) : vec4(0.0);
+	return newer > 0.0 ? mix(low, _old_map(map_b, eye, way, eye_b, moved_b), newer) : low;
+}
+
 // Everything above the eye, from the map. Colour times cover, and cover.
 vec4 clouds_towards(vec3 eye, vec3 way) {
 	vec4 above = ice_towards(eye, way);
 	if (way.y > 0.004 && eye.y < base) {
-		vec4 low = newer < 1.0 ? _old_map(map_a, eye, way, eye_a, moved_a) : vec4(0.0);
-		if (newer > 0.0) {
-			low = mix(low, _old_map(map_b, eye, way, eye_b, moved_b), newer);
-		}
-		low = cloud_colours(low) * exp(-(base - eye.y) / way.y / sight);
+		vec4 low = cloud_colours(heaps_known(eye, way));
 		above = low + above * (1.0 - low.a);
 	}
 	return above;

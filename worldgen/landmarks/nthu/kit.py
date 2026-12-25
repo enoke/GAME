@@ -27,7 +27,7 @@ ORIGIN = (24.7905, 120.9945)
 # Linear reflectance, estimated from daylight photographs.
 WHITE, CREAM, GREY, PALE = (0.62, 0.61, 0.58), (0.52, 0.48, 0.40), (0.30, 0.29, 0.27), (0.44, 0.43, 0.40)
 CONCRETE, DARK, STEEL, STAINLESS = (0.27, 0.26, 0.24), (0.035, 0.036, 0.040), (0.34, 0.345, 0.35), (0.42, 0.425, 0.43)
-PINK, BRICK, TERRACOTTA = (0.375, 0.250, 0.245), (0.34, 0.115, 0.070), (0.36, 0.15, 0.10)
+PINK, BRICK, TERRACOTTA = (0.300, 0.188, 0.184), (0.34, 0.115, 0.070), (0.36, 0.15, 0.10)
 ASPHALT, PAVING, PATH = (0.070, 0.070, 0.073), (0.20, 0.19, 0.17), (0.155, 0.15, 0.14)
 TIMBER, TIMBER_DARK, PLANK = (0.105, 0.048, 0.032), (0.045, 0.027, 0.020), (0.19, 0.115, 0.080)
 PURPLE, NAVY, RED, GOLD = (0.115, 0.018, 0.130), (0.030, 0.045, 0.075), (0.46, 0.022, 0.028), (0.60, 0.40, 0.10)
@@ -37,6 +37,8 @@ ROOF, SOLAR, WATER, RUST = (0.20, 0.195, 0.185), (0.020, 0.032, 0.075), (0.040, 
 
 CUT = 0.3  # how far the ground stays below a floor
 FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
+COURT = "worldgen:court"  # marks the squares before main doors, see courts.py
+BASE = "worldgen:base"  # tells the height of the ground floor of a house, see cuts()
 
 
 def _whole(shape) -> list[Polygon]:
@@ -94,6 +96,7 @@ class Campus(Mesh):
         self.crowns: list[tuple] = []  # flat roofs, see roofs.py
         self.ways: STRtree | None = None  # roads and paths, so that doors look towards them
         self.built: STRtree | None = None  # outlines of all houses, so that no door opens into a wall
+        self.known: tuple | None = None  # outlines of houses whose floors are settled, and their heights
 
     @contextmanager
     def house(self, name: str, shape: Polygon, kind: str = "teaching", **spec):
@@ -103,6 +106,7 @@ class Campus(Mesh):
         self.open = house = House(f"{zlib.crc32(f'{name}{x:.0f}{y:.0f}'.encode()):08x}", name, kind, spec)
         since = {key: len(parts) for key, parts in self.groups.items()}
         yield house
+        shell.part(house, self.houses)
         if house.volumes and not house.doors:
             way_in(self, house)
         self.open = around
@@ -117,9 +121,11 @@ class Campus(Mesh):
 
     def learn_ways(self, features: list[dict]) -> None:
         """Remember where people walk and drive, and where houses stand or will stand."""
-        lines = [self.campus(np.asarray(f["points"], float)[:, :2]) for f in features if f["kind"] == "highway" and len(f["points"]) > 1 and FLOOR not in f["tags"]]
+        lines = [self.campus(np.asarray(f["points"], float)[:, :2]) for f in features if f["kind"] == "highway" and len(f["points"]) > 1 and FLOOR not in f["tags"] and COURT not in f["tags"]]
         self.ways = STRtree([LineString(p) for p in lines]) if lines else None
         self.built = STRtree([self.shape(f) for f in features if f["kind"] == "building" and f["type"] != "roof" and f["shape"] == "area" and len(f["points"]) > 3])
+        settled = [f for f in features if BASE in f["tags"]]
+        self.known = (STRtree([self.shape(f) for f in settled]), [f["tags"][BASE] for f in settled])
 
     @property
     def footprints(self) -> list[np.ndarray]:
@@ -399,7 +405,7 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
     split divides each bay into so many windows with narrow mullions between them. ledge is how far their sills stand out.
     fins and hood are sunshades that stand out so far: upright ones at the piers, level ones over the windows.
     stripes are bands of other tiles, (from, to, colour) in metres above each floor, with a surface of their own if a fourth word names one. units is the share of windows with an air conditioner (0.4 at most).
-    With note=False the rooms behind are not told of these windows. axes are the places of the piers, see lattice().
+    With note=False the rooms behind are not told of these windows. axes are the places of the piers, see lattice(), or of every window: (from, to).
     """
     a, b = np.asarray(a, float)[:2], np.asarray(b, float)[:2]
     length = float(np.hypot(*(b - a)))
@@ -423,9 +429,11 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
         face(0, length, top, top + parapet, 0, surface, band or wall)
         return
     axes = lattice(a, b, bay) if axes is None else axes
-    edge = np.array([corner, *(s + t * pier / 2 for s in axes for t in (-1, 1)), length - corner]).reshape(-1, 2)
+    edge = np.array(axes, float) if np.ndim(axes) == 2 else np.array([corner, *(s + t * pier / 2 for s in axes for t in (-1, 1)), length - corner]).reshape(-1, 2)
     if len(edge) > 1:
         edge = edge[edge[:, 1] - edge[:, 0] > 0.7]
+    if not len(edge):  # its piers leave no room for a window
+        return face(0, length, foot, top + parapet, 0, surface, wall)
     ribs, bays = [], edge  # narrow mullions between the windows of a bay
     if split > 1:
         parts = []
@@ -569,22 +577,40 @@ def conditioner() -> Mesh:
 def level(m: Campus, shape: Polygon) -> float:
     """Height of the ground floor of a house: the middle height of the terrain around it.
 
-    cuts() takes away the earth that rises above that. The heights around a house whose ground has been cut end in a
-    flat top just below its floor, so the same house gets the same floor before and after.
+    cuts() takes away the earth that rises above that, and writes the height into the map: the cuts of the neighbours change
+    the ground, but the same house needs the same floor before and after. Without that, the heights around a house whose
+    ground has been cut end in a flat top just below its floor.
     """
-    ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
-    top = float(np.percentile(ground, 97))
-    base = top + CUT if (np.abs(ground - top) < 0.04).mean() > 0.25 else float(np.median(ground))
+    base = settled(m, shape)
+    if base is None:
+        ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
+        top = float(np.percentile(ground, 97))
+        base = top + CUT if (np.abs(ground - top) < 0.04).mean() > 0.25 else float(np.median(ground))
     if m.open is not None:
         m.open.grounds.append((shape, base))
     return base
 
 
-def cuts(m: Campus) -> list[dict]:
-    """Places where the terrain must not rise above the floors of the houses that were built, and before their doors."""
+def settled(m: Campus, shape: Polygon) -> float | None:
+    """The floor that cuts() has written into the map for this outline."""
+    if m.known is None:
+        return None
+    outlines, heights = m.known
+    found = [(outlines.geometries[i].intersection(shape).area / max(outlines.geometries[i].area, shape.area), heights[i]) for i in outlines.query(shape, predicate="intersects")]
+    share, height = max(found, default=(0.0, None))
+    return height if share > 0.7 else None
+
+
+def cuts(m: Campus, features: list[dict]) -> list[dict]:
+    """Places where the terrain must not rise above the floors of the houses that were built, and before their doors. The floors are written into the map."""
     result = []
     for house in m.houses:
         for shape, base in house.grounds:
+            if settled(m, shape) is None:
+                features.append({"kind": "worldgen", "type": "base", "shape": "area", "points": m.scene(np.asarray(shape.exterior.coords)[:, :2]).tolist(), "holes": [], "tags": {BASE: round(base, 3)}})
+        low = min(v.base for v in house.volumes)
+        bare = [(v.shape, v.base) for v in house.volumes if v.base < low + 1.0 and not any(shape.buffer(0.5).contains(v.shape) for shape, _ in house.grounds)]  # what the builder set down without asking for the ground
+        for shape, base in (*house.grounds, *bare):
             ring = Polygon(shape.exterior).buffer(2.6, join_style="mitre").simplify(0.5)
             rise = max(0.0, float(m.at(*np.asarray(ring.exterior.coords)[:, :2].T).max()) - base)
             result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut"})
@@ -647,6 +673,10 @@ def faces(a, b, heading: float, reach: float = 32.0) -> bool:
     return abs((compass(a, b) - heading + 180) % 360 - 180) < reach
 
 
+def _meant(a, b, which) -> bool:
+    return faces(a, b, which) if np.isscalar(which) else LineString([a, b]).distance(Point(which)) < 0.3
+
+
 def front(shape: Polygon, heading: float, simplify: float = 0.35, near=None) -> tuple[np.ndarray, np.ndarray]:
     """The longest side that faces a compass direction, or the one nearest to a point, from its left to its right end as seen from outside."""
     ring = corners(shape, simplify)
@@ -654,13 +684,14 @@ def front(shape: Polygon, heading: float, simplify: float = 0.35, near=None) -> 
     return max(sides, key=lambda s: np.hypot(*(s[1] - s[0]))) if near is None else min(sides, key=lambda s: LineString(s).distance(Point(near)))
 
 
-def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float | None = None, foot: float | None = None, roof=ROOF, blank=(), sides=(), down: int | None = None, simplify: float = 0.35, inside: bool = True, rail: bool = True, over=None, below: Polygon | None = None, **style) -> tuple[float, float]:
+def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float | None = None, foot: float | None = None, roof=ROOF, blank=(), sides=(), down: int | None = None, simplify: float = 0.35, inside: bool = True, rail: bool = True, over=None, below: Polygon | None = None, cover: str = "concrete", **style) -> tuple[float, float]:
     """A whole building over an outline. Returns the height of its lowest floor above ground and of its roof.
 
-    blank lists the directions of walls without windows, sides pairs of a direction and a style of its own.
+    blank lists the directions of walls without windows, sides pairs of a direction and a style of its own. A point on a wall means this one alone.
     With foot the building stands on another one, otherwise its walls reach below the lowest ground.
     inside=False keeps it free of rooms, rail=False its parapet free of a steel rail.
     over is what stands on it as the next storey, below the outline of the ground floor, so that both walls match.
+    cover is the surface of the roof.
     """
     shape = orient(shape.simplify(simplify))
     ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
@@ -677,13 +708,13 @@ def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float 
         for a, b in zip(ring[:-1], ring[1:]):
             own = {}
             for heading, extra in sides:
-                if faces(a, b, heading):
+                if _meant(a, b, heading):
                     own.update(extra)
-            look = {**style, "blank": any(faces(a, b, h) for h in blank), **own}
+            look = {"axes": lattice(a, b, {**style, **own}.get("bay", 3.6), below) if below is not None else None, **style, "blank": any(_meant(a, b, h) for h in blank), **own}
             if over is not None:
                 look["parapet"] = 0.0
-            facade(m, a, b, base, foot, storeys, sh, down=down, axes=lattice(a, b, look.get("bay", 3.6), below) if below is not None else None, **look)
-    lid(m, shape, top, "concrete", roof)
+            facade(m, a, b, base, foot, storeys, sh, down=down, **look)
+    lid(m, shape, top, cover, roof)
     if m.open is not None and inside and style.get("parapet", 1.0) > 0.15:
         m.open.roofs.append((shape, top, style.get("surface", "plaster"), style.get("wall", WHITE)))
         m.crowns.append((m.open, shape, top, style.get("parapet", 1.0), style.get("surface", "plaster"), style.get("wall", WHITE), rail and storeys > 1 and "metal" not in style.get("surface", "plaster")))
@@ -863,14 +894,22 @@ def roof_boxes(m: Mesh, top: float, boxes, surface: str = "plaster", colour=WHIT
 
 
 def solar(m: Mesh, x: float, y: float, w: float, d: float, heading: float, z: float, rows: int = 4) -> None:
-    """Rows of solar panels on a roof, tilted to the south."""
+    """Rows of solar panels on a roof, tilted to the south. They end before the edge of the roof."""
     a = np.radians(-heading)
     u, v = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
     deep = d / rows
+    roofs = [shape for shape, top, *_ in m.open.roofs if abs(top - z) < 1.5] if getattr(m, "open", None) is not None else []
+    free = union_all(roofs).buffer(-0.9) if roofs else None
     for k in range(rows):
         c = np.array([x, y]) + v * (-d / 2 + deep * (k + 0.5))
         p, q = c - v * deep * 0.42, c + v * deep * 0.42
-        m.quad((*(p - u * w / 2), z + 0.35), (*(p + u * w / 2), z + 0.35), (*(q + u * w / 2), z + 0.35 + 0.16 * deep), (*(q - u * w / 2), z + 0.35 + 0.16 * deep), "glass", SOLAR, solid=False)
+        left, right = -w / 2, w / 2
+        for e in (p, q) if free is not None else ():
+            line = LineString([e + u * left, e + u * right]).intersection(free) if right > left else LineString()
+            along = (np.asarray(max(getattr(line, "geoms", [line]), key=lambda part: part.length).coords).reshape(-1, 2) - c) @ u
+            left, right = (along.min(), along.max()) if len(along) > 1 else (0.0, 0.0)
+        if right - left > 1.0:
+            m.quad((*(p + u * left), z + 0.35), (*(p + u * right), z + 0.35), (*(q + u * right), z + 0.35 + 0.16 * deep), (*(q + u * left), z + 0.35 + 0.16 * deep), "glass", SOLAR, solid=False)
 
 
 def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = 0.34, landing: float = 1.4, cheeks: bool = True) -> float:

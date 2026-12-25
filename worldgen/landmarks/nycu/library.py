@@ -11,7 +11,7 @@ from . import parts as P
 
 STOREYS, STOREY = 8, 3.9  # the map counts nine with the basement; the height of a storey is estimated from photos
 OPEN, PORCH = 0.62, 3  # from this share of the length to the northern end the three lowest storeys stand open behind columns
-TILE = (0.50, 0.415, 0.375)
+TILE = (0.45, 0.362, 0.320)
 DEEP = 1.1  # the glass lies so far behind the bands
 
 

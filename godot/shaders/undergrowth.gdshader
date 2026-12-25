@@ -55,7 +55,7 @@ void vertex() {
 	if (sort == PLUMES) {
 		sort -= step(0.25, hash(spot * 23.0));
 	}
-	if (land.w < -9e4 || land.y < 0.6 || land.w > bamboo_from && (sort > PLUMES || dice > 0.3)) {
+	if (land.w < -9e4 || land.y < 0.6 || sort < 0.0 && land.w > ferns_until + 300.0 * (more - 0.8) || land.w > bamboo_from && (sort > PLUMES || dice > 0.3)) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
 		float turn = dice * TAU, c = cos(turn), s = sin(turn);
@@ -84,7 +84,8 @@ void fragment() {
 	ALBEDO = leaf.rgb * bright;
 	if (sort == PLUMES) {
 		float pale = max(dot(leaf.rgb, vec3(0.333)) - 0.16, 0.0);
-		ALBEDO *= mix(vec3(1.0), vec3(1.0, 0.92, 0.78), min(pale * 5.0, 1.0)) / (1.0 + 5.0 * pale);  // threads of a plume shade each other
+		float thread = min(pale * 5.0, 1.0);
+		ALBEDO *= mix(vec3(1.0), vec3(1.0, 0.92, 0.78) * (0.25 + 0.75 * leaf.a), thread) / (1.0 + 6.0 * pale);  // they shade each other, and one sees the dark tuft between them
 	}
 	BACKLIGHT = vec3(0.42, 0.50, 0.14) * sun_reach(1.0 - UV.y, sunward);  // the engine multiplies it with the colour
 	AO = mix(1.0, 0.4, UV.y * UV.y);

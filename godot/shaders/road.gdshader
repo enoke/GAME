@@ -1,9 +1,10 @@
 shader_type spatial;
 render_mode cull_disabled;
 // Asphalt with lane markings, and railway tracks. UV: metres across from the middle, metres along.
-// CUSTOM0: width, metres to the next junction, style (see roads.py), whether pedestrians cross here (on a median: whether plants grow there).
+// CUSTOM0: width, metres to the next junction, style (see roads.py), and a number: 1 where pedestrians cross, 2 where a yellow grid keeps a mouth free too, 4 and 8 more where cars stand at the left and right edge. On a median 1 where plants grow.
 
 #include "shade.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -18,6 +19,7 @@ varying flat float width;
 varying float junction;
 varying flat int style;
 varying flat float crossed;
+varying flat vec2 stand;  // whether cars stand at the left and at the right edge
 varying vec3 world;
 
 float hash(vec2 p) {
@@ -36,7 +38,9 @@ void vertex() {
 	width = CUSTOM0.x;
 	junction = CUSTOM0.y;
 	style = int(CUSTOM0.z + 0.5);
-	crossed = CUSTOM0.w;
+	int code = int(CUSTOM0.w + 0.5);
+	crossed = float(code & 3);
+	stand = vec2(float((code >> 2) & 1), float((code >> 3) & 1));
 	vec4 at = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	world = at.xyz;
 	vec3 seen = (VIEW_MATRIX * at).xyz;
@@ -115,7 +119,7 @@ void fragment() {
 		float near = smoothstep(0.03, 0.008, grain.x);
 		float block = hash(floor(vec2(y / 130.0, width * 7.0)) + 5.0);  // the city renews one stretch after the other
 		float old = clamp(0.35 + 0.8 * block + 0.5 * (wide.g - 0.5), 0.1, 1.0);
-		colour *= mix(vec3(0.056, 0.057, 0.060), vec3(0.094, 0.092, 0.089), old) * (0.86 + 0.28 * mix(middle.g, close.g, 0.35));
+		colour *= mix(vec3(0.050, 0.051, 0.054), vec3(0.084, 0.082, 0.079), old) * (0.86 + 0.28 * mix(middle.g, close.g, 0.35));
 		rough = mix(rough, 0.95, old * 0.5);
 		// Tyres polish two tracks per lane, oil drips between them.
 		float lanes = style == 2 ? max(1.0, round((side - 0.6) / 3.2)) : style == 3 ? max(1.0, round((width - 0.9) / 3.3)) : 1.0;
@@ -134,7 +138,7 @@ void fragment() {
 		colour *= mix(1.0, mix(0.68, 1.10, step(0.6, fract(luck * 29.0))) * mix(1.0, 0.85 + 0.3 * close.b, near), filled);
 		float seal = band(beyond, 0.0, 0.035, grain.y) * step(luck, 0.09) * 0.75;
 		// The base has given way in a few places only, there the surface is crazed. Elsewhere a long crack comes every forty metres or so.
-		float weak = smoothstep(0.70, 0.80, noise(world.xz / 38.0 + 7.0)) * smoothstep(0.25, 0.5, old);
+		float weak = smoothstep(0.80, 0.90, noise(world.xz / 38.0 + 7.0)) * smoothstep(0.25, 0.5, old);
 		float crack = texture(wear, world.xz / 9.7).r * weak * (1.0 - filled);
 		float part = floor(y / 40.0), fate = hash(vec2(part, floor(width * 23.0) + 11.0)), in_part = fract(y / 40.0) * 40.0;
 		float bend = 0.7 * noise(world.xz / 2.3) + 0.16 * noise(world.xz / 0.4) + 0.04 * noise(world.xz / 0.07), thin = 0.004 + 0.006 * noise(world.xz / 1.1);
@@ -166,11 +170,15 @@ void fragment() {
 			float edge = band(abs(x), side - (campus && !ditched ? 0.16 : 0.52), 0.055, grain.x) * smoothstep(0.4, 0.6, junction);
 			red = stop ? edge : 0.0;
 			yellow = !stop && (campus || rule < 0.52) ? edge : 0.0;
-			white = !stop && !campus && rule >= 0.52 && style != 0 ? band(abs(x), side - 0.52, 0.075, grain.x) * open_road : 0.0;
+			float bays = x < 0.0 ? stand.x : stand.y;
+			red *= 1.0 - bays;
+			yellow *= 1.0 - bays;
+			white = bays * step(abs(x), side - 0.2) * max(band(abs(x), side - 2.2, 0.05, grain.x), step(side - 2.2, abs(x)) * band(fract((y - 0.9) / 6.2 + 0.5) - 0.5, 0.0, 0.05 / 6.2, grain.y / 6.2));
+			white += !stop && !campus && rule >= 0.52 && style != 0 ? band(abs(x), side - 0.52, 0.075, grain.x) * open_road : 0.0;
 		}
 		if (style == 1) {
 			yellow = max(yellow, mix(band(x, 0.0, 0.06, grain.x) * dash, band(abs(x), 0.11, 0.05, grain.x), smoothstep(26.0, 24.0, junction)) * open_road);
-		} else if (style == 2 || campus && width > 6.4) {
+		} else if (style == 2 || campus && width > 6.4 && stand.x + stand.y < 0.5) {
 			yellow = max(yellow, band(abs(x), 0.11, 0.05, grain.x) * open_road);
 		}
 		if (style == 2 || style == 3) {
@@ -180,7 +188,12 @@ void fragment() {
 		if (crossed > 0.5 && width >= 5.5) {
 			float zebra = step(0.6, junction) * step(junction, 3.6);
 			zebra *= step(0.35, rule) + (campus ? 0.0 : 1.0);
-			white = max(white, min(zebra, 1.0) * band(fract(x / 0.8) - 0.5, 0.0, 0.2, grain.x / 0.8) * step(abs(x), side - 0.6));
+			zebra = min(zebra, 1.0) * step(abs(x), side - 0.6);
+			if (campus && fract(block * 29.0) < 0.45) {  // broad slanting bars of yellow
+				yellow = max(yellow, zebra * band(fract((x + junction) / 1.15) - 0.5, 0.0, 0.25, grain.x / 1.15));
+			} else {
+				white = max(white, zebra * band(fract(x / 0.8) - 0.5, 0.0, 0.2, grain.x / 0.8));
+			}
 			bool boxed = width >= 9.0;  // scooters wait in a box of their own in front of the cars
 			float stop_at = boxed ? 8.4 : 5.0;
 			float lane_part = step(abs(x), side - 0.6) * (comes ? 1.0 : 0.0) * (style == 3 ? 1.0 : step(0.2, right));
@@ -197,6 +210,12 @@ void fragment() {
 				white = max(white, symbol(arrow, vec2(across, ahead + stop_at + 6.5), vec2(1.1, 4.6)));
 				white = max(white, symbol(SLOW, vec2(across, ahead + 39.0), vec2(1.7, 4.2)) * step(0.55, rule));
 			}
+		}
+		if (crossed > 1.5) {  // a yellow grid before the mouth of a side road: nobody may stop on it
+			float within = min(-junction, side - 0.45 - abs(x));
+			vec2 slant = abs(fract(vec2(x + y, x - y) / 2.6) - 0.5);
+			float net = max(smoothstep(0.035 + grain.x / 2.6, 0.035 - grain.x / 2.6, 0.5 - slant.x), smoothstep(0.035 + grain.x / 2.6, 0.035 - grain.x / 2.6, 0.5 - slant.y));
+			yellow = max(yellow, step(0.0, within) * max(net, band(within, 0.09, 0.09, grain.x)));
 		}
 		if (campus && junction > 14.0 && fract(rule * 37.0) < 0.6) {
 			white = max(white, symbol(SLOW, vec2(-off, -sign(x) * (fract(y / 64.0) - 0.5) * 64.0), vec2(1.5, 2.4)));
@@ -260,4 +279,5 @@ void fragment() {
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, vec3(0.0));
 	AO = sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

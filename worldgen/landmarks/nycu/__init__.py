@@ -12,9 +12,10 @@ from shapely.ops import unary_union
 from ...indoors import shell
 from ...indoors.house import whole
 from ...mesh import Mesh
-from ..nthu import buildings, roofs, stops
+from ..nthu import buildings, courts, roofs, stops
 from ..nthu import kit as K
-from . import auditorium, blocks, garden, gates, grounds, library, office, rooms
+from ..nthu import lake as waters
+from . import auditorium, blocks, electronics, garden, gates, grounds, library, office, rooms
 from . import parts as P
 from . import sports
 
@@ -30,7 +31,7 @@ SOURCES = [
     {"source": "浩然圖書資訊中心: use of the storeys, read", "license": "facts only", "credit": "館員參訪報告, 東海大學圖書館", "url": "https://dcollection.lib.thu.edu.tw/"},
 ]
 OWN = "worldgen:model"  # marks the map features that a model of this package stands in for
-MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build, "中正堂": auditorium.build,
+MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build, "中正堂": auditorium.build, "電子資訊大樓": electronics.build,
           **{name: blocks.builder(name) for name in blocks.TABLE}}
 OPEN = {"司令台"}  # without rooms
 FOLDER = Path(__file__).parent
@@ -41,6 +42,8 @@ PLAQUE = ((-28.0, 12.0), (-18.0, 2.0))
 # Houses with a station of electric kick scooters beside the road before them, see street.py.
 STATIONS = ("工程三館", "工程四館", "科學一館", "科學三館", "綜合一館", "中正堂", "第二餐廳")
 STATION = "worldgen:station"
+GROVE = "worldgen:grove"  # marks the 黑板樹 before 工程六館, as on its photograph
+PONDS = {"荷花池": (-0.3, 6.0, None)}  # small waters that the terrain data does not show, see nthu/lake.py
 PAVILIONS = {"九思亭": 6.0, "振吾亭": 5.0, "樹下涼亭": 4.0}  # width in metres, estimated
 
 
@@ -51,7 +54,7 @@ def replaces(feature: dict) -> bool:
 
 def amend(features: list[dict]) -> None:
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
-    features[:] = [f for f in features if STATION not in f["tags"]]
+    features[:] = [f for f in features if STATION not in f["tags"] and GROVE not in f["tags"]]
     grounds.pave(features)
     houses = [(f, P.area(f)) for f in P.on_campus(features) if f["kind"] in ("building", "building:part") and f["shape"] == "area"]
     modelled = [shape for f, shape in houses if f["kind"] == "building" and f["tags"].get("name") in MODELS]
@@ -70,18 +73,26 @@ def amend(features: list[dict]) -> None:
             modelled.append(P.Polygon(side.ring(-4.0, side.length + 4.0, 0.0, sports.FORECOURT)))
         elif f["kind"] == "building" and f["tags"].get("name") == "第二餐廳" and (deck := blocks.terrace(shape)) is not None:
             modelled.append(P.Polygon(deck))
+        elif f["kind"] == "building" and f["tags"].get("name") == "資訊技術服務中心" and (court := blocks.terrace(shape)) is not None:
+            modelled.append(P.Polygon(court))
+        elif f["kind"] == "building" and f["tags"].get("name") == "人社一館":  # the largest bay of the outline is the court before its door
+            modelled.append(blocks.court_of(shape))
+    for f, *_ in _decks(features):
+        f["tags"][OWN] = "nycu"
     for shape in modelled:  # no grass and no trees where rooms are
         K.floor(features, NAME, shape.buffer(0.3, join_style="mitre"))
     roads = stops.Roads(features)
     for f, shape in houses:
         if f["kind"] == "building" and f["tags"].get("name") in STATIONS and (found := roads.edge(shape.centroid.coords[0], 1.7, 90.0)) is not None:
             features.append({"kind": "amenity", "type": "kick-scooter_rental", "shape": "point", "points": [found[0].tolist()], "holes": [], "tags": {"amenity": "kick-scooter_rental", STATION: "nycu"}})
+    features.append({"kind": "natural", "type": "grove", "shape": "area", "points": [[100.0, -453.0], [128.0, -453.0], [128.0, -471.0], [100.0, -471.0], [100.0, -453.0]], "holes": [], "tags": {"species": "Alstonia scholaris", "height": "11", GROVE: "nycu"}})
 
 
 def site(frame, ground, features) -> list[dict]:
     plain = K.Campus(frame, ground, far=True)
     _houses(plain, features)
-    return grounds.site(features, ground) + K.cuts(plain)
+    courts.lay(plain, features, "nycu")
+    return grounds.site(features, ground) + waters.site(plain, features, PONDS) + K.cuts(plain, features)
 
 
 def _houses(m: K.Campus, features: list[dict]) -> None:
@@ -108,13 +119,13 @@ def _water(features: list[dict], name: str):
 
 
 def _gate_walls(m: Mesh, features: list[dict], ground) -> None:
-    """The walls stand beside the lanes, so their place follows from the guard houses. Lengths estimated from photos."""
+    """The walls stand beside the lanes, so their place follows from the guard houses."""
     for f in P.on_campus(features):
         if f["kind"] != "building" or f["tags"].get("name") not in ("北大門", "南大門"):
             continue
         x, y = P.area(f).centroid.coords[0]
-        if f["tags"]["name"] == "北大門":  # west of the lanes, bending from 大學路 into the campus
-            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in ((-33, 27), (-26, 23.5), (-20, 19), (-15.5, 13), (-13.5, 6), (-13.5, -1))][::-1], ground, 1.9)
+        if f["tags"]["name"] == "北大門":  # after the aerial photograph: west of the lanes, bending from 大學路 into the campus
+            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in ((-12.2, 22.1), (-8.8, 17.0), (-7.8, 10.0), (-9.2, 5.0), (-12.0, 1.0), (-15.0, -3.5))][::-1], ground, 1.9)
         else:
             gates.monument(m, *[(x + dx, y + dy) for dx, dy in SOUTH], ground)
             gates.plaque(m, *[(x + dx, y + dy) for dx, dy in PLAQUE], ground)
@@ -140,12 +151,22 @@ def _lake(m: Mesh, features: list[dict], ground) -> None:
     garden.columns(m, bank.interpolate(start).coords[0], bank.interpolate(start + 14).coords[0], ground)
 
 
+def _decks(features: list[dict]):
+    """The walks of wood over 荷花池: each with the outline of the water and its line, from the bank."""
+    pond = _water(features, "荷花池")
+    for f in P.on_campus(features) if pond is not None else ():
+        if f["kind"] == "highway" and f["shape"] == "line" and f["tags"].get("bridge") == "yes" and (line := LineString(f["points"])).intersects(pond):
+            yield f, pond, line if not pond.contains(Point(line.coords[0])) else line.reverse()
+
+
 def _pond(m: Mesh, features: list[dict], ground) -> None:
     """荷花池 has thick round posts of granite with a groove below their heads, and a chain of steel."""
     pond = _water(features, "荷花池")
     if pond is None:
         return
-    water = float(np.min(ground(*np.asarray(pond.buffer(1.0).exterior.coords)[:, :2].T)))
+    water = float(np.median(ground(*np.asarray(pond.buffer(1.5).exterior.segmentize(3).coords)[:, :2].T))) - 0.3  # as waters.surface()
+    for _, _, line in _decks(features):
+        garden.lotus_deck(m, line.coords, water, ground)
     paths = [LineString(f["points"]).buffer(1.4) for f in P.on_campus(features) if f["kind"] == "highway" and f["shape"] == "line" and len(f["points"]) > 1]
     garden.shore(m, pond, ground, water, paths, P.STEEL, ((0.19, 0), (0.19, 1.40), (0.175, 1.41), (0.175, 1.44), (0.19, 1.45), (0.19, 1.57), (0.16, 1.61), (0.0, 1.62)))
 
@@ -227,9 +248,16 @@ def _open_air(m: Mesh, features: list[dict], ground) -> None:
 def _whole(frame, ground, features, far: bool) -> K.Campus:
     m, around = K.Campus(frame, ground, far), Mesh()  # the houses are given in campus metres, what lies around them in metres of the scene
     _houses(m, features)
+    for shape, _, _, name in waters.ponds(m, features, PONDS):
+        if far:
+            K.lid(m, shape.buffer(1.2), waters.surface(m, shape), "water", K.WATER, solid=False)
+        else:
+            waters.pond(m, shape, waters.surface(m, shape), name)
     _open_air(around, features, ground)
     for key, parts in around.groups.items():
         m.groups.setdefault(key, []).extend(parts)
+    if not far:
+        shell.clear(m)
     return m
 
 

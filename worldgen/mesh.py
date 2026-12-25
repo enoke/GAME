@@ -16,7 +16,7 @@ import numpy as np
 from . import shelter
 
 # Surfaces that the game knows. It adds the detailed texture, the model gives the colour.
-SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window")
+SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window", "squares")
 # Things thinner than this, in metres, are drawn only near the player: bars and frames, then railings and air conditioners.
 THIN = (0.16, 0.75)
 CELLS = (0.25, 0.5, 1.0)  # their cells, as shares of those for walls

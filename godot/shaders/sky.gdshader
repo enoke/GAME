@@ -23,7 +23,8 @@ void sky() {
 		// Half a degree wide, darker towards its rim.
 		float off = length(EYEDIR - sunward) / 0.00465;
 		if (off < 1.04) {  // haze before a cloud lets some of what is behind it through, and of the sun nothing may be left
-			float cloud = clouds_towards(POSITION, EYEDIR).a * (1.0 - kind.a);
+			float clear = exp(-(base - POSITION.y) / max(EYEDIR.y, 0.004) / sight);
+			float cloud = clouds_towards(POSITION, EYEDIR).a / max(clear, 0.02) * (1.0 - kind.a);
 			light += disc * smoothstep(1.04, 0.96, off) * (0.4 + 0.6 * sqrt(max(1.0 - off * off, 0.0))) * pow(smoothstep(0.85, 0.0, cloud), 3.0);
 		}
 		vec4 mist = air_misted(POSITION, POSITION + EYEDIR * 8000.0);

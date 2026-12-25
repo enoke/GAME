@@ -21,9 +21,18 @@ vec3 land_mood(vec4 patches, vec4 wide, vec3 up, float ridge) {
 	return mix(vec3(0.66, 0.84, 0.72), vec3(1.42, 1.18, 1.02), smoothstep(0.15, 0.90, dry));
 }
 
-// A lawn is watered and cut everywhere alike, but every step another kind of grass has the upper hand. fine: the fields of the land every nine metres.
-vec3 land_even(vec3 mood, vec4 fine) {
-	return mix(vec3(1.0), mood, 0.75) * mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
+// Where the fields of the land are read once more for a lawn, every 3.7 metres.
+vec2 land_close(vec2 spot) {
+	return vec2(spot.x * 0.6 - spot.y * 0.8, spot.y * 0.6 + spot.x * 0.8) / 3.7;
+}
+
+// A lawn is cut everywhere alike, but every step another kind of grass has the upper hand, dark leaves of weeds sit between them,
+// thin places dry to straw, and every tuft throws a little shade. Without that it looks like cloth. fine: the fields every nine metres, close: see land_close().
+vec3 land_even(vec3 mood, vec4 fine, vec4 close) {
+	float weeds = smoothstep(0.48, 0.68, fine.g * 0.40 + close.r * 0.35 + fine.a * 0.25);
+	float dry = smoothstep(0.52, 0.82, fine.r * 0.45 + close.g * 0.35 + fine.a * 0.20);
+	vec3 kind = mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
+	return mix(vec3(1.0), mood, 0.75) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.79, 1.31, smoothstep(0.10, 0.90, close.a));
 }
 
 // Where a lawn wears thin and the soil shows: in the shade of trees and walls, and in spots here and there. sky: see sky_share().
@@ -35,6 +44,11 @@ float land_bare(vec4 patches, vec4 fine, float sky) {
 float land_swath(vec2 spot, vec4 patches) {
 	float at = (spot.x * 0.83 + spot.y * 0.56 + 1.1 * patches.r) / 1.2;
 	return clamp(sin(at * PI) * 2.2, -1.0, 1.0) * smoothstep(0.30, 0.70, patches.b);
+}
+
+// Blades shine one by one. As a whole they are no sheet that mirrors a low sun, least of all when one looks against it.
+float land_shine(vec3 from_eye, vec3 sun) {
+	return smoothstep(0.0, 0.6, sun.y) * (1.0 - 0.92 * smoothstep(-0.1, 0.7, dot(from_eye, sun)));
 }
 
 // Beds of harder and softer rock, -1 to 1, slightly tilted and bent. The same as beds() in terrain.py, which makes ledges of them.

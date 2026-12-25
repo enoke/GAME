@@ -6,6 +6,7 @@ extends Node
 
 const FRAMES := 96
 const WARM := 3  ## frames that are thrown away while the graphics card settles
+const LATE := 2000  ## milliseconds without a new program for the graphics card until all are taken to be ready
 const MARGIN := 12  ## pixels around the picture, so that a frame can be moved by whole pixels as well
 const SHUTTER := 0.006  ## seconds that pass for wind and water
 const STOP := 8.0  ## f-number
@@ -39,6 +40,8 @@ var _sun_at: Basis
 var _sun_width := 0.5
 var _view := []
 var _rest := 0.0
+var _programs := 0
+var _changed := -LATE  ## when the last of them was begun
 
 
 func _ready() -> void:
@@ -78,6 +81,7 @@ func _ready() -> void:
 	_dome.directional_shadow_split_1 = 0.04
 	_dome.directional_shadow_split_2 = 0.13
 	_dome.directional_shadow_split_3 = 0.4
+	_dome.directional_shadow_pancake_size = 90.0
 	_dome.layers = Daylight.LIGHT
 	add_child(_dome)
 	_adding.set_shader_parameter("frame", _stage.get_texture())
@@ -145,8 +149,8 @@ func _begin(size: Vector2i, frames: int) -> void:
 	_showing.set_shader_parameter("film", daylight.look.adjustment_color_correction)
 	_showing.set_shader_parameter("white", daylight.look.tonemap_white)
 	daylight.clouds.material.set_shader_parameter("steps", 70)
-	get_viewport().disable_3d = true
-	_screen.visible = true
+	_programs = _translated()
+	_changed = -LATE
 	_last = Time.get_ticks_usec()
 
 
@@ -184,6 +188,16 @@ func _process(_delta: float) -> void:
 		_rest = 0.0
 		return
 	_step += 1
+	# The first picture asks for programs that the game itself has not used. What waits for one is missing until it is ready.
+	if _step <= 0:
+		if _translated() != _programs:
+			_programs = _translated()
+			_changed = Time.get_ticks_msec()
+		if Time.get_ticks_msec() - _changed < LATE:
+			_step = mini(_step, -1)
+	if _step == 1:  # now there is something to show
+		get_viewport().disable_3d = true
+		_screen.visible = true
 	_showing.set_shader_parameter("share", maxf(share(), 1.0 / _frames))
 	if _step >= _frames:
 		_stage.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -195,6 +209,10 @@ func _process(_delta: float) -> void:
 	var now := Time.get_ticks_usec()
 	Engine.time_scale = clampf(SHUTTER / _frames * 1e6 / maxf(now - _last, 1000.0), 1e-5, 1.0)
 	_last = now
+
+
+func _translated() -> int:
+	return RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE) + RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)
 
 
 func _wait() -> void:

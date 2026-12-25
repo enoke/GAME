@@ -19,6 +19,7 @@ from . import cottages
 from .terrain import sample
 
 STOREY = 3.3
+OPEN = ("roof", "carport")  # roofs on posts
 LEVELS = {"house": 2, "detached": 2, "farm": 2, "cabin": 1, "hut": 1, "shed": 1, "garage": 1, "garages": 1, "barn": 2, "farm_auxiliary": 1, "greenhouse": 1, "roof": 1, "kiosk": 1,
           "apartments": 5, "residential": 3, "hotel": 5, "office": 6, "commercial": 4, "retail": 2, "industrial": 2, "warehouse": 2, "school": 3, "university": 4, "hospital": 5,
           "church": 4, "chapel": 2, "temple": 2, "shrine": 1, "train_station": 2, "stadium": 5}
@@ -124,7 +125,7 @@ def guess_heights(found: list[Outline]) -> None:
         levels = LEVELS.get(o.kind) or (1 if o.shape.area < (200 if country else 35) else 2 if country or o.shape.area < 160 else 3)
         levels = min(levels, 2) if country and o.kind not in ("church", "apartments") else levels
         height = levels * STOREY
-        if tree is not None and o.kind not in ("garage", "garages", "shed", "hut", "kiosk", "roof", "greenhouse") and o.shape.area > 40:
+        if tree is not None and o.kind not in ("garage", "garages", "shed", "hut", "kiosk", *OPEN, "greenhouse") and o.shape.area > 40:
             near = [known[i].high for i in tree.query(o.shape.centroid.buffer(180)) if known[i].high < 60]
             if len(near) >= 3:
                 height = float(np.median(near)) * (0.75 + 0.5 * (o.seed % 100) / 100)
@@ -186,10 +187,22 @@ def _roof(mesh: Mesh, o: Outline, ring: np.ndarray, eaves: float, top: float, su
         mesh.add([*lower, rb, ra], [[0, 1, 2], [0, 2, 3]], surface, colour, uv=[[0, 0], [run, 0], [run, rise], [0, rise]])
 
 
+def _posts(mesh: Mesh, o: Outline, height: np.ndarray, grid: Grid, top: float) -> None:
+    """What carries a roof without walls: steel posts at its corners and along its edges."""
+    inner = o.shape.buffer(-0.5, join_style="mitre")
+    for part in getattr(inner, "geoms", [inner]):
+        ring = np.asarray(part.simplify(0.4).exterior.coords)[:, :2]
+        for a, b in zip(ring[:-1], ring[1:]):
+            for t in np.arange(count := max(1, round(float(np.hypot(*(b - a))) / 6.0))) / count:
+                x, y = a + (b - a) * t
+                low = float(sample(height, grid, x, y)) - 0.4
+                mesh.lathe((x, y, low), [(0.09, 0.0), (0.09, top - low)], "painted_metal", (0.30, 0.31, 0.31), segments=8, smooth=True)
+
+
 def _cottage(mesh: Mesh, o: Outline, floor: float, foot: float, country: str) -> bool:
     """Draw it as a house of the country, if it is one: with a gabled roof, not too large, and of angles that are square."""
     shape = o.tags.get("roof:shape")
-    if o.item["kind"] != "building" or o.low > 0.5 or o.sacred or o.ruin or o.carries or o.high > 14 or shape not in (None, "gabled") or o.kind in ("roof", "greenhouse", "kiosk", "apartments", "stadium") or o.shape.interiors:
+    if o.item["kind"] != "building" or o.low > 0.5 or o.sacred or o.ruin or o.carries or o.high > 14 or shape not in (None, "gabled") or o.kind in (*OPEN, "greenhouse", "kiosk", "apartments", "stadium") or o.shape.interiors:
         return False
     use = "church" if o.kind in ("church", "chapel") else "barn" if o.kind in BARNS or o.kind == "yes" and o.shape.area > 330 and not {"name", "tourism", "amenity"} & o.tags.keys() else "home"
     known = lambda key, surfaces, fallback: (surfaces.get(o.tags.get(f"{key}:material", "")), linear(o.tags[f"{key}:colour"], fallback) if f"{key}:colour" in o.tags else None)
@@ -230,7 +243,7 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid, place: tuple | N
         shape = o.tags.get("roof:shape")
         if sacred and shape is None:
             shape = o.tags["roof:shape"] = "hipped"
-        if shape is None and o.item["kind"] == "building" and old and not tall and o.shape.area < 450 and o.shape.minimum_rotated_rectangle.area < o.shape.area * 1.25 and o.kind not in ("garage", "garages", "roof", "greenhouse", "kiosk"):
+        if shape is None and o.item["kind"] == "building" and old and not tall and o.shape.area < 450 and o.shape.minimum_rotated_rectangle.area < o.shape.area * 1.25 and o.kind not in ("garage", "garages", *OPEN, "greenhouse", "kiosk"):
             shape = o.tags["roof:shape"] = "gabled"
         pitched = shape not in (None, "flat", "skillion") and len(ring) >= 3
         roof_colour = linear(o.tags.get("roof:colour"), ROOF_FLAT if sacred else ROOF_TILE if pitched and not dense else ROOF_METAL if pitched else ROOF_FLAT)
@@ -241,6 +254,9 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid, place: tuple | N
             rise = o.roof or min(width * 0.35, (top - foot) * 0.45, 6.0)
             eaves = top - rise if o.tags.get("height") or o.tags.get("building:part") else top
             top = eaves + rise
+        if standing := o.kind in OPEN and o.low <= 0.5 and eaves - floor > 2.2:
+            _posts(mesh, o, height, grid, eaves - 0.3)
+            foot = eaves - 0.35
         windows = not sacred and not o.ruin and material not in ("wood", "metal") and o.kind not in ("garage", "garages", "shed", "roof", "greenhouse", "barn", "hut") and eaves - foot > 3 and o.shape.area > 25
         surface = "facade" if windows and material in ("", "plaster", "concrete", "glass", "cement_block", "brick") else WALLS.get(material, "glass" if o.kind == "greenhouse" else "wood" if sacred else "plaster")
         if surface == "facade" and shades is MODERN and (tall or o.seed % 2):
@@ -253,7 +269,7 @@ def build(found: list[Outline], height: np.ndarray, grid: Grid, place: tuple | N
             walls = {"bay": 2.8, "v_range": ((foot - base) * storeys * STOREY / (eaves - base), storeys * STOREY)}
         if eaves - foot > 0.2:
             mesh.prism(o.shape.simplify(0.15).exterior.coords, foot, eaves, surface, colour, top=roof_surface, top_colour=roof_colour,
-                       holes=[h.coords for h in o.shape.interiors], bottom=o.low > 0.5, **walls)
+                       holes=[h.coords for h in o.shape.interiors], bottom=o.low > 0.5 or standing, **walls)
         if sacred and pitched:
             wide = o.shape.buffer(min(2.4, 0.08 * float(np.sqrt(o.shape.area))), join_style="mitre")
             ring = np.array(wide.exterior.coords)[:-1, :2]

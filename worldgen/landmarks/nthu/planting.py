@@ -16,6 +16,9 @@ GATE_ROAD = [(223, 626), (220, 623), (186, 578), (162, 547), (97, 460)]
 HALL_ROW = [(-13.0, 325.0), (-37.0, 350.0), (-68.0, 364.0)]  # 南洋杉 in front of the auditorium
 PINES = Polygon([(-34, 582), (-60, 541), (-46, 531), (-30, 545), (-22, 575)])
 PINES_LAKE = [(62, 452), (150, 459), (214, 425), (206, 388), (158, 408), (100, 416), (62, 424)]  # 松樹 between the road and the northern shore
+PINES_LIBRARY = [(-1.0, 508.2), (6.5, 504.6), (13.5, 506.6), (22.5, 505.4), (31.0, 508.6), (-17.5, 518.0), (-24.0, 521.5)]  # tall and thin before 旺宏館
+NORFOLK = [(-480.5, -92.0), (-477.0, -95.4)]  # 南洋杉 below the tower of 人社院
+UMBRELLAS = (87.0, 551.0)  # the row between the lawn and the road to 化學館
 JUNIPERS = [(-328.0, 380.0), (-328.0, 305.0), (-416.0, 236.0)]
 HEDGE_ROAD = [(290.0, 334.0), (229.0, 249.0)]  # cherry trees behind the hedge on its western side
 PALMS = [(-22.0, 157.0), (-31.0, 163.0), (-40.0, 169.0), (-50.0, 175.0), (-60.0, 181.0), (-71.0, 189.0)]
@@ -27,6 +30,9 @@ def name_trees(features: list[dict], shift: np.ndarray) -> None:
         ring = (np.array(PINES_LAKE + PINES_LAKE[:1], float) + shift).tolist()
         features.append({"kind": "natural", "type": "grove", "shape": "area", "points": ring, "tags": {"genus": "Pinus", "height": "13"}})
     for f in features:
+        if f["type"] == "tree_row" and np.hypot(*(np.mean([p[:2] for p in f["points"]], axis=0) - shift - UMBRELLAS)) < 8:
+            f["tags"].setdefault("species", "Alstonia scholaris")
+            f["tags"].setdefault("height", "8")
         if f["type"] == "tree" and f["shape"] == "point" and np.hypot(*(np.asarray(f["points"][0][:2]) - shift - (46.0, 458.0))) < 14:
             f["tags"].setdefault("species", "Juniperus chinensis")
             f["tags"].setdefault("height", "4")
@@ -55,7 +61,11 @@ def trees(frame, features: list[dict]) -> list[dict]:
             plant("banyan", *(line[i] + side[i] * s * turn.uniform(6.5, 8.0)), 8, 11)
     row = K.along(HALL_ROW, 4.6)
     for x, y in row:
-        plant("cedar", x, y, 10, 14)
+        plant("araucaria", x, y, 11, 15)
+    for x, y in NORFOLK:
+        plant("araucaria", x, y, 17, 19)
+    for x, y in PINES_LIBRARY:
+        plant("pine", x, y, 13.5, 16.5)
     for x, y in PALMS:
         plant("royal_palm", x, y, 6, 8)
     line = K.along(JUNIPERS, 1.0)

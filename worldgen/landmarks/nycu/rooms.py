@@ -121,11 +121,11 @@ USES = {
     "行政大樓": ("offices", dict(floors=_floors("admin admin meeting lounge", "meeting office office admin"),
                              names={(1, "admin"): "聯合服務中心", (2, "meeting"): "校務會議室"})),
     "服務大樓": ("offices", dict(floors=_floors("admin lounge meeting", "meeting admin office", "office admin office", "admin office meeting", "meeting office office"))),
-    # The hall lies in the middle with its stage at the north end, foyers on the east and south, the balcony is entered on 3F.
-    "中正堂": ("clubs", dict(rooms=[dict(level=1, kind="concert", tall=4, ring=[(394.3, -257.0), (425.4, -257.0), (425.4, -219.2), (394.3, -219.2)], doors={3: 180})],
+    # The hall rises through both storeys around it, its stage is at the north end, foyers lie on the east and south.
+    "中正堂": ("clubs", dict(back="meeting", rooms=[dict(level=1, kind="concert", tall=4, ring=[(401.5, -255.5), (428.5, -255.5), (428.5, -213.5), (401.5, -213.5)])],
                            style=dict(seat=(0.31, 0.032, 0.033)),
-                           floors=_floors("lounge admin changing storage meeting", "changing meeting storage office music", "exhibition music dance office storage", "admin art seminar office plant"),
-                           names={(1, "lounge"): "前廳休息區", (1, "admin"): "場地服務處", (1, "meeting"): "貴賓室", (4, "admin"): "藝文中心辦公室", "changing": "演員化妝間", "meeting": "排練室", (4, "plant"): "燈光音響控制室"})),
+                           floors=_floors("lounge admin changing storage meeting", "exhibition changing music admin storage"),
+                           names={(1, "lounge"): "前廳休息區", (1, "admin"): "場地服務處", (1, "meeting"): "貴賓室", (2, "admin"): "藝文中心辦公室", "changing": "演員化妝間", "exhibition": "藝文走廊"})),
     "學生活動中心": ("clubs", dict(
         rooms=[dict(level=2, tall=2, kind="studio_stage", ring=[(563, -445), (592, -445), (592, -425), (563, -425)])],
         floors=_floors("club_hall admin club club dance meeting", "music club meeting music club", "club music music lounge meeting",

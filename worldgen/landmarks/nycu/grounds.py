@@ -1,4 +1,4 @@
-"""The courts: coloured floors on level ground, with their lines. The running track is only levelled here, compose/walks.py lays it."""
+"""The courts: coloured floors on level ground, with their lines. What stands around the running track is in stadium.py."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from ...mesh import Mesh
 from ..nthu import grounds as G
 from ..nthu import kit as K
 from . import parts as P
+from . import stadium
 
 RED, GREEN, BLUE, EARTH = (0.17, 0.034, 0.022), (0.060, 0.150, 0.090), (0.030, 0.105, 0.215), (0.25, 0.10, 0.06)
 WORN = (0.20, 0.19, 0.175)  # concrete that was poured decades ago
@@ -31,6 +32,9 @@ def pave(features: list[dict]) -> None:
     for name, shape in fields(features).items():
         if name in COURTS:
             features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in shape.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: name}})
+        elif name == "足球場":
+            for part in stadium.floors(shape):
+                features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in part.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: "操場"}})
 
 
 def height(shape: Polygon, ground) -> float:
@@ -41,7 +45,12 @@ def height(shape: Polygon, ground) -> float:
 
 def site(features: list[dict], ground) -> list[dict]:
     """A field is level, which terrain data with 20 m between its points does not show."""
-    return [{"ring": np.asarray(s.buffer(2.0).exterior.coords)[:, :2].tolist(), "height": height(s, ground), "fade": 8.0} for n, s in fields(features).items() if n != "足球場"]
+    found = fields(features)
+    courts = [{"ring": np.asarray(s.buffer(2.0).exterior.coords)[:, :2].tolist(), "height": height(s, ground), "fade": 8.0} for n, s in found.items() if n not in ("操場", "足球場")]
+    if not {"操場", "足球場"} <= found.keys():
+        return courts
+    level, banks = stadium.site(found["操場"], found["足球場"], height(found["操場"], ground))
+    return level + courts + banks
 
 
 def build(m: Mesh, features: list[dict], ground) -> None:
@@ -49,6 +58,8 @@ def build(m: Mesh, features: list[dict], ground) -> None:
     for f in P.on_campus(features):
         if f["kind"] == "leisure" and f["shape"] == "area" and f["tags"].get("name") == "棒壘球場":
             infield(m, P.area(f), ground)
+    if {"操場", "足球場"} <= found.keys():
+        stadium.build(m, found["操場"], found["足球場"], height(found["操場"], ground), ground)
     for name, (floor, field, size) in COURTS.items():
         if name not in found:
             continue

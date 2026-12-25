@@ -10,8 +10,7 @@ from .exhibits import BRONZE
 from .pieces import ANY, DARK, OAK, WALNUT, WHITE, clear, piece
 from .props import _ball
 
-TEXT = (0.0, 1.0, 0.266, 1.0)  # a page without its title
-INK = (2, 6, 10)  # pictures of the print sheet that are painted with ink
+INK = (0, 1, 2, 3, 4, 5, 6)  # of the tall pictures those that are painted with ink
 WALLS = {"relics": ((0.085, 0.105, 0.095), (0.20, 0.055, 0.035), (0.42, 0.40, 0.35)), "art": ((0.74, 0.73, 0.71),), "history": ((0.115, 0.045, 0.15), (0.66, 0.65, 0.62))}
 
 
@@ -35,14 +34,14 @@ def show_wall_b(p):
 @piece(0.62, 0.04)
 def scroll(p):
     """Ink on paper, mounted on silk between two rollers."""
-    p.b(-0.29, 0.29, 0.0, 0.004, 0.72, 2.40, (0.40, 0.36, 0.25), "carpet", sides="xXY")
-    p.b(-0.245, 0.245, 0.004, 0.006, 1.02, 2.12, (0.56, 0.52, 0.42), "paint", sides="Y")
-    p.front(-0.225, 0.225, 0.0065, 1.05, 2.09, "art", part=(0.33, 0.67, 0.0, 1.0))
-    p.tube((-0.325, 0.012, 0.72), (0.325, 0.012, 0.72), 0.017, WALNUT, "gloss", 8)
-    p.tube((-0.295, 0.008, 2.40), (0.295, 0.008, 2.40), 0.009, WALNUT, "gloss", 6)
+    p.front(-0.23, 0.23, 0.0, 1.27, 1.90, "tall")
+    p.ring(-0.25, 0.25, 1.24, 1.93, 0.027, 0.032, 0.004, (0.56, 0.52, 0.42))
+    p.ring(-0.29, 0.29, 0.865, 2.305, 0.044, 0.385, 0.008, (0.40, 0.36, 0.25), "carpet")
+    p.tube((-0.325, 0.014, 0.865), (0.325, 0.014, 0.865), 0.017, WALNUT, "gloss", 8)
+    p.tube((-0.295, 0.008, 2.305), (0.295, 0.008, 2.305), 0.009, WALNUT, "gloss", 6)
     for x in (-0.12, 0.12):  # two ribbons, as in the time of Song
-        p.b(x - 0.011, x + 0.011, 0.004, 0.0055, 2.14, 2.39, (0.30, 0.24, 0.13), "carpet", sides="Y")
-    p.wire([(-0.15, 0.004, 2.405), (0.0, 0.004, 2.52), (0.15, 0.004, 2.405)], 0.003, WALNUT, "rubber", 4)
+        p.b(x - 0.011, x + 0.011, 0.008, 0.012, 1.93, 2.295, (0.30, 0.24, 0.13), "carpet", sides="Y")
+    p.wire([(-0.15, 0.004, 2.31), (0.0, 0.004, 2.43), (0.15, 0.004, 2.31)], 0.003, WALNUT, "rubber", 4)
 
 
 @piece(1.75, 0.05)
@@ -54,28 +53,51 @@ def great_picture(p):
 
 @piece(0.62, 0.05)
 def tall_picture(p):
-    p.b(-0.31, 0.31, -0.02, 0.012, 1.06, 1.98, DARK, "timber")
-    p.b(-0.29, 0.29, 0.012, 0.0125, 1.08, 1.96, (0.66, 0.65, 0.62), "paint", sides="Y")
-    p.front(-0.21, 0.21, 0.013, 1.18, 1.86, "art", how="gloss", part=(0.26, 0.74, 0.0, 1.0))
+    for x0, x1, z0, z1 in ((-0.31, 0.31, 1.06, 1.08), (-0.31, 0.31, 1.96, 1.98), (-0.31, -0.29, 1.08, 1.96), (0.29, 0.31, 1.08, 1.96)):
+        p.b(x0, x1, -0.02, 0.012, z0, z1, DARK, "timber")
+    p.front(-0.215, 0.215, -0.004, 1.227, 1.813, "tall", how="gloss")
+    p.ring(-0.29, 0.29, 1.08, 1.96, 0.081, 0.153, 0.0, (0.66, 0.65, 0.62))
+
+
+def _caption(p, k: int) -> None:
+    p.b(-0.08, 0.08, -0.004, 0.0, 1.30, 1.396, (0.70, 0.70, 0.68), "paint", sides="xXzZ")
+    p.front(-0.08, 0.08, 0.0, 1.304, 1.392, "words", k)
 
 
 @piece(0.16, 0.01)
 def caption(p):
-    p.b(-0.08, 0.08, -0.004, 0.0, 1.30, 1.40, (0.70, 0.70, 0.68), "paint", sides="xXzZ")
-    p.front(-0.08, 0.08, 0.0, 1.30, 1.40, "label")
+    _caption(p, 4)
+
+
+@piece(0.16, 0.01)
+def caption_b(p):
+    _caption(p, 5)
+
+
+def _story(p, *stops) -> None:
+    """A board with a title and two pictures, each with what is to be said about it."""
+    p.b(-0.46, 0.46, -0.012, 0.0, 0.70, 2.30, ANY, "paint", 1, sides="xXYzZ")
+    p.b(-0.40, 0.40, 0.0, 0.001, 2.045, 2.05, (0.75, 0.74, 0.70), "paint", sides="Y")
+    p.front(-0.02, 0.40, 0.001, 2.10, 2.163, "words", stops[0][1], part=prints.TITLE)
+    for z, (art, words) in zip((1.62, 1.14), stops):
+        p.front(-0.40, -0.06, 0.001, z, z + 0.36, "art", art, part=(0.12, 0.88, 0.0, 1.0))
+        p.front(-0.02, 0.40, 0.001, z + 0.129, z + 0.36, "words", words)
+    p.b(-0.40, 0.40, 0.0, 0.001, 0.84, 1.02, (0.46, 0.31, 0.09), "paint", sides="Y")
 
 
 @piece(0.92, 0.03)
 def story(p):
-    """A board with a text, two pictures and a line below its title."""
-    p.b(-0.46, 0.46, -0.012, 0.0, 0.70, 2.30, ANY, "paint", 1, sides="xXYzZ")
-    p.b(-0.40, 0.02, 0.0, 0.001, 2.10, 2.18, (0.75, 0.74, 0.70), "paint", sides="Y")
-    p.b(-0.40, 0.40, 0.0, 0.001, 2.045, 2.05, (0.75, 0.74, 0.70), "paint", sides="Y")
-    p.front(-0.02, 0.40, 0.001, 1.56, 1.98, "paper", 8, part=TEXT)
-    p.front(-0.02, 0.40, 0.001, 1.14, 1.56, "paper", 8, part=TEXT)
-    for z, k in ((1.62, 5), (1.14, 11)):
-        p.front(-0.40, -0.06, 0.001, z, z + 0.36, "art", k, part=(0.12, 0.88, 0.0, 1.0))
-    p.b(-0.40, 0.40, 0.0, 0.001, 0.84, 1.02, (0.60, 0.42, 0.10), "paint", sides="Y")
+    _story(p, (5, 1), (11, 2))
+
+
+@piece(0.92, 0.03)
+def story_b(p):
+    _story(p, (3, 0), (8, 3))
+
+
+@piece(0.92, 0.03)
+def story_c(p):
+    _story(p, (9, 7), (0, 5))
 
 
 @piece(3.4, 0.03)
@@ -87,7 +109,7 @@ def timeline(p):
         up = 1 if k % 2 else -1
         z = 1.62 if up > 0 else 1.02
         p.front(-x - 0.22, -x + 0.22, 0.001, z, z + 0.36, "art", (11, 5, 8, 3, 9, 0)[k])
-        p.front(-x - 0.11, -x + 0.11, 0.001, 1.17 if up > 0 else 1.56, 1.36 if up > 0 else 1.75, "paper", 8, part=TEXT)
+        p.front(-x - 0.11, -x + 0.11, 0.001, 1.17 if up > 0 else 1.56, 1.36 if up > 0 else 1.75, "words", (2, 1, 3, 0, 7, 5)[k])
         p.b(-x - 0.03, -x + 0.03, 0.001, 0.004, 1.47, 1.53, (0.20, 0.07, 0.26), "paint", sides="xXYzZ")
         p.b(-x - 0.002, -x + 0.002, 0.0, 0.001, 1.38 if up < 0 else 1.51, 1.49 if up < 0 else 1.62, (0.20, 0.07, 0.26), "paint", sides="Y")
 
@@ -125,10 +147,10 @@ def tall_case(p):
     """Pots on stands before a scroll."""
     _case(p, 1.2, True)
     p.b(-0.17, 0.17, -0.288, -0.286, 0.92, 1.92, (0.56, 0.52, 0.42), "paint", sides="Y")
-    p.front(-0.15, 0.15, -0.2855, 0.97, 1.80, "art", 6, part=(0.34, 0.66, 0.0, 1.0))
+    p.front(-0.15, 0.15, -0.2855, 1.36, 1.769, "tall", 4)
     for x, k, s, c, h in ((-0.92, 0, 1.0, (0.20, 0.29, 0.24), 0.10), (-0.48, 2, 0.9, (0.055, 0.03, 0.02), 0.22), (0.44, 1, 0.95, (0.34, 0.40, 0.38), 0.10), (0.88, 0, 0.82, (0.52, 0.50, 0.45), 0.26)):
         z = _stand(p, x, -0.02, 0.725, 0.15, h)
-        p.lathe(x, -0.02, [(r * s, z + t * s) for r, t in VASES[k]], c, "gloss", 18)
+        p.lathe(x, -0.02, [(r * s, z + t * s) for r, t in VASES[k]], c, "gloss", 22, bent=True)
         p.b(x - 0.05, x + 0.05, 0.19, 0.192, 0.74, 0.80, (0.70, 0.70, 0.68), "paint", sides="Y")
 
 
@@ -145,9 +167,9 @@ def tall_case_b(p):
         w = 0.13 - 0.004 * (k % 3)
         p.b(0.88 - w, 0.88 + w, -0.11, 0.08, 0.73 + 0.022 * k, 0.75 + 0.022 * k, (0.035, 0.065, 0.13), "paint", sides="xXyYZ")
         p.b(0.88 + w - 0.03, 0.88 + w - 0.028, 0.08, 0.0805, 0.73 + 0.022 * k, 0.75 + 0.022 * k, WHITE, "paint", sides="Y")
-    for x, k in ((-0.72, 2), (-0.30, 10), (0.12, 2), (0.54, 6)):
+    for x, k in ((-0.72, 0), (-0.30, 5), (0.12, 3), (0.54, 6)):
         p.b(x - 0.15, x + 0.15, -0.288, -0.284, 1.18, 1.86, (0.56, 0.52, 0.42), "paint", sides="Y")
-        p.front(x - 0.125, x + 0.125, -0.2835, 1.22, 1.82, "art", k, part=(0.3, 0.7, 0.0, 1.0))
+        p.front(x - 0.125, x + 0.125, -0.2835, 1.36, 1.701, "tall", k)
 
 
 @piece(2.4, 0.64, 2.24)
@@ -221,7 +243,7 @@ def sculpture_seed(p):
 def bust(p):
     """Somebody in bronze: no face that anybody would know."""
     p.b(-0.22, 0.22, -0.20, 0.20, 0, 1.10, (0.10, 0.105, 0.10), "gloss")
-    p.front(-0.09, 0.09, 0.2015, 0.82, 0.94, "label", 2)
+    p.front(-0.09, 0.09, 0.2015, 0.82, 0.94, "words", 0, part=prints.TITLE)
     p.b(-0.12, 0.12, -0.10, 0.10, 1.10, 1.14, BRONZE, "metal")
     rows = [(1.14, 0.11, 0.08, 0), (1.20, 0.18, 0.10, 0), (1.27, 0.215, 0.105, 0), (1.32, 0.19, 0.095, 0), (1.355, 0.10, 0.075, 0.005), (1.38, 0.062, 0.062, 0.01), (1.43, 0.058, 0.064, 0.015),
             (1.455, 0.066, 0.085, 0.025), (1.50, 0.078, 0.098, 0.022), (1.56, 0.082, 0.102, 0.012), (1.62, 0.080, 0.104, 0.002), (1.67, 0.062, 0.086, -0.006), (1.70, 0.03, 0.045, -0.01), (1.705, 0.001, 0.001, -0.01)]
@@ -296,16 +318,15 @@ def long_seat(p):
 def _along(p, sort: str, room: float, turn: int) -> list[tuple[str, float, tuple]]:
     """What hangs side by side on a wall with so much room, as piece, distance from the middle and colour."""
     k = int(p.turn.integers(3)) if turn < 0 else turn
-    art = lambda own=range(13): prints.one("art", p.pick(list(own)))
     if sort == "relics":
         kind, n, wide = (("scroll", 3, 1.05), ("scroll", 2, 1.25), ("tall_picture", 3, 1.05))[k % 3]
-        look = lambda: art(INK)
+        look = lambda: p.print("tall", INK)
     elif sort == "art":
         kind, n, wide = (("great_picture", 1, 2.2), ("picture", 2, 1.65), ("tall_picture", 3, 1.05))[k % 3]
-        look = art
+        look = lambda: (1, 1, 1)
     else:
         kind, n, wide = (("timeline", 1, 3.45), ("story", 3, 1.12), ("picture", 2, 1.65))[k % 3]
-        look = art if kind == "picture" else lambda: p.pick([(0.115, 0.045, 0.15), (0.04, 0.09, 0.13), (0.42, 0.40, 0.35)]) if kind == "story" else (1, 1, 1)
+        look = lambda: p.pick([(0.115, 0.045, 0.15), (0.04, 0.09, 0.13), (0.42, 0.40, 0.35)]) if kind == "story" else (1, 1, 1)
     n = min(n, int(room / wide))
     if not n and room > 1.7:
         return _along(p, sort, room, k + 1)
@@ -323,7 +344,7 @@ def _hung(p, x: float, y: float, look: float, room: float, sort: str, turn: int 
         p.put(kind, *q, look, colour, loose=True)
         if kind in ("scroll", "tall_picture", "great_picture"):
             q = np.array([x, y]) + right * (s - w / 2 - 0.14) + ahead * 0.008
-            p.put("caption", *q, look, loose=True)
+            p.put("caption" if sort == "relics" else "caption_b", *q, look, loose=True)
 
 
 def _free(p, x: float, y: float, look: float, sort: str, count: int) -> bool:

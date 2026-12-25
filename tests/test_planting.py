@@ -104,3 +104,74 @@ def test_no_trunk_stands_on_a_road():
     trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=lc.TREE, material="forest", features=[road, row])
     away = shapely.distance(shapely.LineString(road["points"]), shapely.points(trees["x"], trees["y"]))
     assert len(away) > 1000 and away.min() > 4.1 + 0.75
+
+
+def test_no_trunk_stands_on_a_footpath():
+    path = shapely.LineString([[-90, 5], [90, 5]]).buffer(1.2, cap_style="flat")
+    spots = [(-60.0, 5.0), (-30.0, 5.8), (0.0, 7.0), (40.0, 5.0)]
+    usual, kept = (plant(crowns(spots), paths=paths) for paths in ((), [path]))
+    inside = lambda trees: int(shapely.contains_xy(path, trees["x"], trees["y"]).sum())
+    assert inside(usual) and not inside(kept) and len(kept["x"]) >= len(usual["x"]) - 1
+
+
+def test_no_leaves_hang_before_the_face_on_a_footpath():
+    path = shapely.LineString([[-200, 5], [200, 5]]).buffer(1.0, cap_style="flat")
+    trees = plant(np.full((SIDE, SIDE), 6.0, np.float32), cover=lc.TREE, material="forest", where=ICELAND, paths=[path])
+    kinds = [KINDS[NAMES[k]] for k in trees["kind"]]
+    low = np.array([kind.clear for kind in kinds]) * trees["height"] < 1.6
+    reach = np.array([kind.width for kind in kinds]) * trees["height"] / 2
+    away = shapely.distance(path, shapely.points(trees["x"], trees["y"]))
+    assert low.sum() > 1000 and (away >= np.minimum(reach - 0.2, 1.75))[low].all()
+
+
+def test_the_first_picture_of_a_scene_is_not_full_of_leaves():
+    leaves = np.full((SIDE, SIDE), 9.0, np.float32)
+    trees = plant(leaves, cover=lc.TREE, material="forest", start=(20.0, -30.0, 90.0))
+    east, north = trees["x"] - 20, trees["y"] + 30
+    away = np.hypot(east, north)
+    assert away.min() > 10
+    assert not ((away < 30) & (np.abs(north) < 0.6 * east)).any()
+    assert ((away < 30) & (east < 0)).any()  # what stands behind the visitor stays
+
+
+SQUARE = np.array([(-20.0, -14.0), (20.0, -14.0), (20.0, 14.0), (-20.0, 14.0), (-20.0, -14.0)])
+
+
+def test_no_tree_stands_in_a_house_whose_model_is_not_loaded():
+    house = {"kind": "building", "type": "yes", "shape": "area", "points": (SQUARE + (60, 0)).tolist(), "tags": {"worldgen:model": "nthu"}}
+    floor = {"kind": "worldgen", "type": "base", "shape": "area", "points": (SQUARE - (60, 0)).tolist(), "tags": {"worldgen:base": 0.0}}  # from the survey, no building of the map
+    trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=lc.TREE, material="forest", features=[house, floor], rooms=[SQUARE + (60, 80)],
+                  chosen=[{"x": 60.0, "y": 0.0, "species": "banyan", "height": 9.0}, {"x": 0.0, "y": 0.0, "species": "banyan", "height": 9.0}])
+    away = lambda middle: np.maximum(np.abs(trees["x"] - middle) - 20, np.abs(trees["y"]) - 14)
+    assert not ((np.abs(trees["x"] - 60) < 20) & (np.abs(trees["y"] - 80) < 14)).any()
+    for middle in (60, -60):
+        assert away(middle).min() > 0
+        assert (away(middle) < 12).sum() > 5  # the wood goes on beside the house
+    assert (np.hypot(trees["x"], trees["y"]) < 0.1).any()  # what a landmark asks for outside a house stays
+
+
+def test_planting_stops_at_a_tree_in_a_house(monkeypatch):
+    monkeypatch.setattr(planting, "covered", lambda homes, grid, margin: np.zeros((SIDE, SIDE), bool))
+    monkeypatch.setattr(planting, "_walls", lambda homes, grid, houses: np.full((SIDE, SIDE), 1e3))
+    house = {"kind": "building", "type": "yes", "shape": "area", "points": SQUARE.tolist(), "tags": {}}
+    with pytest.raises(ValueError, match="inside houses"):
+        plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=lc.TREE, material="forest", features=[house])
+
+
+def test_only_clipped_plants_stand_before_a_door():
+    sight = {"kind": "worldgen", "type": "sight", "shape": "area", "points": SQUARE.tolist(), "tags": {}}
+    asked = [{"x": x, "y": 0.0, "species": name, "height": 6.0} for x, name in ((-10.0, "banyan"), (10.0, "juniper"), (40.0, "banyan"))]
+    trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=lc.TREE, material="forest", features=[sight], chosen=asked)
+    before = (np.abs(trees["x"]) < 20) & (np.abs(trees["y"]) < 14)
+    assert [NAMES[k] for k in trees["kind"][before]] == ["juniper"]
+    assert (np.hypot(trees["x"] - 40, trees["y"]) < 0.1).any()
+
+
+def test_a_tree_alone_in_a_lawn_has_a_trunk_and_a_high_crown():
+    spots = [(x, y) for x in range(-200, 201, 25) for y in range(-200, 201, 25)]
+    lawn = {"kind": "leisure", "type": "park", "shape": "area", "points": [(-250, -250), (250, -250), (250, 250), (-250, 250)], "tags": {}}
+    mown, wild = (plant(crowns(spots, tall=3.6, wide=3.0), features=features) for features in ([lawn], []))
+    high = lambda trees: np.median(trees["height"])
+    clear = lambda trees: np.mean([KINDS[NAMES[k]].clear for k in trees["kind"]])
+    assert high(mown) > 6 > 4.5 > high(wild)
+    assert clear(mown) > 0.28 > clear(wild)

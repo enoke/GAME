@@ -116,25 +116,53 @@ def carve(mesh, since: dict, shape, low: float, high: float, skip=()) -> None:
             parts[i] = subtract(*parts[i], shape, low, high)
 
 
+def part(house: House, others: list[House]) -> None:
+    """Leave to the houses that stand already what they share with this one: some annexes are drawn a little into their neighbour."""
+    for v in house.volumes:
+        taken = [q.shape for other in others for q in other.volumes if q.shape.intersects(v.shape) and q.base < v.base + v.storeys * v.sh - 1.0 and q.base + q.storeys * q.sh > v.base + 1.0]
+        if sum(q.intersection(v.shape).area for q in taken) > 0.5:
+            v.shape = next(iter(whole(v.shape.difference(union_all(taken)), 6.0)), v.shape)
+
+
+def _spaces(m, house: House, inset: float) -> list[tuple[Polygon, float, float]]:
+    """What the rooms of a house fill, as upright prisms in metres of the scene. Equal storeys are one prism."""
+    turn = lambda ring: m.scene(np.asarray(ring)[:, :2])
+    run: list = []
+    for level in storeys(house):
+        if run and abs(run[-1][2] - (level.z - 0.05)) < 0.02 and run[-1][0].symmetric_difference(level.shape).area < 0.5:
+            run[-1][2] = level.z + level.high - 0.05
+        else:
+            run.append([level.shape, level.z - 0.05, level.z + level.high - 0.05])
+    return [(Polygon(turn(house.outside(p.exterior.coords)), [turn(house.outside(h.coords)) for h in p.interiors]), low, high) for shape, low, high in run for p in whole(shape.buffer(-inset, join_style="mitre"))]
+
+
+def clear(m) -> None:
+    """Take out of the rooms what other builders put there: walls of a neighbour, the roof of a shed, steps, paving. Goes over the finished model."""
+    spaces = [space for house in m.houses for space in _spaces(m, house, HALF + 0.035)]  # the frames of the doors reach 2 cm into the room
+    bounds = [(*shape.bounds, low, high) for shape, low, high in spaces]
+    for parts in m.groups.values():
+        v, n, uv = (np.concatenate([p[i] for p in parts]) for i in range(3))
+        c = v.reshape(-1, 3, 3)
+        low, high = c.min(1), c.max(1)
+        near = np.zeros(len(c), bool)
+        for x0, y0, x1, y1, z0, z1 in bounds:
+            near |= (high[:, 0] > x0) & (low[:, 0] < x1) & (high[:, 1] > y0) & (low[:, 1] < y1) & (high[:, 2] > z0) & (low[:, 2] < z1)
+        pick = np.repeat(near, 3)
+        some = v[pick], n[pick], uv[pick]
+        for space in spaces:
+            some = subtract(*some, *space)
+        parts[:] = [(v[~pick], n[~pick], uv[~pick]), some]
+
+
 def open_up(m, house: House, since: dict) -> None:
     """m is a mesh whose scene() turns metres of the house's builder into metres of the scene."""
-    turn = lambda ring: m.scene(np.asarray(ring)[:, :2])
     for key, parts in m.groups.items():  # one long list is carved much faster than many short ones
         first = since.get(key, 0)
         if len(parts) > first + 1:
             parts[first:] = [tuple(np.concatenate([p[i] for p in parts[first:]]) for i in range(3))]
     house.settle()
-    levels = storeys(house)
-    run: list = []
-    for level in levels:  # equal storeys together
-        if run and abs(run[-1][2] - (level.z - 0.05)) < 0.02 and run[-1][0].symmetric_difference(level.shape).area < 0.5:
-            run[-1][2] = level.z + level.high - 0.05
-        else:
-            run.append([level.shape, level.z - 0.05, level.z + level.high - 0.05])
-    for shape, low, high in run:
-        for part in getattr(shape.buffer(-0.012, join_style="mitre"), "geoms", [shape.buffer(-0.012, join_style="mitre")]):
-            scene = Polygon(turn(house.outside(part.exterior.coords)), [turn(house.outside(h.coords)) for h in part.interiors])
-            carve(m, since, scene, low, high)
+    for space in _spaces(m, house, 0.012):
+        carve(m, since, *space)
     for door in house.doors:
         _doorway(m, house, since, door)
 

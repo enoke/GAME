@@ -234,8 +234,22 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
     near[np.rint(row).astype(int), np.rint(col).astype(int)] = True
     near = ndimage.binary_dilation(near, iterations=int(np.ceil(12 / grid.spacing)))
     rows, cols = np.nonzero(near)
-    distance, which = cKDTree(spots).query(np.stack([grid.x()[cols], grid.y()[rows]], 1), workers=4)
-    beside = distance - widths[which]
+    # A place belongs to the line whose edge is closest: all of a road is level, also where a footpath runs along its kerb.
+    places = np.stack([grid.x()[cols], grid.y()[rows]], 1)
+    drive, walk = np.nonzero(widths > 2)[0], np.nonzero(widths <= 2)[0]
+    beside, which = np.full(len(places), np.inf), np.zeros(len(places), int)
+    for some in (drive, walk):
+        if len(some):
+            distance, found = cKDTree(spots[some]).query(places, workers=4)
+            closer = distance - widths[some][found] < beside
+            which = np.where(closer, some[found], which)
+            beside = np.minimum(beside, distance - widths[some][found])
+    # Pavements lie as high as their road; the bank begins behind them.
+    kerb, held = np.zeros(len(walk), int), np.zeros(len(walk))
+    if len(drive) and len(walk):
+        distance, found = cKDTree(spots[drive]).query(spots[walk], workers=4)
+        kerb = drive[found]
+        held = np.clip((4.0 - (distance - widths[kerb])) / 2.0, 0, 1)
     result = height.copy()
     stops = np.cumsum([0, *(int(inside.sum()) for inside in dry)])
     level = sample(height, grid, spots[:, 0], spots[:, 1])
@@ -247,6 +261,8 @@ def lay_paths(height: np.ndarray, grid: Grid, features: list[dict], wet: np.ndar
             at = np.arange(len(lines[k]))
             whole = ndimage.gaussian_filter1d(np.interp(at, at[dry[k]], level[part]), blur, mode="nearest")  # straight across water
             level[part] = (_ease(whole) if np.abs(np.diff(whole)).max() > 0.5 else whole)[dry[k]]
+        off = level[kerb] - level[walk]
+        level[walk] += off * held * (np.abs(off) < 3.0)
         change = level[which] - height[rows, cols]
         t = np.clip(beside / np.clip(np.abs(change), 3.5, 8), 0, 1)  # the bank is as wide as it is high, so it is no wall
         result[rows, cols] = height[rows, cols] + change * (1 - t * t * (3 - 2 * t))

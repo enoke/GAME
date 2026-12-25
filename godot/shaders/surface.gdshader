@@ -4,6 +4,7 @@ shader_type spatial;
 #include "res://shaders/wall.gdshaderinc"
 #include "shade.gdshaderinc"
 #include "gate.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -221,11 +222,18 @@ void fragment() {
 		vec4 cloth = curtain(behind / half_size * 0.5 + 0.5, number, blur.x / half_size.x);
 		vec4 view = room(vec2(behind.x + BAY.x * 0.5, behind.y + BAY.y * 0.54) + cell * BAY, into, BAY, 11.0 + floor(tint.b * 300.0));
 		view.rgb = mix(view.rgb, vec3(0.025), smoothstep(0.1, 0.6, max(blur.x, blur.y)));
+		vec3 body = vec3(0.012);
+		if (windows == 2) {  // dyed glass colours what is seen through it, and glows a little in the sun itself
+			vec3 dye = tint / max(max(tint.r, max(tint.g, tint.b)), 0.02);
+			view.rgb *= dye;
+			cloth.rgb *= dye;
+			body += tint * 0.25;
+		}
 		float shows = gap * clear * (1.0 - frame);
 		cloth.a *= shows;
 		float side = behind.y > half_size.y ? 0.34 : behind.y < -half_size.y ? 1.05 : 0.62;
 		vec3 reveal = bare * side;
-		vec3 glassy = mix(vec3(0.012), cloth.rgb * 0.55, cloth.a);
+		vec3 glassy = mix(body, cloth.rgb * 0.55, cloth.a);
 		colour = mix(colour, mix(reveal, mix(glassy, paint, frame) * sunny, clear), gap);
 		light += (view.rgb * open_light * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * shows;
 		pane = shows;
@@ -257,8 +265,10 @@ void fragment() {
 		view.rgb = mix(view.rgb, vec3(0.03), smoothstep(0.1, 0.6, max(pixel.x, pixel.y)));
 		pane = 1.0 - frame;
 		// Half of many windows has a fly screen before the glass.
-		float net = step(second, 0.55) * abs(right - step(0.3, second)) * (1.0 - upper) * pane;
-		cloth.a *= pane;
+		// Glass from floor to ceiling is a front one looks into: no screen, no curtain.
+		float shown = step(2.6, size.y);
+		float net = step(second, 0.55) * abs(right - step(0.3, second)) * (1.0 - upper) * pane * (1.0 - shown);
+		cloth.a *= pane * (1.0 - shown);
 		colour = mix(mix(mix(vec3(0.012), cloth.rgb * 0.55, cloth.a), vec3(0.05), net * 0.55), colour * lower, frame) * (1.0 - 0.55 * seal);
 		light += (view.rgb * vec3(0.90, 1.0, 0.95) * open_light * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * pane * (1.0 - 0.45 * net);
 		rough = mix(rough, 0.05, pane);
@@ -299,4 +309,5 @@ void fragment() {
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, mat3(INV_VIEW_MATRIX) * NORMAL);
 	AO *= sky_seen;
 	SPECULAR *= mix(sky_seen, 1.0, pane);  // what stands around is in the mirror already
+	polish = SPECULAR;
 }

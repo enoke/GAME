@@ -81,7 +81,8 @@ class Sheet:
         q = np.array([a, b, c, a, c, d], float)
         normal = np.cross(q[1] - q[0], q[2] - q[0])
         spot = np.array([(left, bottom), (right, bottom), (right, top), (left, bottom), (right, top), (left, top)], float) / 255
-        paint = np.c_[spot**2, np.full(6, {"paper": 0.0, "gloss": 0.25, "screen": 1.0}[how]), np.full(6, (MATERIALS.index("print") + 0.5) / 32.0)]
+        corner = np.array([2, 3, 1, 2, 1, 0]) + {"paper": 0, "gloss": 128, "screen": 248}[how]  # 1: right, 2: bottom, so that the shader keeps off the edge of the cell
+        paint = np.c_[spot**2, (corner / 255) ** 2, np.full(6, (MATERIALS.index("print") + 0.5) / 32.0)]
         self.parts.append((q, np.tile(normal / np.linalg.norm(normal), (6, 1)), np.full(6, 0.0 if k is not None else 1.0), paint))
 
     def basin(self, ring, z: float, deep: bool = False) -> None:
@@ -248,7 +249,9 @@ class Storey:
         self.paint = WALL if house.kind in CLEAN else WALLS[k % len(WALLS)]
         self.frame = FRAMES[k // 7 % len(FRAMES)]
         self.marks: list[tuple] = []  # lines painted on floors: corners, colour
+        self.clear: list[tuple] = []  # the glass of windows, as the room sees it: two corners
         self.panes: list[tuple] = []  # mirrors: two ends, low, high
+        self.packs: dict[tuple, list] = {}  # prints that this storey has not shown yet
         self.stand: list[tuple] = []  # what blocks the way: middle, its two directions, half sizes, height
         for i, room in enumerate(level.rooms):
             self._room(i, room)
@@ -338,15 +341,15 @@ class Storey:
             if abs(abs(w.along @ u) - 1) > 0.02 or not -0.12 < gap - reach < 0.6:
                 continue
             s = (w.place - a) @ u
-            if s < -0.2 or s > long + 0.2:
-                continue
             s0, s1 = max(s - w.width / 2, 0.0), min(s + w.width / 2, long)
+            if s1 - s0 < min(0.02, 0.5 * long):  # a wall may come in several pieces, and the door reaches over more than one
+                continue
             openings.append((s0, s1, PARAPET if w.style == "view" else 0.0, min(w.high, high)))
             if w.style != "view":
                 gaps.append((s0, s1, 0.0, min(w.high, high)))
         for place, along, width, low, top, door, _ in self.level.rooms[i].holes:
             s = (place - a) @ u
-            if abs(along @ u) > 0.98 and -0.12 < (place - a) @ n - HALF < 0.6 and -0.2 < s < long + 0.2:
+            if abs(along @ u) > 0.98 and -0.12 < (place - a) @ n - HALF < 0.6 and min(s + width / 2, long) - max(s - width / 2, 0.0) > min(0.02, 0.5 * long):
                 openings.append((max(s - width / 2, 0.0), min(s + width / 2, long), low, min(top, high)))
                 if door:
                     gaps.append(openings[-1])
@@ -369,7 +372,7 @@ class Storey:
             self.sheet.block([at(s1, h0), at(s0, h0), at(s0, h1), at(s1, h1)])
 
     def _window(self, a, u, n, s0, s1, z0, z1, deep) -> None:
-        """The sides of a window opening and its frame. The glass itself belongs to the outer wall."""
+        """The sides of a window opening and its frame. The glass itself belongs to the outer wall; what it throws back of the room is drawn from inside."""
         p, q = a + u * s0, a + u * s1
         r, s = p + n * deep, q + n * deep
         self.sheet.quad((*q, z0), (*p, z0), (*r, z0), (*s, z0), (0.5, 0.5, 0.48), "stone")
@@ -377,6 +380,7 @@ class Storey:
         self.sheet.quad((*p, z0), (*p, z1), (*r, z1), (*r, z0), self.paint, "paint")
         self.sheet.quad((*q, z1), (*q, z0), (*s, z0), (*s, z1), self.paint, "paint")
         o, wide, w = r - n * 0.02, s1 - s0, 0.045
+        self.clear.append((*s, z0, *r, z1))
         bar = lambda x0, x1, y0, y1: self.sheet.quad((*(o + u * x1), y0), (*(o + u * x0), y0), (*(o + u * x0), y1), (*(o + u * x1), y1), self.frame, "metal")
         bar(0, wide, z0, z0 + w)
         bar(0, wide, z1 - w, z1)
@@ -491,6 +495,8 @@ class Storey:
             return "bay_lamp"
         if self.house.kind in ("house", "flats") or room.kind in ("guest", "bedroom", "bath"):
             return "dome_lamp"
+        if room.kind == "dorm":
+            return "batten_lamp"
         part = zlib.crc32(f"lamp{self.house.key}".encode()) % 3
         if self.look(room).get("ceiling", "paint") == "grid":
             return "flat_lamp" if part == 0 else "panel_lamp"

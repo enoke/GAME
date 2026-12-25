@@ -6,6 +6,7 @@ import zlib
 
 import numpy as np
 
+from . import places_dorms
 from .pieces import DARK, STEEL, piece
 
 
@@ -91,6 +92,8 @@ def living(p) -> None:
 
 
 def dining(p) -> None:
+    if p.storey.house.kind == "dormitory":
+        return places_dorms.pantry(p)
     _, p.things, p.walled, _ = family(p)
     p.against("kitchen_unit", "far", 1.15) or p.against("kitchen_unit", "left", p.deep - 1.15)
     p.against(p.pick(["fridge", "fridge_b"]), "far", p.wide - 0.35)
@@ -126,20 +129,27 @@ def bedroom(p) -> None:
 
 
 def parking(p) -> None:
-    """Rows of scooters with painted places, a few bicycles, helmets on the seats."""
-    paints = [(0.45, 0.45, 0.44), (0.05, 0.05, 0.055), (0.30, 0.05, 0.04), (0.06, 0.12, 0.28), (0.40, 0.30, 0.06), (0.16, 0.30, 0.32), (0.34, 0.36, 0.38)]
-    rows = max(1, int((p.deep - 1.4) // 4.2))
+    """Rows of scooters with painted places: full by the way in, emptier farther off, nobody quite straight."""
+    paints = [(0.45, 0.45, 0.44), (0.05, 0.05, 0.055), (0.30, 0.05, 0.04), (0.06, 0.12, 0.28), (0.40, 0.30, 0.06), (0.16, 0.30, 0.32), (0.34, 0.36, 0.38), (0.45, 0.45, 0.44), (0.05, 0.05, 0.055), (0.30, 0.28, 0.24)]
+    rows, long = max(1, int((p.deep - 1.4) // 4.2)), max(p.wide, p.deep)
+    door = min((d for d, _ in p.doors), key=lambda d: d[1], default=np.array([p.x0, p.y0]))
     for r in range(rows):
         for s in (-1, 1):
             y, look = p.y0 + 1.6 + (p.deep - 1.8) * (r + 0.5) / rows + s * 1.0, 0 if s < 0 else 180
-            for k, x in enumerate(np.arange(p.x0 + 0.7, p.x1 - 0.6, 0.86)):
-                p.put("bay_line", x - 0.43, y, 90, loose=True)
-                chance = p.turn.random()
-                if chance < 0.58 and p.put("scooter", x, y, look + p.turn.normal(0, 3), p.pick(paints)):
-                    if p.chance(0.3):
-                        p.put("helmet", x, y + 0.42 * s, look, p.pick(paints), z=0.785, loose=True)
-                elif 0.58 < chance < 0.70:
-                    p.put("bike", x, y, look, p.pick(paints))
+            wave, bikes = p.turn.uniform(0, 6.28), p.turn.uniform(p.x0, p.x1)
+            for x in np.arange(p.x0 + 0.75, p.x1 - 0.6, 0.93):
+                p.put("bay_line", x - 0.465, y, 90, loose=True)
+                full = np.clip(1.12 - 1.1 * np.hypot(x - door[0], y - door[1]) / long + 0.22 * np.sin(x * 0.8 + wave), 0.12, 0.92)
+                if not p.chance(full):
+                    if p.chance(0.03):
+                        p.put(p.pick(["helmet", "bottle"]), x, y + p.turn.uniform(-0.6, 0.6), p.turn.uniform(0, 360), p.pick(paints), loose=True)
+                    continue
+                askew = p.turn.normal(0, 3.5) if p.chance(0.85) else p.turn.uniform(-15, 15)
+                at = (x + p.turn.uniform(-0.06, 0.06), y + s * p.turn.normal(0.02, 0.09), look + (180 if p.chance(0.06) else 0) + askew)
+                if abs(x - bikes) < 2.6:
+                    p.put("bicycle", *at, p.pick(paints))
+                elif p.put("scooter", *at, p.pick(paints)) and p.items[-1][0][0] != "scooter_b" and p.chance(0.3):
+                    p.put("helmet", at[0], at[1] + 0.42 * s, look, p.pick(paints), z=0.785, loose=True)
     p.hang("round_mirror"), p.hang("warning"), p.hang("warning"), p.spot("bins")
 
 

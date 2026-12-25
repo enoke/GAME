@@ -12,6 +12,7 @@ uniform highp sampler2DArray _height_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _control_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _color_maps : source_color, filter_nearest, repeat_disable;
 uniform float bamboo_from = 1e9;  // metres above the sea where dwarf bamboo takes the place of grass
+uniform float ferns_until = 1e9;  // metres above the sea where the woods end
 uniform vec4 grows[16];  // per material: height in metres, share of the places taken, leaf litter or ferns, stones
 uniform vec4 paint[16];  // per material: colour of the ground
 uniform vec4 growth[16];  // per material: colour of the grass on it
@@ -132,14 +133,10 @@ vec3 land_growth(vec2 spot, int material, vec3 up) {
 	vec4 wide = textureLod(land_fields, vec2(spot.x * 0.8 - spot.y * 0.6, spot.y * 0.8 + spot.x * 0.6) / 530.0, 0.0);
 	vec3 mood = land_mood(patches, wide, up, 0.0);
 	if (land_mown(material)) {
-		mood = land_even(mood, textureLod(land_fields, spot / 9.0, 0.0)) * (1.0 + 0.06 * land_swath(spot, patches));
+		// A tuft has one colour, that of the lawn within a hand's breadth. That of a single point would make a scrap of paper of it.
+		mood = land_even(mood, textureLod(land_fields, spot / 9.0, 4.0), textureLod(land_fields, land_close(spot), 6.0)) * (1.0 + 0.06 * land_swath(spot, patches));
 	}
 	return growth[material].rgb * land_tint(spot).rgb * mood;
-}
-
-// Blades shine one by one. As a whole they are no sheet that mirrors a low sun, least of all when one looks against it.
-float land_shine(vec3 from_eye, vec3 sun) {
-	return smoothstep(0.0, 0.6, sun.y) * (1.0 - 0.92 * smoothstep(-0.1, 0.7, dot(from_eye, sun)));
 }
 
 // Evenly spread places in a patch. The first few are spread as evenly as all of them.

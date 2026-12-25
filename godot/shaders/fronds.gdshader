@@ -46,7 +46,7 @@ void vertex() {
 			}
 		}
 	}
-	if (land.w < -9e4 || land.y < 0.55) {
+	if (land.w < -9e4 || land.y < 0.55 || land.w > ferns_until + 300.0 * (more - 0.8)) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
 		float choice = noise(spot / 6.0 + 90.0) * 0.75 + dice * 0.25;

@@ -6,6 +6,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 #include "ground_look.gdshaderinc"
 #include "shade.gdshaderinc"
 #include "fallen.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 global uniform vec3 sunward;
 uniform vec3 _target_pos = vec3(0.0);
@@ -117,28 +118,37 @@ void copies(int number, vec2 uv, vec2 dx, vec2 dy, float field, out vec4 look, o
 	bump = mix(textureGrad(_texture_array_normal, a, dx, dy), textureGrad(_texture_array_normal, b, dx, dy), share);
 }
 
-// One picture on the land, from above or from the side where it is steep.
+// One picture on a plane that leans against the slope. down: how far it goes down for one step, and out from the slope.
+void lean_on(int number, float size, vec3 spot, vec3 grad_x, vec3 grad_y, vec3 face, vec2 down, float field, out vec4 look, out vec4 bump, out vec3 lean) {
+	bool east = abs(face.x) > abs(face.z);
+	float turned = (east ? face.x : face.z) < 0.0 ? -1.0 : 1.0;
+	vec3 along = east ? vec3(0.0, 0.0, -turned) : vec3(turned, 0.0, 0.0), out_ = east ? vec3(turned, 0.0, 0.0) : vec3(0.0, 0.0, turned);
+	vec3 way = out_ * down.y - vec3(0.0, down.x, 0.0);
+	copies(number, vec2(dot(spot, along), dot(spot, way)) * size, vec2(dot(grad_x, along), dot(grad_x, way)) * size, vec2(dot(grad_y, along), dot(grad_y, way)) * size, field, look, bump);
+	vec2 t = bump.xy * 2.0 - 1.0;
+	lean = along * t.x - way * t.y;
+}
+
+// One picture on the land: from above, at 45 degrees where it slopes, from the side on walls. So nothing is stretched by more than a fifth.
 // face: which way the triangle of the ground looks there; the smoothed direction would smear the picture over the steps of a wall.
 void lay(int number, float size, vec3 spot, vec3 grad_x, vec3 grad_y, vec3 face, float field, out vec4 look, out vec4 bump, out vec3 lean) {
-	float steep = smoothstep(0.76, 0.62, face.y);
-	if (steep < 1.0) {
+	float slope = smoothstep(0.86, 0.80, face.y), wall = smoothstep(0.50, 0.42, face.y);
+	if (slope < 1.0) {
 		copies(number, spot.xz * size, grad_x.xz * size, grad_y.xz * size, field, look, bump);
 		vec2 t = bump.xy * 2.0 - 1.0;
 		lean = vec3(t.x, 0.0, -t.y);
+	} else {
+		lean_on(number, size, spot, grad_x, grad_y, face, wall < 1.0 ? vec2(0.7071) : vec2(1.0, 0.0), field, look, bump, lean);
 	}
-	if (steep > 0.0) {
-		vec4 look_side, bump_side;
-		bool east = abs(face.x) > abs(face.z);
-		float turned = (east ? face.x : face.z) < 0.0 ? -1.0 : 1.0;
-		vec2 uv = vec2(east ? -spot.z * turned : spot.x * turned, -spot.y) * size;
-		vec2 dx = vec2(east ? -grad_x.z * turned : grad_x.x * turned, -grad_x.y) * size, dy = vec2(east ? -grad_y.z * turned : grad_y.x * turned, -grad_y.y) * size;
-		copies(number, uv, dx, dy, field, look_side, bump_side);
-		vec2 t = bump_side.xy * 2.0 - 1.0;
-		vec3 lean_side = (east ? vec3(0.0, 0.0, -turned) : vec3(turned, 0.0, 0.0)) * t.x + vec3(0.0, t.y, 0.0);
-		float share = steep < 1.0 ? smoothstep(0.35, 0.65, steep + (look_side.a - look.a) * 0.3) : 1.0;
-		look = steep < 1.0 ? mix(look, look_side, share) : look_side;
-		bump = steep < 1.0 ? mix(bump, bump_side, share) : bump_side;
-		lean = steep < 1.0 ? mix(lean, lean_side, share) : lean_side;
+	float more = slope < 1.0 ? slope : wall;
+	if (more > 0.0 && more < 1.0) {
+		vec4 look_next, bump_next;
+		vec3 lean_next;
+		lean_on(number, size, spot, grad_x, grad_y, face, slope < 1.0 ? vec2(0.7071) : vec2(1.0, 0.0), field, look_next, bump_next, lean_next);
+		float share = smoothstep(0.35, 0.65, more + (look_next.a - look.a) * 0.3);
+		look = mix(look, look_next, share);
+		bump = mix(bump, bump_next, share);
+		lean = mix(lean, lean_next, share);
 	}
 }
 
@@ -245,7 +255,8 @@ void fragment() {
 	if (alive + share[rock] > 0.02) {
 		int which = wall ? 2 : steep + (patches.r - 0.5) * 0.4 > 0.45 ? 0 : 1;
 		float blur = max(1.0, 0.16 / foot);  // near the feet only its large patches are left
-		lay(aerial[which], AIR_SIZE[which], spot, grad_x * blur, grad_y * blur, face, wide.b, air, air_bump, air_lean);
+		vec3 facing = normalize(up + vec3(patches.r - 0.5, 0.0, patches.g - 0.5) * 0.35);  // its patches are as large as the triangles of the land, which would show; and no straight seams
+		lay(aerial[which], AIR_SIZE[which], spot, grad_x * blur, grad_y * blur, facing, wide.b, air, air_bump, air_lean);
 		share[rock] += smoothstep(0.25, 0.75, air.a) * steep * smoothstep(0.30, 0.60, wide.g + ridge * 0.5) * alive * 2.5;
 		// Hard beds come out of a slope one above the other.
 		share[rock] += smoothstep(0.35, 0.90, bed + (air.a - 0.5) * 0.9) * smoothstep(0.90, 0.76, up.y) * smoothstep(0.36, 0.56, wide.g * 0.6 + wide.r * 0.4) * alive * 2.0;
@@ -321,10 +332,15 @@ void fragment() {
 	// Stones in the picture are those of the rock above; where none lies there, plants grow like anywhere else.
 	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
 	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
-	tuft = mix(tuft, land_even(mood, fine), mown) * (1.0 + 0.06 * swath);
+	if (mown > 0.0) {
+		tuft = mix(tuft, land_even(mood, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
+	}
 	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
 	colour *= mix(vec3(1.0), tuft, alive);
-	colour *= 1.0 - 0.6 * smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * alive * smoothstep(100.0, 15.0, away);  // the deep shade between the canes
+	if (habit[first].w > 1.5) {  // algae on concrete where the sun hardly comes, at walls and under trees
+		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
+	}
+	colour *= 1.0 - 0.6 * smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive * smoothstep(100.0, 15.0, away);  // the deep shade between the canes
 	if (wall && alive < 0.5) {
 		alive = land_wall(colour, air, paint[moss].rgb * local.rgb, land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions * land_sheltered(spot.y, bamboo_from));
 	}
@@ -348,11 +364,12 @@ void fragment() {
 	ALBEDO = colour;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * facing);
 	ROUGHNESS = mix(mix(clamp(land.rough, 0.45, 1.0), 0.50, soaked * (1.0 - 0.6 * alive)), 0.04, pool);
-	SPECULAR = mix(mix(0.28, 0.12, alive), 0.42, soaked);
+	SPECULAR = mix(mix(0.28, 0.12 * land_shine(view, sunward), alive), 0.42, soaked);
 	float hollow = mix(1.0, smoothstep(0.05, 0.55, air_bump.b), (wall ? 0.7 : alive * 0.55 * (1.0 - mown)));
 	AO = mix(land.open * hollow, 1.0, pool);
 	AO_LIGHT_AFFECT = 0.55;
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
 	AO *= sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

@@ -244,6 +244,12 @@ def pack_fields(folder: Path = FOLDER, side: int = 1024) -> None:
     target.with_name(target.name + ".import").write_text(IMPORT.format(name=f"{folder.name}/{target.name}"), "utf-8")
 
 
+def level(height: np.ndarray) -> np.ndarray:
+    """A height without its wide waves: moss keeps to the low places, and would grow in the same spot of every tile."""
+    height = height.astype(np.float32)
+    return np.clip(height - ndimage.gaussian_filter(height, len(height) / 24, mode="wrap") + height.mean(), 0, 255).astype(np.uint8)
+
+
 def pack_laid(folder: Path = FOLDER, side: int = 1024) -> None:
     """All of LAID below each other in two pictures, which the game reads as layers."""
     listing = [(m.asset, m.variety) for m in LAID]
@@ -254,7 +260,10 @@ def pack_laid(folder: Path = FOLDER, side: int = 1024) -> None:
         list(pool.map(lambda m: pack(m, Path(place), side), LAID))
         for name in ("alb_ht", "nrm_rgh"):
             target = folder / f"laid_{name}.png"
-            Image.fromarray(np.concatenate([np.asarray(Image.open(Path(place) / f"{m.key}_{name}.png")) for m in LAID]), "RGBA").save(target, compress_level=4)
+            layers = [np.array(Image.open(Path(place) / f"{m.key}_{name}.png")) for m in LAID]
+            for sheet in layers[:-1] if name == "alb_ht" else ():  # leaves do lie in heaps
+                sheet[..., 3] = level(sheet[..., 3])
+            Image.fromarray(np.concatenate(layers), "RGBA").save(target, compress_level=4)
             target.with_name(target.name + ".import").write_text(LAYERS.format(name=f"{folder.name}/{target.name}", count=len(LAID)), "utf-8")
     note.write_text(json.dumps(listing), "utf-8")
 

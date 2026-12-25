@@ -88,6 +88,7 @@ func _ready() -> void:
 	var film := LandFile.open("res://assets/sky/film.land")
 	look.tonemap_mode = Environment.TONE_MAPPER_REINHARDT
 	look.tonemap_white = film.about.white
+	look.ssr_fade_out = 2.0
 	look.adjustment_enabled = true
 	look.adjustment_color_correction = _block(_sheets(film.raw("film"), Vector3i.ONE * int(film.about.size)))
 	var holder := WorldEnvironment.new()
@@ -234,7 +235,6 @@ func _process(delta: float) -> void:
 	eye.auto_exposure_max_sensitivity = lerpf(most, ROOM.y, _inside) * SENSITIVITY
 	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, lerpf(1.6, 2.2, town), night()), ROOM.x, _inside) * SENSITIVITY
 	sun.directional_shadow_max_distance = lerpf(shadow_reach, 220.0, _inside)  # finer edges of the sun on the floor
-	sun.directional_shadow_pancake_size = lerpf(20.0, 90.0, _inside)  # a whole house has to fit: less squeezes or cuts large walls and roofs, and the sun shines through
 	darken_corners()
 	_find_low_land()
 
@@ -274,7 +274,9 @@ func _blinded(delta: float) -> float:
 
 
 ## Corners get dark from the depth of the picture alone, see air.gdshader, unless Godot does it, which is too slow for walking.
+## So are floors that mirror what stands on them (6 ms), which rooms need more than streets: without it benches seem to hover.
 func darken_corners() -> void:
+	look.ssr_enabled = Quality.level > 1 and indoors
 	air.material_override.set_shader_parameter("corners", 0.0 if look.ssao_enabled else lerpf(0.9, 1.5, _inside))
 	air.material_override.set_shader_parameter("reach", lerpf(1.8, 1.1, _inside))
 
@@ -323,6 +325,8 @@ func update() -> void:
 	sun.light_angular_distance = lerpf(0.5, 9.0, grey)
 	var from := lamp_way.slerp(Vector3.UP, 0.75 * grey).normalized()
 	sun.basis = Basis.looking_at(-from, Vector3.UP if absf(from.y) < 0.99 else Vector3.FORWARD)
+	# Whatever throws a shadow has to stand within this length towards the sun. What does not is squeezed flat, and the sun shines through crowns, walls and roofs.
+	sun.directional_shadow_pancake_size = clampf(45.0 / maxf(from.y, 0.05), 90.0, 300.0)
 	_shine(glare + Color(0.96, 1.0, 1.05) * layer * 0.35 * grey)
 	fill = fill.lerp(Color(0.96, 1.0, 1.05) * layer, grey)
 	sky_material.set_shader_parameter("star_light", smoothstep(-6.0, -14.0, altitude) * 0.10 * (1.0 - grey))
@@ -334,8 +338,9 @@ func update() -> void:
 	look.ambient_light_sky_contribution = lerpf(1.0, 0.68, grey)
 	look.tonemap_exposure = exposure * brightness
 	_exposure = exposure
-	# At the far end 2 % of the contrast are left. Clean air alone takes 0.012 per kilometre.
-	var dust := maxf(3.9 / now[3] - 0.012, 0.001) / 1000.0
+	# At the far end 2 % of the contrast are left. Clean air alone takes 0.012 per kilometre. Over towns lies the haze of their streets.
+	var sight: float = now[3] / (1.0 + (2.2 * town if now[3] > 5.0 else 0.0))
+	var dust := maxf(3.9 / sight - 0.012, 0.001) / 1000.0
 	RenderingServer.global_shader_parameter_set("air_state", Vector3(dust, DUST_HIGH, smoothstep(5.0, 1.0, now[3])))
 	RenderingServer.global_shader_parameter_set("open_light", open)
 	var early := smoothstep(2.0, 4.5, hour) * smoothstep(22.0, 6.0, altitude) if hour < 12.0 else 0.0
@@ -346,12 +351,14 @@ func update() -> void:
 	var under := fill.get_luminance() * 1.3 / maxf(fill.get_luminance() + glare.get_luminance() * maxf(lamp_way.y, 0.15), 1e-6)  # white clouds beside it send light, too
 	air.material_override.set_shader_parameter("shaded", lerpf(clampf(under, 0.3, 1.0), 1.0, maxf(grey, _above)))
 	clouds.put("icy", ICE[weather])
-	clouds.put("sight", float(now[3]) * 700.0)
+	# The same haze lies before the clouds, but most of it far below them.
+	var low := minf(_height, _base - 100.0)
+	clouds.shape("sight", (_base - low) / (dust * DUST_HIGH * (exp(-maxf(low, 0.0) / DUST_HIGH) - exp(-_base / DUST_HIGH)) + 0.000012 * (_base - low)))
 	clouds.put("sunlight", _vector(direct) * lerpf(1.0, 0.4, dark))
 	clouds.put("skylight", _vector(fill))
 	clouds.put("groundlight", open * 0.12 + lamps)
 	# Windows see the sky, which is brighter low down than on the average, and the sunny land.
-	RenderingServer.global_shader_parameter_set("lamplight", LAMPLIGHT)
+	RenderingServer.global_shader_parameter_set("lamplight", LAMPLIGHT * lerpf(1.0, 2.5, dark))  # by night a hall is the brightest thing in the street
 	var white := _vector(fill) * 1.2 + open * 0.12
 	RenderingServer.global_shader_parameter_set("skylight", white.lerp(Vector3.ONE * white.dot(Vector3(0.21, 0.72, 0.07)), 0.55))  # a camera takes the light of a room for nearly white
 	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))

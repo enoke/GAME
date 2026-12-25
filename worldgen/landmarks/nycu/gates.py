@@ -121,7 +121,7 @@ def name_wall(m: Mesh, line, ground, high: float, name: str = "國立陽明交�
     """A concrete wall along a curved line, read from its right-hand side. The name stands in the middle."""
     line = K.curve(line, 1.1) if len(line) > 3 else np.asarray(line, float)
     z = np.asarray(ground(*line.T), float)
-    top = float(z.max()) + high
+    top = max(float(z.mean()) + high, float(z.max()) + 0.6)  # level, while the lane climbs beside it
     normal = K.sideways(line)
     K.wall_along(m, line + 0.22 * normal, z - 1.0, top, 0.44, "concrete", WALL)
     K.wall_along(m, line - 0.14 * normal, z - 0.5, z + 0.11, 0.32, "stone", P.GREY)

@@ -6,6 +6,7 @@ render_mode cull_disabled;
 #include "ground_look.gdshaderinc"
 #include "shade.gdshaderinc"
 #include "fallen.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap_anisotropic, repeat_enable;  // see LAID in materials.py
 uniform sampler2DArray bumps : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -122,7 +123,8 @@ void fragment() {
 	float edge = strip ? max(kind.y * 0.5 - abs(UV.x), border.x - 0.5) : border.x;  // metres to the grass beside
 	float sky_seen = sky_share(world, vec3(0.0));
 
-	bool grown = style == GRANITE && !strip && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
+	bool banded = kind.z > 0.5 && style < CARS;
+	bool grown = style == GRANITE && !strip && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
 	int layer = grown ? POURED : style < CARS ? style : style == CARS && fract(kind.x) > 0.3 ? TURFSTONE : TAR;
 	vec2 uv = mix(UV, vec2(UV.x + UV.y, world.y), wall) / TILES[layer];
 	gx = mix(gx, vec2(gx.x + gx.y, wx.y), wall);
@@ -151,7 +153,7 @@ void fragment() {
 		soft = hole;
 	} else if (layer == TAR) {
 		float old = 0.4 + 0.6 * seed;
-		colour = picture * mix(vec3(0.056, 0.057, 0.060), vec3(0.094, 0.092, 0.089), old) * (0.86 + 0.28 * close.g);  // as in road.gdshader
+		colour = picture * mix(vec3(0.050, 0.051, 0.054), vec3(0.084, 0.082, 0.079), old) * (0.86 + 0.28 * close.g);  // as in road.gdshader
 		float crack = close.r * smoothstep(0.84, 0.95, texture(land_fields, flat_ / 97.0).g) * smoothstep(0.5, 0.7, old);
 		colour *= 1.0 - 0.55 * crack;
 		rough = mix(rough, 0.95, old * 0.5);
@@ -164,11 +166,10 @@ void fragment() {
 		colour = picture * mix(GREY, SAND, 0.4) * 0.95;
 	} else if (layer == POURED) {
 		colour = picture * GREY * (0.92 + 0.16 * seed);
-		// A joint every three metres, and fields that dried in different shades.
-		float length_ = 3.0, field_ = floor(UV.y / length_), across = strip ? 0.0 : floor(UV.x / length_);
-		colour *= 0.92 + 0.16 * hash(vec2(field_ + seed * 91.0, across));
-		float joint = band((fract(UV.y / length_) - 0.5) * length_ - 0.5 * length_ + (fract(UV.y / length_) < 0.5 ? length_ : 0.0), 0.007, grain);
-		colour *= 1.0 - 0.6 * joint;
+		// A joint every three metres, on squares both ways, and fields that dried in different shades.
+		vec2 plate = vec2(strip ? 0.5 : UV.x / 3.0, UV.y / 3.0), off = (0.5 - abs(fract(plate) - 0.5)) * 3.0;
+		colour *= 0.92 + 0.16 * hash(vec2(floor(plate.y) + seed * 91.0, floor(plate.x)));
+		colour *= 1.0 - 0.6 * band(min(off.x, off.y), 0.007, grain);
 	} else {
 		vec3 tones[4] = {GREY, SAND, RED, DARK};
 		int first = int(seed * 3.99);
@@ -179,13 +180,23 @@ void fragment() {
 		// Rows of another colour run along the edges, or across every few metres on squares.
 		float rows = 0.0;
 		if (layer == PAVERS || layer == WAVES) {
-			rows = strip ? smoothstep(kind.y * 0.5 - 0.30 - grain, kind.y * 0.5 - 0.30 + grain, abs(UV.x)) : band(min(fract(UV.x / 6.0), fract(UV.y / 6.0)) * 6.0 - 0.2, 0.2, grain);
+			rows = strip ? smoothstep(kind.y * 0.5 - 0.30 - grain, kind.y * 0.5 - 0.30 + grain, abs(UV.x)) : banded ? 0.0 : band(min(fract(UV.x / 6.0), fract(UV.y / 6.0)) * 6.0 - 0.2, 0.2, grain);
 		}
 		colour = picture * mix(tone, other, rows * step(0.35, fract(seed * 7.0)));
 		if (layer == GRANITE) {
 			vec2 slab = floor(UV * 2.0);
 			colour *= 0.88 + 0.24 * hash(slab + seed * 17.0);
 		}
+	}
+
+	if (banded) {  // bands of small stones, red, dark or pale, divide the square before a door into fields
+		vec2 off = abs(fract(UV / kind.y + 0.5) - 0.5) * kind.y;
+		float belt = smoothstep(0.20 + grain, 0.20 - grain, min(off.x, off.y)) * (1.0 - wall);
+		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * 1.2};
+		vec4 beds = textureGrad(bumps, at, gx / TILES[PAVERS], gy / TILES[PAVERS]);
+		colour = mix(colour, textureGrad(pictures, at, gx / TILES[PAVERS], gy / TILES[PAVERS]).rgb / 0.30 * stones[int(kind.z) - 1], belt);
+		lean = mix(lean, (beds.rg * 2.0 - 1.0) * vec2(1.0, -1.0), belt);
+		rough = mix(rough, beds.a, belt);
 	}
 
 	vec2 to_wall = vec2(dFdx(border.y), dFdy(border.y));
@@ -204,7 +215,7 @@ void fragment() {
 		float oil = smoothstep(0.75, 0.1, length(vec2(beside - wide * 0.5, (back - deep * 0.72) * 0.6))) * step(back, deep) * float(style == CARS);
 		colour *= 1.0 - (0.45 * oil * smoothstep(0.35, 0.8, close.g) + 0.10 * smoothstep(0.2, 0.0, abs(back - deep - 1.4) - 0.4)) * float(layer == TAR);
 	} else if (style == RUNNING) {
-		colour = mix(vec3(0.62), picture, 0.35) * vec3(0.265, 0.068, 0.042) * (0.86 + 0.28 * patches.g) * (0.93 + 0.14 * close.g);
+		colour = mix(vec3(0.62), picture, 0.35) * vec3(0.300, 0.067, 0.033) * (0.86 + 0.28 * patches.g) * (0.93 + 0.14 * close.g);
 		float lanes = 1.0 - kind.z;  // the ends of the field have the same floor without lanes
 		paint = band(mod(UV.x + 0.61, 1.22) - 0.61, 0.025, grain) * step(0.03, UV.x) * lanes;
 		rough = 0.92;
@@ -233,7 +244,7 @@ void fragment() {
 		colour = mix(coats[one], coats[(one + 1) % 4], shape) * (0.8 + 0.3 * close.g) * mix(vec3(1.0), picture, 0.3);
 		rough = 0.92;
 	}
-	paint *= mix(1.0, smoothstep(0.30, 0.55, close.b * 0.62 + patches.g * 0.38 + 0.25 - 0.3 * seed), 0.8);
+	paint *= mix(1.0, smoothstep(0.30, 0.55, close.b * 0.62 + patches.g * 0.38 + 0.25 - 0.3 * seed), style == RUNNING ? 0.25 : 0.8);  // lanes are painted anew
 	colour = mix(colour, white * (0.8 + 0.25 * close.g), paint);
 
 	// ---- what rain, plants and feet leave behind
@@ -278,4 +289,5 @@ void fragment() {
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
 	AO *= sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

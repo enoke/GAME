@@ -1,6 +1,9 @@
 #!/bin/bash
-# check.sh [seconds]: runs godot/check.gd, a scratch script for one question, under the shared lock.
-cd "/c/Users/enoke/Desktop/Program/GAME"
-for i in $(seq 1 1200); do mkdir data/.godot-lock 2>/dev/null && break; sleep 0.5; [ $i = 1200 ] && { echo "no lock in 10 minutes"; exit 3; }; done
-trap 'rmdir data/.godot-lock' EXIT
-timeout ${1:-60} tools/godot/Godot_v4.8-stable_win64_console.exe --path godot --script check.gd 2>&1 | grep -vE "^$|Godot Engine|Vulkan|Jolt|Unreferenced|string_name|leaked at exit|paged_alloc|PagedAlloc"
+# check.sh COMMAND...: runs a trial on paper or a small test (more than 300 MB or a minute), one at a time beside the build and the game.
+# While nobody builds and 2.5 GB are free, a second check takes the place of the build.
+cd "/c/Users/enoke/Desktop/Program/GAME"; . tools/queue.sh
+line=check
+while read -r key free _; do [ "$key" = MemFree: ] && break; done < /proc/meminfo
+[ -d data/.check-lock ] && [ ! -d data/.build-lock ] && [ -z "$(ls data/.build-queue)" ] && [ ${free:-0} -gt 2500000 ] && line=build
+take $line; trap 'give $line' EXIT
+"$@"

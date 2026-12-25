@@ -7,8 +7,8 @@ place is from their edges and from the walls of houses, so that grass, weeds and
 from __future__ import annotations
 
 import zlib
-from collections import defaultdict
-from dataclasses import dataclass, field
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import shapely
@@ -31,6 +31,7 @@ from .terrain import sample
 SLABS, PAVERS, WAVES, PEBBLES, GRANITE, TURFSTONE, POURED, TAR, SETT = range(9)
 CARS, SCOOTERS, RUNNING, COURT, SOFT = range(10, 15)
 WIDTH = {"footway": 2.0, "path": 1.4, "pedestrian": 4.5, "cycleway": 2.4, "steps": 2.2, "living_street": 3.4, "track": 3.0}
+DOOR_FLOORS = ((PEBBLES, 0.32), (SLABS, 0.24), (PAVERS, 0.26), (GRANITE, 0.18))  # of a square before the houses of a school
 TOWN_FLOORS = ((SLABS, 0.28), (PAVERS, 0.26), (WAVES, 0.12), (POURED, 0.16), (PEBBLES, 0.12), (GRANITE, 0.06))
 CAMPUS = {"university", "school", "college", "kindergarten", "hospital"}
 # Metres across and along one court with the free space around it, and its number for the shader. What is not listed is played on grass.
@@ -85,9 +86,9 @@ def urban(cover: np.ndarray, grid: Grid) -> np.ndarray:
     return ramp(ndimage.gaussian_filter(built, 90 / grid.spacing / 8), 0.28, 0.5).repeat(8, 0).repeat(8, 1)[:cover.shape[0], :cover.shape[1]]
 
 
-def _floor(x: float, y: float, choice=TOWN_FLOORS) -> int:
-    """Neighbouring paths are laid with the same stones."""
-    chance = _dice(round(x / 170), round(y / 170))
+def _floor(x: float, y: float, choice=TOWN_FLOORS, apart: float = 170.0) -> int:
+    """Neighbouring paths are laid with the same stones. apart: metres from which on they are no neighbours."""
+    chance = _dice(round(x / apart), round(y / apart))
     for style, share in choice:
         chance -= share
         if chance < 0:
@@ -103,7 +104,7 @@ def _style(item: dict, lived: float, x: float, y: float) -> int | None:
     if surface in ("asphalt", "chipseal"):
         return TAR
     if surface.startswith("concrete"):
-        return POURED if _dice(round(x), round(y), 3) < 0.7 else PEBBLES
+        return POURED if surface == "concrete:plates" or _dice(round(x), round(y), 3) < 0.7 else PEBBLES
     if surface in ("paving_stones", "bricks", "brick", "tiles"):
         return _floor(x, y, TOWN_FLOORS[:3] + TOWN_FLOORS[5:])
     if surface in LOOSE or surface in ("wood", "metal", "sand", "mud", "woodchips", "stepping_stones", "rock", "stone"):
@@ -172,7 +173,7 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
     if len(rooms):  # their walls stand where the model has them, up to a metre beside the map
         real = _Near([p for r in rooms if len(r) > 2 for p in _parts(_tidy(Polygon(r)))])
         houses = _Near([p for p in houses.shapes if real.share(p) < 0.5] + real.shapes)
-    lanes = _Near([LineString(np.asarray(f["points"], float)[:, :2]).buffer(road_width(f) / 2, cap_style="flat") for f in features if f["kind"] == "highway" and roads.is_road(f)])
+    lanes = _Near(_lanes(features))
     campus = _Near([p for f in features if f["kind"] == "amenity" and f["type"] in CAMPUS and f["shape"] == "area" and (p := _polygon(f))])
     # Floors that a landmark lays itself are marked by the kit of the campuses.
     result.floors = [p for f in features if OWN in f["tags"] and (p := _polygon(f))]
@@ -208,12 +209,13 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
                 laid.append(result.pieces[-1].shape)
                 # Large tracks have the same red floor at both ends of the field, for those who jump and throw.
                 field_ = [p for p in fields if Polygon(inner).contains(p.centroid)]
-                if field_ and shape.area > 12000:
+                if field_ and Polygon(shape.exterior).area > 12000:  # some maps draw a ring, others the whole ground
                     corner, across, along, short, _ = _frame(shape)
                     grass = shapely.union_all(field_).buffer(0.01)
                     grass = shapely.union_all([grass, *(translate(grass, *(across * short * k)) for k in (-0.2, -0.1, 0.1, 0.2))])  # to the straights
                     for end in _parts(_tidy(Polygon(inner)).difference(grass)):
                         put(Piece(RUNNING, end, seed, 0.028, size=(0.0, 1.0), frame=(corner, across, along)))
+                    _home_straight(line, width, seed, put, houses, lanes)
         elif kind == "pitch" and (court := _court(tags, shape)):
             _, _, number = COURTS[court]
             corner, across, along, size = _module(shape, *COURTS[court][:2])
@@ -235,14 +237,17 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
                 style = PAVERS
             if style in (SLABS, PAVERS, WAVES, PEBBLES, GRANITE) and shape.area > 900:
                 style, seed = _square(shape, seed, seen, green, ground, houses)
-            corner, across, along, *_ = _frame(shape)
+            corner, across, along, short, _ = _frame(shape)
+            bands = (0.0, 0.0)
+            if style not in (SETT, TAR, POURED) and 25 < shape.area <= 900 and campus.holds(shape.centroid):  # fields between bands of another stone
+                style, bands = _floor(x, y, DOOR_FLOORS, 1.0), (short / max(1, round(short / 3.8)), 1.0 + int(2.99 * _dice(round(x), round(y), 5)))
             if green is not None and shape.area > 600 and kind != "service":
                 shape = _tidy(shape.difference(_beds(shape, green, ground)))
-            if put(Piece(style, shape, seed, 0.035, frame=(corner, across, along))):
+            if put(Piece(style, shape, seed, 0.035, size=bands, frame=(corner, across, along))):
                 result.done.add(id(item))
 
     result.done |= {id(f) for f in features if f["kind"] == "highway" and roads.is_road(f)}  # see roads.py
-    count = 0
+    strips: list[Piece] = []
     for item in features:
         if item["kind"] != "highway" or item["shape"] == "point" or item["type"] not in WIDTH or len(item["points"]) < 2:
             continue
@@ -262,16 +267,27 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             continue
         if style == SETT and not cobbles:
             style = PAVERS
-        width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (0.85 + 0.45 * _dice(round(x), round(y), 1))
+        width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (1.0 if item["type"] == "steps" else 0.85 + 0.45 * _dice(round(x), round(y), 1))
         free = own.cut(houses.cut(lanes.cut(whole.intersection(edge))))
         ends = {tuple(np.round(points[0], 1)), tuple(np.round(points[-1], 1))}
         for part in _parts(shapely.line_merge(free) if free.geom_type == "MultiLineString" else free, "LineString"):
             line = _bend(np.asarray(part.coords)[:, :2], [0.45 * width if tuple(np.round(p, 1)) in ends else 0.25 for p in (part.coords[0], part.coords[-1])])
             for dry in _dry(line, ground):
                 shape = LineString(dry).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=1.5)
-                count += 1
-                result.pieces.append(Piece(style, shape, _dice(round(x), round(y), 2), 0.045 + 0.004 * (count % 4), dry, float(width), steps=item["type"] == "steps"))
+                strips.append(Piece(style, shape, _dice(round(x), round(y), 2), 0.045, dry, float(width), steps=item["type"] == "steps"))
         result.done.add(id(item))
+
+    # Where paths meet, the wider one goes on and the others end at its edge, as they do at squares. If two sheets
+    # lay on each other, shards of the lower one would come through. Under roads and walls they reach a little.
+    strips.sort(key=lambda piece: (not piece.steps, -piece.width))
+    beside, crossed = _Near(laid + [p.buffer(-0.25) for p in houses.shapes] + _lanes(features, 0.25)), shapely.STRtree([piece.shape for piece in strips])
+    for number, piece in enumerate(strips):
+        rest = [piece.shape]
+        if not piece.steps:
+            before = [strips[i].shape for i in crossed.query(piece.shape, predicate="intersects") if i < number]
+            rest = [p for p in _parts(_Near(before).cut(shapely.MultiPolygon(_parts(beside.cut(piece.shape))))) if p.area > 0.5 and not p.buffer(-0.2).is_empty]
+        result.pieces += [replace(piece, shape=part) for part in rest]
+        laid += rest
 
     # A gutter of concrete runs around the houses of schools, where the rain drips from the roof.
     for shape in houses.shapes:
@@ -280,6 +296,14 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             if shape.within(edge):
                 put(Piece(POURED, shape.buffer(1.0, join_style="mitre", mitre_limit=2.0), _dice(round(x), round(y)), 0.02, frame=_frame(shape)[:3]), (houses, lanes))
     return result
+
+
+def _lanes(features: list[dict], less: float = 0.0) -> list[Polygon]:
+    """What roads cover, less so much at both sides."""
+    found = [(LineString(np.asarray(f["points"], float)[:, :2]), road_width(f) / 2 - less) for f in features if f["kind"] == "highway" and roads.is_road(f)]
+    ends = Counter(tuple(np.round(line.coords[k], 1)) for line, _ in found for k in (0, -1))
+    joints = [Point(line.coords[k]).buffer(half) for line, half in found for k in (0, -1) if ends[tuple(np.round(line.coords[k], 1))] > 1]
+    return [line.buffer(half, cap_style="flat") for line, half in found] + joints
 
 
 def doorways(models) -> np.ndarray:
@@ -468,10 +492,22 @@ def _ring(shape: Polygon) -> tuple[np.ndarray, float] | None:
     line = ndimage.gaussian_filter1d(line, 3.0, axis=0, mode="wrap")
     if shape.interiors:
         width = float(np.median(shapely.distance(shapely.points(line[::10]), Polygon(max(shape.interiors, key=lambda r: Polygon(r).area)))))
-        lanes = int(np.clip(round(width / LANE), 3, 9))
+        lanes = int(np.clip(round(width / LANE), 3, 8))
     else:
         lanes = 8 if outline.area > 12000 else 6 if outline.area > 7000 else 5
     return line, lanes * LANE + 0.1
+
+
+def _home_straight(line: np.ndarray, width: float, seed: float, put, houses: _Near, lanes: _Near) -> None:
+    """Short races start behind the bend, so one straight goes on past both of them: the one with the stand."""
+    corner, across, along, short, long = _frame(Polygon(line))
+    if abs(Polygon(line).area / (long * short - (1 - np.pi / 4) * short**2) - 1) > 0.03:  # not two straights and two half circles
+        return
+    sides = [(corner, across), (corner + across * short, -across)]
+    away = [float(shapely.distance(shapely.Point(start + along * long / 2), houses.shapes).min()) if houses.shapes else 0.0 for start, _ in sides]
+    start, inward = sides[int(np.argmin(away))]
+    strip = Polygon([start, start + along * long, start + along * long + inward * width, start + inward * width])
+    put(Piece(RUNNING, strip, seed, 0.03, size=(1e3, 0.0), frame=(start, inward, along)), (houses, lanes))
 
 
 def _court(tags: dict, shape: Polygon) -> str | None:
@@ -507,13 +543,19 @@ def _parking(result: Plan, item: dict, shape: Polygon, seed: float, put, houses:
     """The floor of a parking place and the places on it."""
     corner, across, along, short, long = _frame(shape)
     if item["type"] == "bicycle_parking":
-        if put(Piece(POURED, shape, seed, 0.03, frame=(corner, across, along)), (houses,)):
+        # On the map roads are lines, so a narrow strip at the kerb may lie on the lane that they get here. It moves away from it.
+        if lanes.share(shape) > 0.02:
+            ways = [(round(lanes.share(moved) + houses.share(moved), 2), far, hand) for far in np.arange(0.25, 5.1, 0.25) for hand in (1, -1) if (moved := translate(shape, *(across * far * hand)))]
+            least, far, hand = min(ways)
+            if least < 0.02:
+                shape, corner = translate(shape, *(across * far * hand)), corner + across * far * hand
+        if put(Piece(POURED, shape, seed, 0.03, frame=(corner, across, along)), (houses, lanes)):
             result.done.add(id(item))
             rows = max(1, round(short / 3.4))  # a wide place has several rows with a way between them
             at = np.arange(0.4, long - 0.3, 0.55)
             for k in range(rows):
                 spots = corner + across * short * (k + 0.5) / rows + along * at[:, None]
-                inside = shapely.contains_xy(shape.buffer(-0.2), *spots.T)
+                inside = shapely.contains_xy(shape.buffer(-0.2), *spots.T) & ~np.array([lanes.holds(p) for p in shapely.points(spots)], bool)
                 result.bikes.append(np.column_stack([spots, np.tile(across * (1 if k % 2 else -1), (len(spots), 1))])[inside])
         return
     small = item["type"] == "motorcycle_parking"
@@ -584,17 +626,6 @@ def _sides(line: np.ndarray) -> np.ndarray:
     return np.column_stack([-mean[:, 1], mean[:, 0]]) * stretch[:, None]
 
 
-def _strip(heap: _Heap, piece: Piece, ground: _Ground) -> None:
-    line, half = piece.line, piece.width / 2
-    side = _sides(line)
-    run = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(line, axis=0).T))])
-    rows = [(-half - 0.02, -SKIRT), (-half, piece.lift), (0.0, piece.lift + 0.01), (half, piece.lift), (half + 0.02, -SKIRT)]
-    spots = [line + side * s for s, _ in rows]
-    vertex = np.concatenate([np.column_stack([p, ground.top(*p.T) + up]) for p, (_, up) in zip(spots, rows)])
-    place = np.concatenate([np.column_stack([np.full(len(line), s), run]) for s, _ in rows])
-    heap.add(vertex, place, _grid_faces(len(rows), len(line)), piece)
-
-
 def _track(heap: _Heap, piece: Piece, ground: _Ground) -> None:
     line, n = piece.line, len(piece.line)
     run = np.arange(n) * 1.5
@@ -606,13 +637,24 @@ def _track(heap: _Heap, piece: Piece, ground: _Ground) -> None:
     heap.add(vertex, np.concatenate([np.column_stack([np.full(n + 1, s), run]) for s, _ in rows]), _grid_faces(len(rows), n + 1), piece)
 
 
+def _place(piece: Piece, spots: np.ndarray) -> np.ndarray:
+    """Metres across and along the pattern: from the middle and the beginning of a strip, or from the corner of a sheet."""
+    if piece.line is None:
+        corner, across, along = piece.frame
+        return np.column_stack([(spots - corner) @ across, (spots - corner) @ along])
+    line, points, steps = LineString(piece.line), shapely.points(spots), np.diff(piece.line, axis=0)
+    run = shapely.line_locate_point(line, points)
+    out = spots - shapely.get_coordinates(shapely.line_interpolate_point(line, run))
+    way = steps[np.clip(np.searchsorted(np.cumsum(np.hypot(*steps.T)), run), 0, len(steps) - 1)]
+    return np.column_stack([np.hypot(*out.T) * np.sign(way[:, 0] * out[:, 1] - way[:, 1] * out[:, 0]), run])
+
+
 def _sheet(heap: _Heap, piece: Piece, ground: _Ground) -> None:
     """A place of any outline, cut along the cells of the ground so that it follows them exactly."""
     from .town import _triangles
 
     grid, shape = ground.grid, piece.shape
     s, half = grid.spacing, grid.half
-    corner, across, along = piece.frame
     west, south, east, north = shape.bounds
     cols, rows = np.meshgrid(np.arange(int((west + half) // s), int((east + half) // s) + 1), np.arange(int((half - north) // s), int((half - south) // s) + 1))
     cols, rows = cols.ravel(), rows.ravel()
@@ -623,8 +665,7 @@ def _sheet(heap: _Heap, piece: Piece, ground: _Ground) -> None:
     border = shapely.intersects(shape, cells) & ~whole
 
     def lay(spots: np.ndarray, faces: np.ndarray, up) -> None:
-        way = spots - corner
-        heap.add(np.column_stack([spots, ground.top(*spots.T) + up]), np.column_stack([way @ across, way @ along]), faces, piece)
+        heap.add(np.column_stack([spots, ground.top(*spots.T) + up]), _place(piece, spots), faces, piece)
 
     if whole.any():
         x, y = left[whole], top[whole]
@@ -652,6 +693,11 @@ def _sheet(heap: _Heap, piece: Piece, ground: _Ground) -> None:
         lay(np.vstack([edge, edge]), _grid_faces(2, n), np.repeat([piece.lift, -SKIRT], n))
 
 
+def stepped(climb: float, length: float) -> bool:
+    """Whether a mapped flight gets steps. The map often draws the whole way with a few steps in it, and the heights know only its mean slope."""
+    return climb >= max(0.35, 0.12 * length)
+
+
 def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
     """Real steps between two low walls. ramps: where the player walks, for nobody climbs steps with a capsule."""
     line = piece.line
@@ -666,8 +712,8 @@ def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
         fine, left, level = fine[::-1], -left[::-1], level[::-1]
     level = np.maximum.accumulate(level)
     climb = float(level[-1] - level[0])
-    if climb < 0.35:
-        return _strip(heap, piece, ground)
+    if not stepped(climb, length[-1]):
+        return _sheet(heap, piece, ground)
     count = max(2, round(climb / RISE))
     rise = climb / count
     starts = np.searchsorted(level, level[0] + rise * np.arange(count) + 1e-4)
@@ -715,8 +761,6 @@ def build(plan_: Plan, height: np.ndarray, grid: Grid, wet: np.ndarray) -> tuple
             _track(heap, piece, ground)
         elif piece.steps:
             _stairs(heap, piece, ground, ramps)
-        elif piece.line is not None:
-            _strip(heap, piece, ground)
         else:
             _sheet(heap, piece, ground)
     if not heap.parts:

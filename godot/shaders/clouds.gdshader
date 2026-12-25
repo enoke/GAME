@@ -28,7 +28,7 @@ vec4 layer_towards(vec3 eye, vec3 way, float seen) {
 	float level = log2(max(away / way.y * 0.0011 / (span / 1024.0), 1.0));
 	float thin = 0.5 - textureLod(heaps, p / span, level).a;
 	float small = 0.5 - textureLod(heaps, p.yx / (span * 0.29) + 0.4, level + 1.8).a;
-	float clear = exp(-away / sight * 2.0);
+	float clear = exp(-away / sight);
 	return vec4(sky_light(way) * (1.0 + (thin * 0.75 + small * 0.28) * clear), 1.0) * smoothstep(0.0, 120.0, seen - away);
 }
 
@@ -44,10 +44,16 @@ void fragment() {
 	vec4 all = vec4(0.0);
 	if (direct || eye.y > base - 60.0) {
 		float jump = fract(52.9829189 * fract(dot(FRAGCOORD.xy + moment * 211.0, vec2(0.06711056, 0.00583715))));
-		all = cloud_colours(heaps_towards(eye, way, seen, jump, steps)) * exp(-abs(base - eye.y) / max(abs(way.y), 0.004) / sight);
+		all = cloud_colours(heaps_towards(eye, way, seen, jump, steps));
 		all += (open ? ice_towards(eye, way) : vec4(0.0)) * (1.0 - all.a);
-	} else if (open || seen * way.y > base - eye.y) {
-		all = clouds_towards(eye, way) * (open ? 1.0 : smoothstep(0.0, 120.0, seen - (base - eye.y) / way.y));
+	} else if (open) {
+		all = clouds_towards(eye, way);
+	} else if (seen * way.y > base - eye.y) {
+		all = cloud_colours(heaps_known(eye, way)) * smoothstep(0.0, 120.0, seen - (base - eye.y) / way.y);
+	}
+	if (!open && all.a > 0.0) {  // before a mountain the haze in front of the cloud counts as well, and nothing shines through
+		float cover = min(all.a / max(exp(-abs(base - eye.y) / max(abs(way.y), 0.004) / sight), 0.02), 1.0);
+		all += vec4(sky_light(vec3(way.x, max(way.y, 0.0), way.z)), 1.0) * (cover - all.a);
 	}
 	if (kind.a > 0.0 && eye.y < base) {
 		all = mix(all, layer_towards(eye, way, seen), kind.a * fading);

@@ -21,6 +21,7 @@ LIFT = 0.05
 PAVEMENT, KERB = 2.4, 0.13  # width and height of a pavement for walkers
 STONE = 0.18  # width of a kerb without a pavement
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
+LARGE = {"trunk", "primary", "secondary", "tertiary"}  # side roads give way to these, and have a yellow grid before their mouth
 CROSSED = {"trunk", "primary", "secondary", "tertiary", "residential", "unclassified"}
 DIVIDED = CROSSED | {"motorway"}
 ISLAND = 0.7  # least width of what divides two carriageways
@@ -53,12 +54,13 @@ def _key(point) -> tuple:
 
 def lines(features: list[dict], limit: float) -> list[dict]:
     """Every road and track near the square as an even row of points: line, run (metres along), ahead, side, width,
-    away (metres to the next junction, 99 when far) and crossings (place and direction of arrival where larger roads meet)."""
+    away (metres to the next junction, 99 when far), boxed (there a yellow grid keeps the mouth of a side road free), stand (whether cars are parked at the left and at the right edge)
+    and crossings (place and direction of arrival where larger roads meet)."""
     roads = [item for item in features if is_road(item)]
-    arms: dict[tuple, list] = defaultdict(list)  # at every node: width and importance of each arm
+    arms: dict[tuple, list] = defaultdict(list)  # at every node: width and importance of each arm, and a number that is its own
     for item in roads:
         if item["kind"] != "railway":
-            arm = road_width(item), item["type"] in ("trunk", "primary", "secondary", "tertiary")
+            arm = road_width(item), item["type"] in LARGE, abs(item["points"][0][0] * 7.31 + item["points"][-1][1] * 3.17) % 1.0
             for i, point in enumerate(item["points"]):
                 arms[_key(point)] += [arm] if i in (0, len(item["points"]) - 1) else [arm, arm]
     result = []
@@ -75,17 +77,28 @@ def lines(features: list[dict], limit: float) -> list[dict]:
         line[0], line[-1] = rough[0], rough[-1]
         ahead = np.gradient(line, axis=0)
         ahead /= np.maximum(np.hypot(*ahead.T), 1e-6)[:, None]
-        away, crossings = np.full(len(line), 99.0), []
+        away, boxed, crossings = np.full(len(line), 99.0), np.zeros(len(line), bool), []
         if not rail:
             for i, point in enumerate(item["points"]):
                 there = arms[_key(point)]
                 if len(there) > 2:  # half the width of the road that it meets
-                    away = np.minimum(away, np.abs(run - length[i]) - max(w for w, _ in there) / 2 - 0.5)
-                    if sum(large for _, large in there) > 2:
+                    here, many = np.abs(run - length[i]) - max(w for w, *_ in there) / 2 - 0.5, sum(large for _, large, _ in there)
+                    boxed = np.where(here < away, item["type"] in LARGE and many <= 2 and any(not large and w >= 5.5 and own < 0.4 for w, large, own in there), boxed)
+                    away = np.minimum(away, here)
+                    if many > 2:
                         way = ahead[int(np.abs(run - length[i]).argmin())]
                         crossings += [np.array([*point, *way])] * (i > 0) + [np.array([*point, *-way])] * (i < len(item["points"]) - 1 and item["tags"].get("oneway") != "yes")
-        result.append({"item": item, "line": line, "run": run, "ahead": ahead, "side": np.column_stack([-ahead[:, 1], ahead[:, 0]]), "width": width, "away": away, "crossings": crossings})
+        result.append({"item": item, "line": line, "run": run, "ahead": ahead, "side": np.column_stack([-ahead[:, 1], ahead[:, 0]]), "width": width, "away": away, "boxed": boxed, "stand": _stand(item, width, run, away), "crossings": crossings})
     return result
+
+
+def _stand(item: dict, width: float, run: np.ndarray, away: np.ndarray) -> np.ndarray:
+    """On the roads of a campus cars stand along one edge of a stretch of 64 m, or none do. There is no room for two rows."""
+    stand = np.zeros((len(run), 2), bool)
+    if item["kind"] != "railway" and _style(item, width) == CAMPUS and width >= 7.5:
+        dice = np.random.default_rng([int(abs(v) * 10) for v in (*item["points"][0][:2], *item["points"][-1][:2])]).random(int(run[-1] / 64) + 1)[(run / 64).astype(int)]
+        stand[:, 0], stand[:, 1] = (dice < 0.26) & (away > 14), (dice > 0.74) & (away > 14)
+    return stand
 
 
 def _opposite(roads: list[dict], number: int, paved: shapely.STRtree) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -149,7 +162,7 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
         edges = np.maximum(left, z[1]) + LIFT, np.maximum(crown, (z[1] + z[3]) / 2) + LIFT + 0.02, np.maximum(right, z[3]) + LIFT
         n = len(line)
         strip([np.column_stack([line + side * s, e]) for s, e in zip((width / 2, 0, -width / 2), edges)], (-width / 2, 0.0, width / 2), run,
-              np.column_stack([np.full(n, width), np.clip(away, -9, 99), np.full(n, kind), np.full(n, float(item["type"] in CROSSED or kind == CAMPUS))]), i)
+              np.column_stack([np.full(n, width), np.clip(away, -9, 99), np.full(n, kind), float(item["type"] in CROSSED or kind == CAMPUS) + road["boxed"] + road["stand"] @ (4, 8)]), i)
         gap, whose, open_road = _opposite(roads, number, paved)
         divided = (gap > -2.0) & (gap < 8.0)
         # Only one of the two carriageways brings what stands between them. A side road from the right does not break it.

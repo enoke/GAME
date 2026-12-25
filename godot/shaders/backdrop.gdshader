@@ -50,6 +50,8 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
 
+#include "far_land.gdshaderinc"
+
 void fragment() {
 	if (max(abs(world.x), abs(world.z)) < near_half - 2.0 * spacing) {
 		discard;
@@ -62,9 +64,13 @@ void fragment() {
 		vec2 uv = (world.xz / spacing + float(grid_size / 2) + 0.5) / float(grid_size);
 		// Shift the lookup a little, so the 60 m cells of the image do not show as a grid.
 		uv += (vec2(noise(world.xz / 41.0), noise(world.zx / 37.0 + 9.0)) - 0.5) * 0.9 / float(grid_size);
-		ALBEDO = texture(colours, uv).rgb * (0.86 + 0.28 * grain);
+		vec3 up = normalize(ground_normal), colour = texture(colours, uv).rgb;
+		float pixel = max(length(dFdx(world.xz)), length(dFdy(world.xz)));
+		float wood = far_land(world, pixel, 260.0, up, colour);
+		ALBEDO = colour;
+		NORMAL = normalize(mat3(VIEW_MATRIX) * up);
 		ROUGHNESS = 0.95;
-		SPECULAR = 0.2;
+		SPECULAR = mix(0.2, 0.06, wood);
 	} else {
 	float snow = smoothstep(snow_line - 120.0, snow_line + 120.0, world.y + (grain - 0.5) * 260.0) * (1.0 - smoothstep(0.25, 0.5, slope));
 	ALBEDO = mix(colour * (0.8 + 0.4 * grain), snow_colour, snow);

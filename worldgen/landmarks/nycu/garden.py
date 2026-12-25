@@ -5,7 +5,8 @@ from __future__ import annotations
 from functools import lru_cache
 
 import numpy as np
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry.polygon import orient
 
 from ...mesh import Mesh
 from . import parts as P
@@ -30,6 +31,26 @@ def pavilion(m: Mesh, x: float, y: float, ground, across: float = 5.0, high: flo
 def dock(m: Mesh, shape, water: float) -> None:
     """A deck on floats, a step above the water."""
     m.prism(shape.exterior.coords, water - 0.5, water + 0.35, "wood", TIMBER)
+
+
+def lotus_deck(m: Mesh, points, water: float, ground) -> None:
+    """A walk of dark planks with corners, on posts over the lotus, that ends in a square place to stand on. It is entered at the first point."""
+    points = np.asarray(points, float)[:, :2]
+    ahead = (points[-1] - points[-2]) / np.hypot(*(points[-1] - points[-2]))
+    end = LineString([points[-1] - ahead * 0.6, points[-1] + ahead * 3.6]).buffer(2.3, cap_style="flat")
+    shape = Polygon(LineString(points).buffer(1.15, cap_style="flat", join_style="mitre").union(end).exterior)
+    top = max(float(ground(*points[0])) + 0.04, water + 0.5)
+    m.prism(orient(shape).exterior.coords, top - 0.18, top, "wood", TIMBER)
+    ring = np.asarray(orient(shape.buffer(-0.07, join_style="mitre")).exterior.coords)[:, :2]
+    for a, b in zip(ring[:-1], ring[1:]):
+        long = float(np.hypot(*(b - a)))
+        if Point((a + b) / 2).distance(Point(points[0])) < 0.3:
+            continue  # the way in
+        for z, tall, wide in ((0.98, 0.06, 0.15), (0.68, 0.10, 0.035), (0.42, 0.10, 0.035), (0.16, 0.10, 0.035)):
+            m.beam((*a, top + z), (*b, top + z), wide, tall, "wood", TIMBER)
+        for s in np.linspace(0, 1, max(2, round(long / 1.7) + 1)):
+            x, y = a + (b - a) * s
+            m.box((x, y, water - 1.4), (0.13, 0.13, top + 1.02 - water + 1.4), "wood", TIMBER, solid=False)
 
 
 def marker_stone(m: Mesh, x: float, y: float, ground, seed: int) -> None:

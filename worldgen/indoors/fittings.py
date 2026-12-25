@@ -36,7 +36,7 @@ def fit(p, kind: str) -> None:
             p.hang("clock")
         if kind in ("classroom", "lecture", "seminar", "auditorium", "dance", "fitness", "court"):
             p.hang("speaker") and p.hang("speaker")
-        if p.shape.area > 45:
+        if p.shape.area > 45 and p.storey.house.kind not in ("house", "flats") and kind not in HOME:
             p.hang("emergency_light")
         if kind in ("dorm", "guest", "bedroom", "office", "graduate", "admin", "club", "guard", "meeting") and p.high < 3.6 and _ceiling(p) != "grid":
             p.hang("aircon")
@@ -80,7 +80,7 @@ def _windows(p, kind: str) -> None:
     if kind in WET or kind in ("storage", "plant", "store", "stairs", "corridor", "shop", "atrium", "lobby", "parking", "hallroom"):
         return
     habit, home = p.pick([0.10, 0.10, 0.35, 0.55, 0.8, 1.0]), kind in HOME
-    colour = p.pick(CURTAINS) if home else p.style["shade"]
+    colour = p.style.get("curtain") or p.pick(CURTAINS) if home else p.style["shade"]
     for (a, b, z0, z1), deep in zip(p.storey.glass[i], p.storey.sills[i]):
         a, b = p._point(a), p._point(b)
         long = float(np.hypot(*(b - a)))
@@ -118,6 +118,8 @@ def _above(p, kind: str) -> None:
         if kind == "corridor":
             _along(p, ceiling)
         elif not small:
+            if kind == "dorm":
+                p.over("fan", 40, 1, 0.5)
             p.over("detector", 40, 1)
         return
     if ceiling in ("grid", "panel", "acoustic"):
@@ -183,12 +185,13 @@ def _along(p, ceiling: str) -> None:
                 q = p._point(piece.interpolate(s).coords[0])
                 if all(np.hypot(*(q - v)) > 0.75 for v in lamps):
                     p.put(("detector", "sprinkler", "sprinkler", "dome")[k % 4], *q, 0, z=p.high, loose=True)
-            if ceiling in ("concrete", "paint") and p.storey.house.kind in ("science", "chemistry", "engineering", "computing", "cleanroom", "halls") and line.width > 1.9:
+            runs = p.style.get("runs") or (("cable_tray", "pipes", "cable_tray") if p.storey.house.kind in ("science", "chemistry", "engineering", "computing", "cleanroom", "halls") and line.width > 1.9 else ())
+            if ceiling in ("concrete", "paint") and runs:
                 a, b = (p._point(piece.interpolate(s).coords[0]) for s in (0, min(1.0, piece.length)))
                 u = (b - a) / max(np.hypot(*(b - a)), 1e-6)
                 n = np.array([-u[1], u[0]]) * (line.width / 2 - 0.42)
                 if piece.length < 1.02 * np.hypot(*(np.array(piece.coords[-1]) - piece.coords[0])):  # straight
-                    run = p.pick(["cable_tray", "pipes", "cable_tray"])
+                    run = p.pick(runs)
                     for s in np.arange(0.5, piece.length - 0.4, 1.0):
                         c = a + u * s
                         if p.shape.buffer(-0.2).contains(Point(c + n)):

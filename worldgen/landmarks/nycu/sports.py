@@ -83,10 +83,24 @@ def grandstand(m: K.Campus, shape: Polygon, ground) -> float:
     """The roofed stand in the middle of the straight, with steps for the spectators."""
     side = max(P.faces(shape), key=lambda f: -f.n[0])  # it looks west, over the track
     floor, foot = P.levels(m, shape, ground)
-    depth = shape.area / side.length
-    for step in range(6):
-        side.box(m, 0, side.length, -depth, -step * depth / 9, foot, floor + 0.38 * (step + 1), "concrete", P.PALE)
-    for s in np.linspace(side.length * 0.25, side.length * 0.75, 5):
-        side.box(m, s - 0.2, s + 0.2, -depth + 0.2, -depth + 0.6, floor, floor + 6.6, "concrete", P.WHITE)
-    side.box(m, side.length * 0.22, side.length * 0.78, -depth, -0.8, floor + 6.6, floor + 7.0, "roof_metal", STAND_GREEN)
-    return floor + 7.0
+    depth, long = shape.area / side.length, side.length
+    deck, west, east = floor + 1.5, long * 0.23, long * 0.77  # the covered part in the middle
+    side.box(m, 0, long, -depth, 0, foot, deck, "concrete", P.PALE)
+    for k in range(3):  # broad steps down to the track
+        side.box(m, west, east, 0.4 * k, 0.4 * (k + 1), foot, deck - 0.36 * (k + 1), "concrete", P.PALE)
+    side.box(m, long * 0.4, long * 0.6, 0, 3.0, foot, deck - 0.2, "concrete", P.WHITE)  # for the speaker
+    for s0, s1 in ((0, west), (east, long)):
+        side.box(m, s0, s1, -0.2, 0, deck, deck + 0.95, "concrete", P.WHITE)
+        side.box(m, s0, s1, -depth, -depth + 0.2, deck, deck + 0.95, "concrete", P.WHITE)
+        for step in range(3):
+            side.box(m, s0, s1, -depth + 0.2, -depth + 3.6 - 1.1 * step, deck, deck + 0.4 * (step + 1), "concrete", P.PALE)
+    for step in range(4):
+        side.box(m, west, east, -depth + 0.3, -depth + 4.6 - 1.05 * step, deck, deck + 0.4 * (step + 1), "concrete", P.PALE)
+    roof = floor + 6.3
+    side.box(m, west, east, -depth, -depth + 0.3, deck, roof, "concrete", P.PALE)
+    for s in np.linspace(west + 0.3, east - 0.3, 6):  # columns, and the ribs of the roof over them
+        side.box(m, s - 0.2, s + 0.2, -2.2, -1.8, deck, roof, "concrete", P.WHITE)
+        side.box(m, s - 0.14, s + 0.14, -depth - 0.4, 1.2, roof + 0.7, roof + 0.95, "roof_metal", STAND_GREEN, solid=False)
+    side.box(m, west - 0.7, east + 0.7, -depth - 0.8, 1.6, roof, roof + 0.62, "concrete", P.WHITE)
+    side.box(m, west - 0.35, east + 0.35, -depth - 0.45, 1.25, roof + 0.62, roof + 0.72, "roof_metal", STAND_GREEN, solid=False)
+    return floor + 7.2

@@ -367,7 +367,8 @@ func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
 	var share := records[at + 7] / 255.0
 	var tall := share * share * TALLEST
 	var hue := records[at + 9] / 255.0 - 0.5
-	var tint := Vector3(1.0 + hue * 0.75, 1.0 + hue * 0.15, 1.0 - hue * 0.6) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
+	# Darker and bluer than single leaves are: measured on photographs, a crown shades itself more than cards of leaves do.
+	var tint := Vector3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
 	var crowd := roundf(records[at + 11] / 255.0 * 31.0) + minf(tall / 64.0, 0.98)
 	var wide := (0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0) * (1.0 + 0.14 * records[at + 11] / 255.0)  # crowns of a wood meet
 	return [foot, look, tall / float(_library.kinds[look / 2].height), records[at + 8] / 256.0 * TAU, tint, crowd, wide]

@@ -11,7 +11,7 @@ from test_landmark_qingjiao_path import SCENE, STEP, Walk
 from worldgen.compose import terrain
 from worldgen.geo import Grid, LocalFrame
 from worldgen.landmarks import TREES, nthu
-from worldgen.landmarks.nthu import buildings, garden, gate, grounds, lake, north, south
+from worldgen.landmarks.nthu import buildings, courts, garden, gate, grounds, lake, north, south
 from worldgen.landmarks.nthu import kit as K
 
 GROUND = 60.0
@@ -85,7 +85,7 @@ def test_paved_floors_have_no_holes_and_spare_the_lawn(small):
     assert not any(Polygon(f["points"]).contains(lawn) for f in floors)
 
 
-@pytest.mark.parametrize("name, low, high", [("教育館", 10, 16), ("台達館", 24, 32), ("化學館", 28, 36), ("總圖書館", 20, 34)])
+@pytest.mark.parametrize("name, low, high", [("教育館", 10, 16), ("台達館", 34, 42), ("化學館", 34, 42), ("總圖書館", 20, 34)])
 def test_heights_of_known_buildings(name, low, high):
     shape = next((f for f in _features() if f["tags"].get("name") == name and f["kind"] == "building"), None)
     m = K.Campus(FRAME, level)
@@ -93,11 +93,13 @@ def test_heights_of_known_buildings(name, low, high):
     assert low < points(m)[:, 2].max() - GROUND < high
 
 
-def test_bell_tower_is_80_metres_high():
-    """The height is on the map."""
+TOWER = 66.0  # metres. The map says 80, see humanities(). Measured in a photograph taken 104 m away with a 26 mm lens, its place found from the corners of the house; one 400 m away gives 58, there a degree is 7 m
+
+
+def test_bell_tower_is_as_high_as_on_its_photograph():
     m = K.Campus(FRAME, level)
     south.LOOKS["人文社會館"](m, m.shape(next(f for f in _features() if f["tags"].get("name") == "人文社會館" and f["kind"] == "building")))
-    assert points(m)[:, 2].max() - GROUND == pytest.approx(80, abs=1.5)
+    assert points(m)[:, 2].max() - GROUND == pytest.approx(TOWER, abs=1.5)
 
 
 def _features():
@@ -118,7 +120,7 @@ def test_a_door_can_be_reached_on_foot(ground, heading):
 
     grid, plain = Grid(256, 1.0), K.Campus(FRAME, ground, far=True)
     raise_house(plain)
-    near = terrain.level_sites(np.asarray(ground(*np.meshgrid(grid.x(), grid.y())), np.float32), grid, K.cuts(plain))
+    near = terrain.level_sites(np.asarray(ground(*np.meshgrid(grid.x(), grid.y())), np.float32), grid, K.cuts(plain, []))
     after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
     m = K.Campus(FRAME, after)
     p, way, z = raise_house(m)
@@ -126,6 +128,27 @@ def test_a_door_can_be_reached_on_foot(ground, heading):
     heights, walls = Walk(after, m).along(m.scene(route))
     assert walls == [] and np.abs(np.diff(heights)).max() < STEP
     assert heights[-1] == pytest.approx(z, abs=0.1)
+
+
+def test_a_house_keeps_its_floor_when_the_ground_of_its_neighbour_is_cut():
+    def raise_both(m, features):
+        m.learn_ways(features)
+        for y, wide, deep in ((-22, 60, 40), (4, 12, 7)):  # a small one above a large one
+            shape = Polygon(rect(0, y, wide, deep))
+            with m.house(f"館{y}", shape):
+                K.block(m, shape, 2)
+        return [min(v.base for v in house.volumes) for house in m.houses]
+
+    steep = lambda x, y: 50 + 0.25 * np.asarray(y, float) + 0 * np.asarray(x, float)
+    grid, plain, features = Grid(256, 1.0), K.Campus(FRAME, steep, far=True), []
+    floors = raise_both(plain, features)
+    near = terrain.level_sites(np.asarray(steep(*np.meshgrid(grid.x(), grid.y())), np.float32), grid, K.cuts(plain, features))
+    after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
+    again = K.Campus(FRAME, after)
+    assert raise_both(again, features) == pytest.approx(floors, abs=0.01)
+    for floor, y in zip(floors, (-22, 4)):
+        spots = again.scene(np.stack(np.meshgrid(np.arange(-5, 6), np.arange(y - 3, y + 4)), -1).reshape(-1, 2))
+        assert after(*spots.T).max() < floor
 
 
 def test_foundations_reach_below_a_slope():
@@ -144,6 +167,20 @@ def test_pylon_of_the_gate_stands_in_the_ground_and_carries_the_name():
     assert any(surface == "painted_metal" and not solid for surface, _, solid in m.groups)
 
 
+def test_every_main_door_gets_a_square_that_the_other_campus_leaves_alone():
+    features = [item("highway", "service", [(-100, -22), (300, -22)], "line")]
+    squares = lambda: [f for f in features if K.COURT in f["tags"] and f["type"] == "pedestrian"]
+    for campus, x in (("nthu", 0.0), ("nycu", 100.0), ("nthu", 0.0)):  # the second run of a campus replaces its own
+        m = K.Campus(FRAME, level)
+        with m.house("某館", Polygon(rect(x, 0, 40, 20)), "teaching"):
+            K.block(m, Polygon(rect(x, 0, 40, 20)), 3)
+            K.entrance(m, Polygon(rect(x, 0, 40, 20)), x + 20, 0, GROUND, 3.4, 5.0, 3.0, 3.2)
+        courts.lay(m, features, campus)
+    assert sorted(f["tags"][K.COURT] for f in squares()) == ["nthu 某館", "nycu 某館"]
+    for f, x in zip(sorted(squares(), key=lambda f: f["tags"][K.COURT]), (20.0, 120.0)):
+        assert Polygon(f["points"]).contains(Point(x, -4.0)) and Polygon(f["points"]).bounds[1] > -20.0
+
+
 def test_courts_have_their_official_sizes():
     m = K.Campus(FRAME, level)
     grounds.tennis(m)
@@ -153,6 +190,16 @@ def test_courts_have_their_official_sizes():
     assert long == pytest.approx(np.hypot(23.8, 11.0), abs=0.1)
     inner = grounds.OVAL.buffer(grounds.INNER + 0.3, quad_segs=24).exterior.length
     assert 385 < inner < 400  # the lane inside is nearly 400 m long
+
+
+def test_only_real_stairs_have_a_handrail():
+    """Steps themselves are laid by compose/walks.py; a way that rises 8 cm per metre is a path."""
+    flight = [item("highway", "steps", [(0, 0), (12, 0)], "line")]
+    everywhere = Polygon(rect(-50, -50, 100, 100))
+    for ground, rails in ((slope, False), (lambda x, y: GROUND + 0.3 * np.asarray(x, float), True)):
+        m = K.Campus(FRAME, ground)
+        grounds.flights(m, flight, everywhere)
+        assert bool(m.groups) == rails
 
 
 def test_the_garden_stands_in_the_ground():
@@ -194,7 +241,7 @@ def test_whole_campus_keeps_the_budget(real):
     whole, far = nthu.build(frame, ground, features), nthu.build_far(frame, ground, features)
     assert 300_000 < whole.triangles < 950_000 and far.triangles < 70_000  # the shade adds an eighth, see shelter.bake()
     low, high = (np.array(b) for b in whole.bounds())
-    assert high[2] - ground(np.array([-547.0]), np.array([-82.5]))[0] == pytest.approx(80, abs=1.5)
+    assert high[2] - ground(np.array([-547.0]), np.array([-104.0]))[0] == pytest.approx(TOWER, abs=1.5)
 
 
 def test_start_and_trees(real):

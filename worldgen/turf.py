@@ -266,31 +266,36 @@ def silvergrass(seed: int) -> np.ndarray:
     sheet = Sheet(seed, False)
     dice = sheet.dice
     greens = ((0.060, 0.092, 0.034), (0.080, 0.108, 0.040), (0.046, 0.075, 0.030))
-    dry = ((0.26, 0.19, 0.10), (0.20, 0.14, 0.08))
+    dry = ((0.23, 0.18, 0.10), (0.15, 0.12, 0.07))
     for side in (0, 1):
         place = _half(sheet, side)
         if side:
-            for i in range(13):
-                lean = dice.normal(0, 0.16)
-                path = sheet.blade(place(dice.normal(0, 0.04)), 0, lean, dice.uniform(0.62, 0.84), 0.007, lean * 1.4, np.array((0.20, 0.19, 0.10)), 0.9)
-                pale = np.array(((0.50, 0.44, 0.36), (0.42, 0.32, 0.26), (0.58, 0.53, 0.45))[dice.integers(3)])
-                px, py = path[-1]
-                way = float(np.sign(lean) or 1)
-                for strand in range(15):  # a fan of hairy threads that all lean to one side
-                    turn = lean * 2 + way * dice.uniform(-0.1, 0.55)
-                    qx, qy = px, py - strand * 0.0035
-                    for t in range(24):
-                        turn += way * 0.028
-                        qx, qy = qx + math.sin(turn) * 0.0075, qy + math.cos(turn) * 0.0075
-                        if qy < 0.99:
-                            sheet.dot(qx, qy, 0.0036, 0.010, pale * dice.uniform(0.75, 1.2), 1.0, turn + dice.normal(0, 0.5))
+            for i in range(17):
+                lean = dice.normal(0.03, 0.17)
+                tall = dice.uniform(0.54, 0.80) * (1 - 0.4 * abs(lean))
+                path = sheet.blade(place(dice.normal(0, 0.04)), 0, lean, tall, 0.006, lean * 1.2, np.array((0.20, 0.18, 0.09)), 0.9)
+                pale = np.array(((0.44, 0.38, 0.28), (0.36, 0.26, 0.18), (0.50, 0.46, 0.37), (0.30, 0.23, 0.14))[dice.integers(4)])
+                (px, py), turn = path[-1], lean * 2
+                nod = dice.uniform(0.2, 0.9)  # the wind has laid all plumes to the same side
+                long = dice.uniform(0.75, 1.15)
+                for joint in range(16):  # a feather: thin threads from a stalk that hangs over, long below and short at the tip
+                    turn += nod / 16
+                    px, py = px + math.sin(turn) * 0.0085 * long, py + math.cos(turn) * 0.0085 * long
+                    for way in (-1, 1):
+                        bend = turn + way * dice.uniform(0.10, 0.42)
+                        qx, qy, light = px, py, dice.uniform(0.55, 1.15) * (0.8 if way < 0 else 1.0)
+                        for t in range(int(15 * long * (1 - 0.5 * joint / 15))):
+                            bend += 0.035 * nod + 0.012
+                            qx, qy = qx + math.sin(bend) * 0.0062, qy + math.cos(bend) * 0.0062
+                            if qy < 0.99:
+                                sheet.dot(qx, qy, 0.0026, 0.008, pale * light * (0.75 + 0.035 * t), 1.0, bend + dice.normal(0, 0.4))
         for i in range(125):
             depth = i / 124
             lean = dice.normal(0, 0.42) * (1.1 - 0.3 * depth)
             colour = np.array((dry if dice.random() < (0.55 if i < 30 else 0.07) else greens)[dice.integers(2)]) * dice.uniform(0.75, 1.3)
             reach = min(0.95, 0.46 / max(abs(math.sin(lean * 1.6)), 0.3))
             sheet.blade(place(dice.normal(0, 0.035)), -0.02, lean * 0.6, dice.uniform(0.6, 1.0) * reach, dice.uniform(0.012, 0.019), lean * 1.2 + np.sign(lean) * dice.uniform(0.2, 0.9), colour, (0.5 + 0.55 * depth), steps=12, top=0.6, shape=0.35,
-                        rib=(0.22, 0.24, 0.16) if i > 60 else None)
+                        rib=(0.15, 0.17, 0.09) if i > 60 else None)
     return sheet.finish(None)
 
 

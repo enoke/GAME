@@ -6,7 +6,7 @@ from PIL import Image
 
 from worldgen import colour
 from worldgen.analysis import photo_colours
-from worldgen.compose import drainage, ground, guess
+from worldgen.compose import drainage, ground, guess, planting
 from worldgen.config import SCENES_DIR
 from worldgen.geo import Grid
 from worldgen.materials import INDEX, MATERIALS, neutral
@@ -258,3 +258,46 @@ def test_the_paint_below_a_floor_of_a_landmark_stays_inside_it():
     x, y = np.meshgrid(GRID.x(), GRID.y())
     outside = np.maximum(np.abs(x), np.abs(y)) > 41
     assert marks["floor"][outside].max() < 0.1 and marks["floor"][np.maximum(np.abs(x), np.abs(y)) < 34].min() > 0.95
+
+
+def test_above_the_tree_line_lie_stones_and_no_leaves():
+    line = planting.tree_line(23.5, 121.0)
+    assert 3500 < line < 3800 and 2300 < planting.tree_line(35.4, 138.7) < 2700 and planting.tree_line(66.5, 100.5) > 2000
+    grid = Grid(64, 2.0)
+    cover, green = np.full((64, 64), lc.TREE, np.uint8), np.dstack([np.full((64, 64), v, np.float32) for v in (0.03, 0.04, 0.02, 0.24)])
+    wood = {"kind": "natural", "type": "wood", "shape": "area", "tags": {}, "points": [[-60, -60], [60, -60], [60, 60], [-60, 60], [-60, -60]]}  # the whole mountain, as maps have it
+    level = lambda metres: ground.weights(np.full((64, 64), metres, np.float32), grid, cover, green, [wood], tree_line=line)[:, 32, 32]
+    assert level(line - 300)[INDEX["forest"]] > 0.8 and level(line + 300)[INDEX["scree"]] > 0.6 and level(line + 300)[INDEX["forest"]] < 0.05
+
+
+def test_a_wide_yard_of_a_school_is_paved_and_a_strip_at_a_wall_is_lawn():
+    ring = lambda west, south, east, north: [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    school = {"kind": "amenity", "type": "school", "shape": "area", "tags": {}, "points": ring(-150, -150, 150, 150)}
+    house = {"kind": "building", "type": "school", "shape": "area", "tags": {}, "points": ring(-60, -20, 60, 20)}
+    picture = np.broadcast_to(np.array((0.05, 0.08, 0.04, 0.40), np.float32), (256, 256, 4)).copy()
+    x, y = GRID.x()[None, :], GRID.y()[:, None]
+    picture[(np.abs(x) < 66) & (np.abs(y) < 26) | (np.abs(x) < 40) & (y > 20) & (y < 70)] = (0.2, 0.2, 0.19, 0.21)  # grey: the house, a strip of 6 m around it, and a yard
+    share = ground.weights(np.zeros((256, 256), np.float32), GRID, np.full((256, 256), lc.BUILT, np.uint8), picture, [school, house])
+    here = lambda name, x, y: float(share[INDEX[name]][tuple(int(round(float(v))) for v in GRID.index(x, y))])
+    assert here("paving", 0, 45) > 0.9 and here("paving", 50, 23) < 0.15 and here("lawn", 50, 23) > 0.6 and here("lawn", 100, 100) > 0.9
+
+
+def test_thin_green_beside_the_houses_of_a_school_is_lawn_and_no_heath():
+    school = {"kind": "amenity", "type": "university", "shape": "area", "tags": {}, "points": [[-150, -150], [0, -150], [0, 150], [-150, 150], [-150, -150]]}
+    for code in (lc.GRASS, lc.TREE):
+        share = lay(code, (0.09, 0.11, 0.07, 0.24), features=[school])
+        assert share[INDEX["lawn"]][128, 90] > 0.85 and share[INDEX["lawn"]][128, 160] < 0.1
+
+
+def test_the_lawn_of_a_park_goes_on_under_pines_but_not_under_camphors():
+    park = {"kind": "leisure", "type": "park", "shape": "area", "tags": {}, "points": [[-200, -200], [200, -200], [200, 200], [-200, 200], [-200, -200]]}
+    x, y = (v.ravel() for v in np.meshgrid(np.arange(-60, 61, 6.0), np.arange(-40, 41, 6.0)))
+    wood = lambda kind: {"x": x, "y": y, "kind": np.full(len(x), planting.NAMES.index(kind)), "height": np.full(len(x), 14.0)}
+    lawn = {}
+    for kind in ("pine", "camphor"):
+        share = np.zeros((len(MATERIALS), 256, 256), np.float32)
+        share[INDEX["forest"]] = 1
+        ground.under_crowns(share, wood(kind), GRID, [park])
+        lawn[kind] = share[INDEX["lawn"]][118:138, 108:148].mean()
+        assert np.allclose(share.sum(0), 1, atol=1e-4)
+    assert lawn["pine"] > 0.6 and lawn["camphor"] < 0.01

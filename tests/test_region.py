@@ -110,6 +110,24 @@ class TestTown:
         assert corners[:, 1].min() < 50 - 0.1 and corners[:, 1].max() > 58
         assert crowd["far"].shape == (1, 14)
 
+    def test_a_scene_gets_the_houses_that_no_landmark_covers(self, tmp_path):
+        rows = [house(0, 0, 10, 10), house(200, 200, 10, 10)]
+        solid = np.zeros((GRID.size, GRID.size), bool)
+        i, j = (np.rint(v).astype(int) for v in GRID.index(np.array([200.0, 210.0]), np.array([200.0, 210.0])))
+        solid[min(i):max(i) + 1, min(j):max(j) + 1] = True
+        left = town.outside(rows, solid, GRID)
+        assert left == rows[:1]
+        porch, neighbour = house(210.5, 202, 4, 6, 3.5), house(210.5, 202, 4, 6, 9.0)  # leaning on the landmark: its porch in the survey, or a house of its own
+        assert town.outside([porch, neighbour], solid, GRID) == [neighbour]
+        assert town.write(tmp_path / "town.land", left, slope(), GRID, []) == 1
+        about, found = files.read(tmp_path / "town.land")
+        half, across = about["half"], int(2 * about["half"] / about["solid"])
+        assert about["parts"] and all(f"town.{c}_{r}.vertex" in found for c, r in about["parts"])
+        starts = np.frombuffer(found["solid.starts"], "<i4")
+        assert len(starts) == across ** 2 + 1
+        cell = np.nonzero(np.diff(starts))[0]
+        assert set(cell % across) <= {int((v + half) // about["solid"]) for v in (0, 9.9)}
+
 
 class TestRoads:
     def test_strip_lies_on_the_ground_and_knows_its_junctions(self):

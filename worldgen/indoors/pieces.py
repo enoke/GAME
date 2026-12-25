@@ -13,12 +13,14 @@ from pathlib import Path
 import numpy as np
 from shapely.geometry import Polygon
 
+from . import layers
 from .fabric import MATERIALS, Sheet, _cut
 
 STEEL, DARK, GREY, WHITE = (0.42, 0.43, 0.44), (0.035, 0.036, 0.04), (0.24, 0.245, 0.25), (0.62, 0.62, 0.60)
 BEECH, OAK, WALNUT, PLY = (0.44, 0.30, 0.17), (0.34, 0.21, 0.11), (0.13, 0.072, 0.042), (0.50, 0.37, 0.23)
 BLUE, GREEN, RED, ORANGE, YELLOW = (0.035, 0.10, 0.26), (0.05, 0.20, 0.10), (0.36, 0.035, 0.03), (0.50, 0.17, 0.03), (0.58, 0.40, 0.05)
 SCREEN, CHINA, SKIN = (0.012, 0.014, 0.018), (0.68, 0.68, 0.66), (0.55, 0.52, 0.46)
+IVORY, ASH, CHERRY = (0.56, 0.54, 0.46), (0.47, 0.37, 0.275), (0.42, 0.215, 0.095)  # steel and laminate of the dormitories
 ANY = (0.80, 0.80, 0.80)  # takes the colour that the place gives it
 
 PIECES: dict[str, "Piece"] = {}
@@ -34,7 +36,8 @@ class Piece(Sheet):
         self.tall = solid  # height of the block that stops the player, 0 for none
 
     def arrays(self, steps: int = 4096) -> dict[str, np.ndarray]:
-        return super().arrays(steps)  # a page lies half a millimetre above the next one
+        self.parts = layers.apart(self.parts)
+        return super().arrays(steps)  # finer than a storey: a key is three millimetres high
 
     @cached_property
     def reach(self) -> tuple[float, float]:
@@ -56,6 +59,11 @@ class Piece(Sheet):
         for i in (-1, 1):
             for j in (-1, 1):
                 self.b(i * x - w / 2, i * x + w / 2, j * y - w / 2, j * y + w / 2, 0, z, colour, material, sides="xXyY")
+
+    def ring(self, x0, x1, z0, z1, beside, above, y, colour, material="paint") -> None:
+        """A mount with a window for a picture; it looks along +y."""
+        for a, b, c, d in ((x0, x1, z0, z0 + above), (x0, x1, z1 - above, z1), (x0, x0 + beside, z0 + above, z1 - above), (x1 - beside, x1, z0 + above, z1 - above)):
+            self.quad((b, y, c), (a, y, c), (a, y, d), (b, y, d), colour, material)
 
     def round(self, x, y, z0, z1, r, colour, material="paint", tint: float = 0.0, sides: int = 8, top: bool = True, r1: float | None = None, bottom: bool = False) -> None:
         a = np.linspace(0, 2 * np.pi, sides, endpoint=False)
@@ -168,9 +176,15 @@ class Piece(Sheet):
             q = np.concatenate([np.c_[i + m, i + m + 1, i + 1], np.c_[i + m, i + 1, i]])
             self.add(np.concatenate([e, f]), q if s > 0 else q[:, ::-1], colour, material, tint)
 
-    def lathe(self, x, y, profile, colour, material="gloss", sides: int = 12, tint: float = 0.0) -> None:
-        """Turned on a wheel: profile holds (radius, height) from the foot up."""
-        a, radii = np.linspace(0, 2 * np.pi, sides, endpoint=False), [r for r, _ in profile]
+    def lathe(self, x, y, profile, colour, material="gloss", sides: int = 12, tint: float = 0.0, bent: bool = False) -> None:
+        """Turned on a wheel: profile holds (radius, height) from the foot up. bent rounds what lies between them, as clay is round."""
+        radii = [r for r, _ in profile]
+        sides = max(sides, 16 if 0.04 < max(radii) < 0.15 else 20 if max(radii) >= 0.15 else 0)  # nobody sees corners on what is larger than a cup
+        a = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+        if bent:
+            q = np.array([profile[0], *profile, profile[-1]], float)
+            half = (9 * (q[1:-2] + q[2:-1]) - q[:-3] - q[3:]) / 16
+            profile = [(max(r, 0.0), z) for pair in zip(q[1:-2], half) for r, z in pair] + [profile[-1]]
         open_ = radii[-1] > 0.03 or radii[0] == max(radii)  # one looks into a bowl from above and into a shade from below
         self.skin([[(x + r * np.cos(t), y + r * np.sin(t), z) for t in a] for r, z in profile], 0.0, colour, material, tint, closed=True, inside=open_)
 
@@ -291,7 +305,7 @@ def _bookcase(p, seed: int) -> None:
             p.b(end + 0.03, 0.40, -0.08, 0.10, z, z + 0.13, (0.36, 0.24, 0.13), "paint", sides="xXYZ")
         elif what > 0.65:
             x = (end + 0.41) / 2
-            p.lathe(x, 0.0, [(0.03, z), (0.055, z + 0.05), (0.06, z + 0.10), (0.03, z + 0.17), (0.035, z + 0.19)], [(0.10, 0.20, 0.30), (0.45, 0.42, 0.36), (0.24, 0.08, 0.05)][turn.integers(3)], "gloss", 10)
+            p.lathe(x, 0.0, [(0.03, z), (0.055, z + 0.05), (0.06, z + 0.10), (0.03, z + 0.17), (0.035, z + 0.19)], [(0.10, 0.20, 0.30), (0.45, 0.42, 0.36), (0.24, 0.08, 0.05)][turn.integers(3)], "gloss", bent=True)
         elif what > 0.45:
             p.slope(end + 0.03, min(end + 0.20, 0.40), 0.10, z, 0.02, z + 0.22, 0.01, DARK, "timber")
             p.show((min(end + 0.19, 0.39), 0.112, z + 0.01), (end + 0.04, 0.112, z + 0.01), (end + 0.04, 0.034, z + 0.21), (min(end + 0.19, 0.39), 0.034, z + 0.21), "art", int(turn.integers(13)))
@@ -337,13 +351,15 @@ def _magazines(p, seed: int) -> None:
                 p.show(*q, "cover", int(turn.integers(20)), "gloss")
 
 
-def _loft(p, printed: bool) -> None:
-    """上床下桌: bed on top, desk, shelves and wardrobe below. The wall is at -y, its user sits at +y."""
-    frame = (0.40, 0.40, 0.38)
+def _loft(p, printed: bool, wood, ladder: bool = True) -> None:
+    """上床下桌, as the dormitories of 清華 have it: ivory steel and laminate, a box of shelves above the desk, white drawers below, a wardrobe, a ladder. The wall is at -y, its user sits at +y."""
+    dark = tuple(0.25 * c for c in wood)
     for x in (-1.0, 1.0):
         for y in (-0.46, 0.46):
-            p.b(x - 0.025, x + 0.025, y - 0.025, y + 0.025, 0, 2.05, frame, "metal", sides="xXyYZ")
-    p.b(-1.02, 1.02, -0.48, 0.48, 1.60, 1.68, BEECH, "timber")
+            p.b(x - 0.028, x + 0.028, y - 0.028, y + 0.028, 0, 1.99, IVORY, "gloss", sides="xXyYZ")
+        p.b(x - 0.012, x + 0.012, -0.43, 0.43, 1.60, 1.96 if ladder or x < 0 else 1.74, wood, "timber")  # one steps over the foot from a stair
+    p.b(-1.0, 1.0, -0.45, 0.45, 1.60, 1.68, wood, "timber")
+    p.b(-0.97, 0.97, 0.452, 0.474, 1.56, 1.82, wood, "timber")
     p.pad(-0.97, 0.97, -0.44, 0.44, 1.68, 1.79, 0.03, (0.58, 0.58, 0.55), "carpet")
     p.pad(-0.95, -0.52, -0.32, 0.32, 1.78, 1.90, 0.055, (0.60, 0.60, 0.58) if printed else ANY, "carpet", 0 if printed else 1)
     # The blanket lies as it was thrown back.
@@ -356,25 +372,72 @@ def _loft(p, printed: bool) -> None:
         p.b(-0.40, 0.93, -0.42, 0.42, 1.79, 1.80, (0.40, 0.40, 0.38), "carpet", sides="xXyY")
     else:
         p.skin([[(-0.40 + 1.36 * u - 0.10 * v * u, -0.45 + 0.90 * v, 1.825 + wave(u, v) * 1.2 - 0.05 * (abs(v - 0.5) > 0.48)) for u in np.linspace(0, 1, 9)] for v in np.linspace(0, 1, 7)], 0.025, ANY, "carpet", 1)
-    for z in (1.88, 2.02):
-        p.b(-1.0, 0.45, 0.45, 0.47, z, z + 0.03, frame, "metal")
-    p.pad(-0.96, 0.30, -0.46, 0.14, 0.71, 0.74, 0.006, PLY, "timber")
-    p.b(-0.96, 0.30, -0.46, -0.20, 1.18, 1.20, PLY, "timber")
-    p.b(-0.35, -0.33, -0.46, -0.20, 1.20, 1.55, PLY, "timber")
-    p.b(-0.96, -0.93, -0.46, 0.14, 0, 0.71, PLY, "timber")
+    end = 0.51 if ladder else 0.93
+    p.wire([(-0.93, 0.463, 1.80), (-0.93, 0.463, 2.05), (-0.89, 0.463, 2.10), (end - 0.04, 0.463, 2.10), (end, 0.463, 2.05), (end, 0.463, 1.80)], 0.014, IVORY, "gloss", 6)
+    for x in (-0.45, 0.03):
+        p.tube((x, 0.463, 1.80), (x, 0.463, 2.09), 0.010, IVORY, "gloss")
+    # The desk, its lamp, and the box of shelves with what stands in it.
+    p.pad(-0.97, 0.33, -0.46, 0.14, 0.71, 0.74, 0.006, wood, "timber")
+    p.b(-0.97, -0.945, -0.46, 0.12, 0, 0.71, wood, "timber")
+    for z in (1.12, 1.55):
+        p.b(-0.97, 0.33, -0.46, -0.20, z, z + 0.02, wood, "timber")
+    for x in (-0.97, -0.33, 0.31):
+        p.b(x, x + 0.02, -0.46, -0.20, 1.14, 1.55, wood, "timber")
+    p.b(-0.31, 0.31, -0.46, -0.21, 1.34, 1.355, wood, "timber")
+    p.b(-0.97, 0.33, -0.222, -0.20, 1.05, 1.12, wood, "timber")
+    p.b(-0.75, 0.10, -0.30, -0.26, 1.095, 1.12, (0.62, 0.61, 0.56), "lamp")
     turn = np.random.default_rng(8 + printed)
-    _books(p, -0.90, -0.42, -0.44, -0.24, 1.20, 0.29, turn)
-    p.pad(-0.28, -0.08, -0.40, -0.24, 1.20, 1.36, 0.02, [(0.36, 0.24, 0.13), (0.10, 0.22, 0.30)][printed], "paint")
-    p.round(0.05, -0.32, 1.20, 1.38, 0.05, [(0.45, 0.30, 0.10), (0.42, 0.10, 0.08)][printed], "gloss", sides=10)
-    p.round(0.18, -0.30, 1.20, 1.33, 0.045, (0.60, 0.60, 0.57), "gloss", sides=10)
-    p.quad((-0.85, -0.12, 1.1795), (0.2, -0.12, 1.1795), (0.2, -0.155, 1.1795), (-0.85, -0.155, 1.1795), (0.60, 0.58, 0.50), "lamp")
-    p.b(0.34, 0.97, -0.46, 0.14, 0.02, 1.58, PLY, "timber")
-    p.b(0.65, 0.66, 0.14, 0.146, 0.06, 1.54, DARK, "rubber", sides="Y")
-    for x in (0.61, 0.70):
-        p.b(x - 0.008, x + 0.008, 0.14, 0.165, 0.80, 0.95, STEEL, "metal")
-    for z in np.arange(0.28, 1.6, 0.28):
-        p.b(0.62, 0.98, 0.45, 0.48, z, z + 0.03, frame, "metal")
-    p.b(0.60, 0.63, 0.45, 0.48, 0, 2.05, frame, "metal", sides="xXyY")
+    _books(p, -0.93, -0.45, -0.44, -0.24, 1.14, 0.27, turn)
+    p.pad(-0.26, -0.06, -0.40, -0.24, 1.14, 1.29, 0.02, [(0.36, 0.24, 0.13), (0.10, 0.22, 0.30)][printed], "paint")
+    p.round(0.10, -0.32, 1.14, 1.31, 0.05, [(0.45, 0.30, 0.10), (0.42, 0.10, 0.08)][printed], "gloss", sides=10)
+    p.round(0.20, -0.30, 1.355, 1.48, 0.045, (0.60, 0.60, 0.57), "gloss", sides=10)
+    _books(p, -0.29, 0.05, -0.44, -0.26, 1.355, 0.17, turn)
+    # White drawers on wheels under the desk.
+    p.b(-0.08, 0.28, -0.42, 0.08, 0.05, 0.63, (0.56, 0.56, 0.53), "gloss")
+    for z0, z1 in ((0.07, 0.31), (0.32, 0.46), (0.47, 0.61)):
+        p.b(-0.075, 0.275, 0.08, 0.095, z0, z1, (0.60, 0.60, 0.57), "gloss", sides="xXYzZ")
+        p.b(0.02, 0.18, 0.095, 0.112, z1 - 0.045, z1 - 0.03, STEEL, "metal")
+    # The wardrobe has a slot for shoes below its two doors.
+    p.b(0.35, 0.965, -0.46, 0.16, 0.0, 1.585, wood, "timber")
+    p.b(0.38, 0.935, 0.16, 0.162, 0.07, 0.23, dark, "paint", sides="Y")
+    p.b(0.654, 0.661, 0.16, 0.163, 0.26, 1.56, dark, "paint", sides="Y")
+    for s in (-1, 1):
+        p.wire([(0.658 + s * 0.035, 0.158, 0.86), (0.658 + s * 0.035, 0.185, 0.89), (0.658 + s * 0.035, 0.185, 1.03), (0.658 + s * 0.035, 0.158, 1.06)], 0.006, STEEL)
+    if ladder:
+        p.b(0.58, 0.62, 0.43, 0.47, 0, 2.08, IVORY, "gloss", sides="xXyYZ")
+        for z in np.arange(0.28, 1.7, 0.28):
+            p.b(0.62, 0.975, 0.435, 0.465, z, z + 0.028, (0.09, 0.09, 0.09), "rubber")
+
+
+def _wardrobe(p, wood) -> None:
+    """Two cupboards with two doors each and a slot for shoes below."""
+    dark = tuple(0.25 * c for c in wood)
+    p.b(-0.6, 0.6, -0.30, 0.29, 0, 2.0, wood, "timber")
+    p.b(-0.003, 0.003, 0.29, 0.292, 0.04, 2.0, dark, "paint", sides="Y")
+    for x in (-0.3, 0.3):
+        p.b(x - 0.27, x + 0.27, 0.29, 0.292, 0.07, 0.23, dark, "paint", sides="Y")
+        p.b(x - 0.003, x + 0.003, 0.29, 0.292, 0.26, 1.98, dark, "paint", sides="Y")
+        for s in (-1, 1):
+            p.wire([(x + s * 0.035, 0.288, 0.96), (x + s * 0.035, 0.315, 0.99), (x + s * 0.035, 0.315, 1.13), (x + s * 0.035, 0.288, 1.16)], 0.006, STEEL)
+
+
+def _cell(p, deep: float, ajar: bool, wide: float = 0.475) -> None:
+    """The boards of a stall on little feet, black hinges and a lock, and a door of the same colour."""
+    for x in (-wide, wide - 0.02):
+        p.b(x, x + 0.02, -deep, deep, 0.10, 1.98, ANY, "gloss", 1)
+    p.b(-wide + 0.02, -0.32, deep - 0.02, deep, 0.10, 1.98, ANY, "gloss", 1)
+    p.b(0.34, wide - 0.02, deep - 0.02, deep, 0.10, 1.98, ANY, "gloss", 1)
+    p.b(-wide, wide, deep - 0.025, deep + 0.005, 1.95, 2.0, STEEL, "metal")
+    for x in (-0.38, 0.40):
+        p.round(x, deep - 0.01, 0, 0.10, 0.018, DARK, "rubber", sides=6, top=False)
+    for z in (0.28, 1.72):
+        p.b(-0.335, -0.295, deep - 0.026, deep + 0.012, z, z + 0.07, DARK, "rubber")
+    if ajar:
+        p.slope(-0.335, -0.315, deep - 0.62, 0.12, deep - 0.02, 0.12, 1.78, ANY, "gloss", 1)
+        p.b(-0.345, -0.300, deep - 0.60, deep - 0.55, 0.98, 1.05, DARK, "rubber")
+    else:
+        p.b(-0.32, 0.335, deep - 0.016, deep - 0.002, 0.12, 1.92, ANY, "gloss", 1)
+        p.round(0.27, deep + 0.004, 0.98, 1.05, 0.022, DARK, "rubber", sides=8)
 
 
 def _blanket(p, half: float, y0: float, y1: float, z: float, low: float) -> None:
@@ -902,17 +965,20 @@ def magazines(p):
 
 @piece(2.05, 1.0, 2.2)
 def loft_bed(p):
-    _loft(p, False)
+    _loft(p, False, ASH)
 
 
 @piece(1.05, 2.05, 0.55)
 def bed(p):
     """Single bed, head at -y."""
-    p.b(-0.52, 0.52, -1.02, 1.02, 0.12, 0.30, OAK, "timber")
+    p.b(-0.50, 0.50, -1.00, 1.00, 0.16, 0.30, ASH, "timber")
+    for x in (-0.50, 0.50):
+        for y, z in ((-1.0, 0.92), (1.0, 0.40)):
+            p.b(x - 0.028, x + 0.028, y - 0.028, y + 0.028, 0, z, IVORY, "gloss", sides="xXyYZ")
     p.pad(-0.50, 0.50, -0.98, 1.0, 0.30, 0.50, 0.05, (0.60, 0.60, 0.58), "carpet")
     _blanket(p, 0.54, -0.45, 1.03, 0.52, 0.30)
     p.pad(-0.32, 0.32, -0.94, -0.54, 0.49, 0.61, 0.055, (0.64, 0.64, 0.62), "carpet")
-    p.pad(-0.52, 0.52, -1.02, -0.98, 0.30, 0.90, 0.015, OAK, "timber")
+    p.b(-0.50, 0.50, -1.012, -0.988, 0.30, 0.88, ASH, "timber")
 
 
 @piece(1.6, 2.05, 0.55)
@@ -935,10 +1001,7 @@ def bedside(p):
 
 @piece(1.2, 0.6, 2.0)
 def wardrobe(p):
-    p.b(-0.6, 0.6, -0.30, 0.28, 0, 2.0, OAK, "timber")
-    for x in (-0.3, 0.3):
-        p.b(x - 0.29, x + 0.29, 0.28, 0.295, 0.08, 1.96, PLY, "timber", sides="xXYzZ")
-        p.b(x * 0.12 - 0.008, x * 0.12 + 0.008, 0.295, 0.32, 0.95, 1.10, STEEL, "metal")
+    _wardrobe(p, ASH)
 
 
 @piece(1.4, 0.4, 0.5)
@@ -964,12 +1027,12 @@ def kitchen_unit(p):
     p.b(-1.1, 1.1, -0.31, 0.31, 0.84, 0.88, STEEL, "metal")
     for k in range(4):
         x = -0.82 + 0.545 * k
-        p.b(x - 0.255, x + 0.255, 0.27, 0.285, 0.10, 0.80, (0.60, 0.59, 0.56), "paint", sides="xXYzZ")
+        p.b(x - 0.255, x + 0.255, 0.27, 0.285, 0.10, 0.80, ANY, "gloss", 1, sides="xXYzZ")
     p.b(-0.95, -0.35, -0.22, 0.22, 0.881, 0.884, DARK, "gloss", sides="Z")
     p.b(0.30, 0.80, -0.20, 0.20, 0.881, 0.884, (0.16, 0.165, 0.17), "metal", sides="Z")
     p.tube((0.55, -0.26, 0.88), (0.55, -0.26, 1.14), 0.012, STEEL)
     p.tube((0.55, -0.26, 1.14), (0.55, -0.08, 1.10), 0.011, STEEL)
-    p.b(-1.1, 1.1, -0.31, 0.02, 1.45, 2.10, (0.60, 0.59, 0.56), "paint")
+    p.b(-1.1, 1.1, -0.31, 0.02, 1.45, 2.10, ANY, "gloss", 1)
     for k in range(1, 4):
         p.b(-1.1 + 0.55 * k - 0.004, -1.1 + 0.55 * k + 0.004, 0.02, 0.024, 1.47, 2.08, GREY, "rubber", sides="Y")
 
@@ -987,24 +1050,25 @@ def toilet(p):
 @piece(0.95, 1.45, 2.0)
 def cubicle(p):
     """Partition with a door that stands open and a toilet; the wall is at -y."""
-    board = (0.40, 0.47, 0.46)
-    p.b(-0.475, -0.455, -0.72, 0.72, 0.12, 1.98, board, "gloss")
-    p.b(0.455, 0.475, -0.72, 0.72, 0.12, 1.98, board, "gloss")
-    p.b(-0.455, -0.32, 0.70, 0.72, 0.12, 1.98, board, "gloss")
-    p.b(0.34, 0.455, 0.70, 0.72, 0.12, 1.98, board, "gloss")
-    p.b(-0.455, 0.455, 0.70, 0.72, 1.90, 1.98, STEEL, "metal")
-    p.slope(-0.335, -0.315, 0.10, 0.14, 0.70, 0.14, 1.75, board, "gloss")
+    _cell(p, 0.72, True)
     p.b(-0.19, 0.19, -0.70, -0.52, 0.38, 0.76, CHINA, "gloss")
     p.round(0, -0.32, 0, 0.36, 0.12, CHINA, "gloss", sides=10, r1=0.18)
     p.round(0, -0.32, 0.36, 0.40, 0.20, CHINA, "gloss", sides=12)
     p.b(-0.17, 0.17, -0.55, -0.32, 0.30, 0.40, CHINA, "gloss")
+    p.round(-0.32, -0.50, 0, 0.27, 0.09, (0.05, 0.12, 0.28), "gloss", sides=10, r1=0.115, top=False)
+    p.round(-0.32, -0.50, 0.20, 0.205, 0.10, (0.55, 0.55, 0.52), "paint", sides=10)
+
+
+@piece(0.95, 1.45, 2.0)
+def cubicle_shut(p):
+    _cell(p, 0.72, False)
 
 
 @piece(0.5, 0.4, 0.9)
 def urinal(p):
     p.b(-0.18, 0.18, -0.20, 0.02, 0.45, 1.05, CHINA, "gloss")
     p.round(0, 0.02, 0.42, 0.62, 0.10, CHINA, "gloss", sides=8, r1=0.17)
-    p.b(-0.25, -0.235, -0.20, 0.22, 0.50, 1.25, (0.40, 0.47, 0.46), "gloss")
+    p.b(-0.25, -0.235, -0.20, 0.22, 0.50, 1.25, ANY, "gloss", 1)
     p.b(-0.03, 0.03, -0.20, -0.14, 1.20, 1.30, STEEL, "metal")
 
 
@@ -1022,15 +1086,23 @@ def basin(p):
 
 @piece(1.0, 1.1, 2.0)
 def shower(p):
-    board = (0.42, 0.45, 0.47)
-    p.b(-0.5, -0.48, -0.55, 0.55, 0.0, 2.0, board, "gloss")
-    p.b(0.48, 0.5, -0.55, 0.55, 0.0, 2.0, board, "gloss")
-    p.tube((0, -0.52, 0.9), (0, -0.52, 2.0), 0.012, STEEL)
-    p.tube((0, -0.52, 2.0), (0, -0.35, 1.96), 0.045, STEEL, sides=8)
-    p.b(-0.06, 0.06, -0.55, -0.48, 1.0, 1.08, STEEL, "metal")
-    p.b(-0.48, 0.48, 0.53, 0.55, 1.95, 2.0, STEEL, "metal")
-    for x in np.arange(0.10, 0.46, 0.07):
-        p.b(x, x + 0.05, 0.52, 0.555, 0.25, 1.95, (0.55, 0.58, 0.58), "paint")
+    """A stall with a hose on the wall, a rack for soap and a rail for clothes; its door stands open."""
+    _cell(p, 0.55, True, 0.5)
+    p.tube((0, -0.53, 1.0), (0, -0.53, 2.0), 0.011, STEEL)
+    p.tube((0, -0.52, 1.92), (0, -0.44, 1.86), 0.038, STEEL, sides=8)
+    p.b(-0.08, 0.08, -0.55, -0.49, 0.98, 1.05, STEEL, "metal")
+    p.wire([(0.03, -0.50, 0.98), (0.12, -0.49, 0.62), (0.16, -0.49, 0.80), (0.05, -0.50, 1.50), (0.01, -0.47, 1.84)], 0.008, (0.60, 0.60, 0.58), "gloss")
+    for y in (-0.52, -0.46, -0.40):
+        p.tube((0.18, y, 1.25), (0.47, y, 1.25), 0.005, STEEL)
+    p.round(0.26, -0.47, 1.255, 1.44, 0.03, (0.10, 0.32, 0.42), "gloss", sides=8)
+    p.round(0.36, -0.46, 1.255, 1.40, 0.028, (0.50, 0.30, 0.36), "gloss", sides=8)
+    for y in (-0.30, -0.22, -0.14):
+        p.tube((0.47, y, 1.78), (-0.47, y, 1.78), 0.007, STEEL)
+
+
+@piece(1.0, 1.1, 2.0)
+def shower_shut(p):
+    _cell(p, 0.55, False, 0.5)
 
 
 @piece(1.6, 0.75, 0.6)
@@ -1299,8 +1371,8 @@ def picture(p):
     """A framed sheet for exhibitions."""
     for x0, x1, z0, z1 in ((-0.65, 0.65, 1.02, 1.045), (-0.65, 0.65, 2.035, 2.06), (-0.65, -0.625, 1.045, 2.035), (0.625, 0.65, 1.045, 2.035)):
         p.b(x0, x1, -0.03, 0.02, z0, z1, DARK, "timber")
-    p.quad((0.625, 0.0, 1.045), (-0.625, 0.0, 1.045), (-0.625, 0.0, 2.035), (0.625, 0.0, 2.035), (0.64, 0.63, 0.60), "paint")
-    p.front(-0.50, 0.50, 0.002, 1.14, 1.94, "art")
+    p.front(-0.51, 0.51, -0.004, 1.132, 1.948, "art")
+    p.ring(-0.625, 0.625, 1.045, 2.035, 0.125, 0.095, 0.0, (0.64, 0.63, 0.60))
     p.b(-0.95, -0.83, -0.03, -0.022, 1.30, 1.38, (0.66, 0.66, 0.64), "paint", sides="xXYzZ")
 
 
@@ -1583,7 +1655,65 @@ def magazines_b(p):
 
 @piece(2.05, 1.0, 2.2)
 def loft_bed_b(p):
-    _loft(p, True)
+    _loft(p, True, ASH)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_warm(p):
+    _loft(p, False, CHERRY)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_warm_b(p):
+    _loft(p, True, CHERRY)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_bed_open(p):
+    _loft(p, False, ASH, False)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_bed_open_b(p):
+    _loft(p, True, ASH, False)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_warm_open(p):
+    _loft(p, False, CHERRY, False)
+
+
+@piece(2.05, 1.0, 2.2)
+def loft_warm_open_b(p):
+    _loft(p, True, CHERRY, False)
+
+
+@piece(0.48, 0.96, 1.6)
+def stair_shelf(p):
+    """The way up to a loft bed in half of the dormitories: every step is a shelf, open to the room."""
+    front = lambda z: 0.46 - 0.66 * (z - 0.31) / 1.31
+    for x in (-0.24, 0.222):
+        a, b = x, x + 0.018
+        p.b(a, b, -0.46, 0.46, 0, 0.31, ANY, "timber", 1, sides="xXyY")
+        p.quad((b, -0.46, 0.31), (b, 0.46, 0.31), (b, -0.20, 1.62), (b, -0.46, 1.62), ANY, "timber", 1)
+        p.quad((a, 0.46, 0.31), (a, -0.46, 0.31), (a, -0.46, 1.62), (a, -0.20, 1.62), ANY, "timber", 1)
+        p.quad((b, 0.46, 0.31), (a, 0.46, 0.31), (a, -0.20, 1.62), (b, -0.20, 1.62), ANY, "timber", 1)
+    turn = np.random.default_rng(5)
+    for k in range(1, 6):
+        z, y = 0.31 * k, front(0.31 * k)
+        back = max(y - 0.30, -0.46)
+        p.b(-0.222, 0.222, max(y - 0.46, -0.46), y - 0.004, z - 0.02, z, ANY, "timber", 1, sides="yYzZ")
+        p.b(-0.222, 0.222, back, back + 0.012, z - 0.31, z - 0.02, ANY, "timber", 1, sides="Y")
+        p.b(-0.009, 0.009, back, y - 0.02, z - 0.31, z - 0.02, ANY, "timber", 1, sides="xXY")
+        if k in (2, 4):
+            _books(p, 0.02, 0.19, back + 0.02, back + 0.18, z - 0.31, 0.24, turn)
+        elif k in (1, 3):
+            p.pad(-0.19, -0.04, back + 0.03, back + 0.24, z - 0.31, z - 0.14, 0.02, [(0.50, 0.49, 0.45), (0.10, 0.16, 0.24)][k // 2], "paint")
+
+
+@piece(1.2, 0.6, 2.0)
+def wardrobe_warm(p):
+    _wardrobe(p, CHERRY)
 
 
 def write(path: Path = FOLDER / "pieces.land") -> dict:

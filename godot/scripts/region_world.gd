@@ -50,6 +50,7 @@ func build(source: ScenePackage) -> bool:
 	_far_spacing = float(about.far_spacing)
 	var far := Image.create_from_data(_far_size, _far_size, false, Image.FORMAT_RF, Distance._unpack(package.folder.path_join("far_height.z"), _far_size * _far_size * 4))
 	_make_backdrop(far, _far_size, _far_spacing, half_extent(), Distance.packed_picture(package.folder.path_join("far_colour.z"), 2048), Vector2(-100, 4200))
+	backdrop.set_shader_parameter("housed", 1.0)
 	_make_materials()
 	models = Models.new()
 	models.lamps.ground = ground

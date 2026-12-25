@@ -19,6 +19,7 @@ CREAM_STEEL, HANDRAIL = (0.50, 0.46, 0.37), (0.16, 0.075, 0.045)
 SHORE, TIMBER_FROM = 0.35, 88.0  # metres along the walk where the concrete ends and the timber begins
 # name: metres above or below the lower quarter of its banks, reach of the banks, and where the map is wider than the water: a circle to keep.
 PONDS = {"昆明湖": (0.0, 9.0, None), "相思湖": (0.0, 8.0, None), "荷塘": (0.1, 6.0, None), "慈塘生態池": (0.0, 5.0, None), (-252, 176): (0.0, 7.0, None), (-392, -294): (0.6, 9.0, (-397, -300, 40.0))}
+LOTUS = ("荷塘", "荷花池")
 PIER = [(6, 346), (15, 356)]
 DUCKWEED = (0.17, 0.24, 0.06)
 
@@ -41,7 +42,7 @@ def level(m: K.Campus, shape: Polygon) -> float:
     return float(np.percentile(m.at(*np.asarray(shape.exterior.segmentize(3).coords)[:, :2].T), 25))
 
 
-def ponds(m: K.Campus, features: list[dict]) -> list[tuple[Polygon, float, float, object]]:
+def ponds(m: K.Campus, features: list[dict], known: dict = PONDS) -> list[tuple[Polygon, float, float, object]]:
     """Small waters that the terrain data does not show: outline, height of the water, reach of the banks and name."""
     found = []
     for f in features:
@@ -49,10 +50,10 @@ def ponds(m: K.Campus, features: list[dict]) -> list[tuple[Polygon, float, float
             continue
         shape = m.shape(f)
         spot = tuple(int(round(v)) for v in shape.centroid.coords[0])
-        key = f["tags"].get("name") if f["tags"].get("name") in PONDS else next((k for k in PONDS if isinstance(k, tuple) and np.hypot(k[0] - spot[0], k[1] - spot[1]) < 6), None)
+        key = f["tags"].get("name") if f["tags"].get("name") in known else next((k for k in known if isinstance(k, tuple) and np.hypot(k[0] - spot[0], k[1] - spot[1]) < 6), None)
         if key is None or np.hypot(*spot) > 1500:
             continue
-        lift, reach, keep = PONDS[key]
+        lift, reach, keep = known[key]
         shape = shape.buffer(-0.5).buffer(0.5)
         if keep:
             shape = shape.intersection(Point(keep[:2]).buffer(keep[2]))
@@ -61,10 +62,10 @@ def ponds(m: K.Campus, features: list[dict]) -> list[tuple[Polygon, float, float
     return found
 
 
-def site(m: K.Campus, features: list[dict]) -> list[dict]:
+def site(m: K.Campus, features: list[dict], known: dict = PONDS) -> list[dict]:
     """A level bank around every small pond, then the bed. site() runs again on finished ground, where the banks are level already."""
     result = []
-    for shape, water, reach, _ in ponds(m, features):
+    for shape, water, reach, _ in ponds(m, features, known):
         result.append({"ring": m.scene(shape.buffer(2.0).simplify(0.5).exterior.coords).tolist(), "height": water + 0.3, "fade": reach})
         bed = shape.buffer(-1.0)
         for part in getattr(bed, "geoms", [bed]):
@@ -331,9 +332,9 @@ def _shore_lamps(m: K.Campus, features: list[dict], lake: Polygon) -> None:
             m.stamp(K.bollard_lamp(), [(*p, m.at(*p) - 0.05) for p in spots])
 
 
-def _pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
+def pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
     K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
-    if name == "荷塘":
+    if name in LOTUS:
         _lotus(m, shape, water)
         return
     edge = K.along(np.asarray(shape.buffer(0.6).exterior.coords), 1.6)
@@ -447,7 +448,7 @@ def _red_bridge(m: K.Campus, feature: dict, water: float) -> None:
 def build(m: K.Campus, features: list[dict]) -> None:
     small = {name: water for _, water, _, name in ponds(m, features)}
     for shape, _, _, name in ponds(m, features):
-        _pond(m, shape, surface(m, shape), name)
+        pond(m, shape, surface(m, shape), name)
     red = _find(m, features, RED)
     if red and "昆明湖" in small:
         shape = next(s for s, _, _, n in ponds(m, features) if n == "昆明湖")

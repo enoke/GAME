@@ -5,6 +5,7 @@ shader_type spatial;
 #include "land.gdshaderinc"
 #include "shade.gdshaderinc"
 #include "rock_skin.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform float side = 48.0;
 uniform float reach = 320.0;
@@ -40,7 +41,8 @@ void vertex() {
 	if (size <= 0.0) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
 	} else {
-		vec3 out_of = normalize(vec3(land.x, 0.30 * land.y, land.z) + 1e-4);
+		// Out of a wall they stand like shelves, on a slope they lean back with it.
+		vec3 out_of = normalize(vec3(land.x, mix(0.90, 0.30, smoothstep(0.74, 0.42, land.y)) * land.y, land.z) + 1e-4);
 		vec3 along = normalize(cross(vec3(0.0, 1.0, 0.0), out_of));
 		along = normalize(along + vec3(0.0, dot(along.xz, vec2(-0.20, 0.12)) + (dice - 0.5) * 0.24, 0.0));
 		vec3 up = normalize(cross(out_of, along));
@@ -80,4 +82,5 @@ void fragment() {
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
 	AO *= sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

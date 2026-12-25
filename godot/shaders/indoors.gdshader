@@ -5,6 +5,8 @@ render_mode fog_disabled;
 // both a spot gets stands in a picture of the plan, see worldgen/indoors/light.py, because the sky does not shine through
 // walls. The sun itself falls in through the windows of the outer wall.
 
+#include "sunlight.gdshaderinc"
+
 uniform vec3 accent = vec3(0.10, 0.20, 0.24);  // the coloured band along the walls
 uniform bool furniture = false;
 uniform sampler2D chart : filter_linear, repeat_disable, hint_default_black;  // see light.py
@@ -29,6 +31,7 @@ varying vec4 paint;
 varying vec3 spot;  // in metres of the house, up from the floor
 varying vec3 front;  // the normal in the axes of the house
 varying flat vec3 across;  // only for water
+varying vec2 edge;  // only for what is printed: 0 to 1 across its cell, from the left and from the top
 
 float hash(vec2 p) {
 	uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
@@ -97,8 +100,10 @@ void vertex() {
 		}
 	}
 	if (int(CUSTOM0.a * 32.0) == PRINT) {  // the colour is a place on the printed sheet, that of the piece moves it to another cell
-		paint.rg = floor(CUSTOM0.rg * 255.0 + 0.5) / 256.0 + (CUSTOM1.w > 0.02 ? COLOR.rg : vec2(0.0));
+		paint.rg = floor(CUSTOM0.rg * 255.0 + 0.5) / 256.0 + (CUSTOM1.w < 0.02 ? vec2(0.0) : COLOR.b > 0.996 ? COLOR.rg : floor(sqrt(COLOR.rg) * 255.0 + 0.5) / 256.0);  // houses built before the mark hold the plain shift
 		paint.b = CUSTOM0.b;
+		int corner = int(CUSTOM0.b * 255.0 + 0.5) & 3;  // see Sheet.show in fabric.py
+		edge = vec2(float(corner & 1), float(corner >> 1));
 	}
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	spot = vec3(to_house(world.xz - home.xy), world.y - base).xzy;
@@ -106,21 +111,35 @@ void vertex() {
 	front = vec3(to_house(way.xz), way.y).xzy;
 }
 
-// The upper half of the chart (0) or the lower one (1).
-vec4 light_at(vec2 p, float half_) {
+// How many parts the chart has: three where a hall reaches through several floors, else two. Its cells are 0.2 m wide.
+float chart_parts() {
+	return max(floor(float(textureSize(chart, 0).y) * 0.2 * chart_place.w + 0.5), 1.0);
+}
+
+vec4 light_at(vec2 p, float part) {
 	vec2 at = clamp((p - chart_place.xy) * chart_place.zw, vec2(0.0), vec2(1.0));
-	float line = 0.5 / float(textureSize(chart, 0).y);
-	return textureLod(chart, vec2(at.x, clamp(at.y * 0.5, line, 0.5 - line) + 0.5 * half_), 0.0);
+	float parts = chart_parts(), line = 0.5 * parts / float(textureSize(chart, 0).y);
+	return textureLod(chart, vec2(at.x, (clamp(at.y, line, 1.0 - line) + part) / parts), 0.0);
 }
 
 // Light that falls on a spot which looks towards w.
 vec3 light_on(vec3 p, vec3 w) {
 	vec4 here = light_at(p.xz + w.xz * 0.24, 0.0), more = light_at(p.xz + w.xz * 0.24, 1.0);
 	float upright = 1.0 - w.y * w.y;
-	// From the windows. Most of them reach from the height of a table to that of a door.
+	// From the windows. Most of them reach from the height of a table to that of a door, those of a hall may lie high above the floor.
+	float sill = 1.7, steep = 0.6;
+	if (chart_parts() > 2.5) {
+		vec4 above = light_at(p.xz + w.xz * 0.24, 2.0);
+		float hall = above.b * 25.0;
+		if (hall > 4.0) {
+			here.r = mix(here.r, above.r, smoothstep(0.0, 1.0, p.y / (hall - 1.0)));
+			sill = above.g * 12.0;
+			steep = 1.3;
+		}
+	}
 	vec3 way = vec3(more.r * 2.0 - 1.0, 0.0, 1.0 - more.g * 2.0);
 	float lean = min(length(way), 1.0);
-	vec3 towards = normalize(vec3(way.x, 0.0, way.z) / max(lean, 0.02) + vec3(0.0, clamp((1.7 - p.y) * 0.45, -0.5, 0.6), 0.0));
+	vec3 towards = normalize(vec3(way.x, 0.0, way.z) / max(lean, 0.02) + vec3(0.0, clamp((sill - p.y) * 0.45, -steep + 0.1, steep), 0.0));
 	float facing_it = max(dot(w, towards) * 0.8 + 0.2, 0.0);
 	float day = here.r * here.r * 0.6;
 	day /= 1.0 + 1.5 * day;  // a film gives way gently beside a window, it does not run into white
@@ -251,8 +270,23 @@ void fragment() {
 		colour *= 0.94 + 0.10 * noise(along * 0.8);
 		rough = 0.18;
 	} else if (material == CONCRETE) {
-		colour *= 0.82 + 0.22 * noise(along * 0.9) + 0.10 * noise(along * 7.0);
-		rough = 0.85;
+		// Trowelled by hand: a cloudiness without a direction, fine grain, joints that were cut after the pouring, now and then a stain.
+		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-5), cloud = 0.0, size = 0.55;
+		vec2 q = along;
+		for (int k = 0; k < 4; k++) {
+			q = vec2(0.8 * q.x - 0.6 * q.y, 0.6 * q.x + 0.8 * q.y) + 17.3;
+			cloud += size * (noise(q * (1.1 * pow(2.3, float(k)))) - 0.5);
+			size *= 0.62;
+		}
+		colour *= 1.0 + 0.16 * cloud;
+		colour *= mix(1.0, 0.86 + 0.28 * hash(along / 0.0016), smoothstep(1.6, 0.5, blur / 0.0016)) * mix(1.0, 0.92 + 0.16 * noise(along / 0.006), smoothstep(1.2, 0.4, blur / 0.006));
+		if (level && !furniture) {
+			vec2 field = floor(along / 2.7), at = along - (field + 0.25 + 0.5 * vec2(hash(field + 3.0), hash(field + 8.0))) * 2.7;
+			float spill = length(at) + 0.12 * (noise(along * 6.0) - 0.5) + 0.05 * (noise(along * 19.0) - 0.5), wide = 0.10 + 0.22 * hash(field + 13.0);
+			colour *= 1.0 - step(0.72, hash(field + 21.0)) * (0.07 * smoothstep(wide, wide - 0.05, spill) + 0.06 * smoothstep(0.02, 0.0, abs(spill - wide + 0.02)));
+			colour = mix(colour, colour * 0.42, joints(along, vec2(3.6), 0.005) * 0.8);
+		}
+		rough = 0.62 + 0.10 * cloud;
 	} else if (material == GRID) {
 		vec2 cell = along / 0.60;
 		float near = clamp(0.012 / max(max(fwidth(along.x), fwidth(along.y)), 1e-5), 0.0, 1.0);
@@ -328,7 +362,10 @@ void fragment() {
 		colour = mix(colour, vec3(0.004), joints(along, vec2(0.10, 60.0), 0.045));
 		rough = 0.5;
 	} else if (material == PRINT) {  // paper, something glossy, or a screen
-		colour = texture(prints, paint.rg).rgb;
+		vec4 step_ = vec4(dFdx(edge), dFdy(edge)), way = vec4(dFdx(paint.rg), dFdy(paint.rg));
+		vec2 rim = clamp(0.75 * (abs(step_.xy) + abs(step_.zw)), vec2(0.0), vec2(0.5));
+		vec2 across_ = vec2(abs(step_.x) > abs(step_.z) ? way.x / step_.x : way.z / (step_.z + 1e-9), abs(step_.y) > abs(step_.w) ? way.y / step_.y : way.w / (step_.w + 1e-9));
+		colour = textureGrad(prints, paint.rg + (clamp(edge, rim, 1.0 - rim) - edge) * across_, way.xy, way.zw).rgb;  // a pixel on the edge would show half of the neighbour on the sheet
 		rough = paint.b > 0.25 ? 0.22 : 0.8;
 		if (paint.b > 0.75) {
 			EMISSION = colour * lamplight * 1.1;
@@ -341,6 +378,11 @@ void fragment() {
 		EMISSION = colour * skylight * 0.13;
 		rough = 0.95;
 		shine = 0.05;
+		if (!furniture && n.y < -0.7) {  // a roof of glass: the sky between dark louvres
+			float blade = joints(along, vec2(60.0, 1.0), 0.38), bar = joints(along, vec2(3.0, 60.0), 0.22);
+			colour = mix(vec3(0.02), vec3(0.16), max(blade, bar));
+			EMISSION = skylight * 0.6 * (1.0 - blade) * (1.0 - bar);
+		}
 	}
 	ALBEDO = clamp(colour, 0.0, 0.95);
 	ROUGHNESS = rough;
@@ -355,4 +397,5 @@ void fragment() {
 		RADIANCE.rgb = light_on(spot + back * 3.5, -back) * 0.42;
 	}
 	EMISSION += glow * colour * lamplight * 14.0 + inner * lamplight;
+	polish = SPECULAR;
 }

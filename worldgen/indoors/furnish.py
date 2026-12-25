@@ -17,8 +17,9 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.prepared import prep
 
-from . import exhibits, homes, machines, programme, prints, props, strips, themes  # noqa: F401  exhibits, homes, machines and props add their pieces
+from . import exhibits, homes, machines, places_dorms, programme, prints, props, strips, themes  # noqa: F401  exhibits, homes, machines and props add their pieces
 from .fittings import SHADES, fit
+from .groups import gather
 from .pieces import NOTICES, PIECES
 from .house import whole
 from .plan import fill
@@ -28,12 +29,13 @@ CLOTH = [(0.16, 0.18, 0.21), (0.28, 0.22, 0.16), (0.09, 0.15, 0.20), (0.25, 0.08
 TOPS = [(0.50, 0.49, 0.46), (0.42, 0.31, 0.20), (0.36, 0.37, 0.38), (0.30, 0.19, 0.11)]
 SHEETS = [(0.10, 0.16, 0.28), (0.30, 0.12, 0.13), (0.14, 0.24, 0.18), (0.42, 0.36, 0.22), (0.26, 0.26, 0.30), (0.36, 0.22, 0.28)]
 PAINTS = [(0.45, 0.10, 0.06), (0.06, 0.20, 0.38), (0.48, 0.35, 0.08), (0.10, 0.28, 0.18), (0.30, 0.14, 0.32), (0.10, 0.10, 0.11)]
-USUAL = {"tablet_chair": (0.72, 0.60, 0.42), "school_desk": (0.62, 0.46, 0.29), "slat_chair": (0.55, 0.37, 0.21)}  # of pieces that no style colours
-VARIANTS = {"bookcase": ("bookcase", "bookcase_b", "bookcase_c"), "stack": ("stack", "stack_b", "stack_c"), "magazines": ("magazines", "magazines_b"), "low_shelf": ("low_shelf", "low_shelf_b"), "loft_bed": ("loft_bed", "loft_bed", "loft_bed_b"),
-            "cabinet": ("cabinet", "cabinet_b", "cabinet_c"), "lockers": ("lockers", "lockers", "lockers_b"), "store_shelf": ("store_shelf", "store_shelf_b", "store_shelf_c"), "fridge": ("fridge", "fridge_b"), "lab_bench": ("lab_bench", "lab_bench_b"),
-            "plinth": ("plinth", "plinth_ring", "plinth_stones", "plinth", "plinth_bowls", "plinth_wave")}
+USUAL = {"tablet_chair": (0.72, 0.60, 0.42), "school_desk": (0.62, 0.46, 0.29), "slat_chair": (0.55, 0.37, 0.21), "kitchen_unit": (0.60, 0.59, 0.56), "spinner": (0.22, 0.33, 0.46), "stair_shelf": (0.47, 0.37, 0.275),
+         **dict.fromkeys(("cubicle", "cubicle_shut", "urinal"), (0.40, 0.47, 0.46)), **dict.fromkeys(("shower", "shower_shut"), (0.42, 0.45, 0.47))}  # of pieces that no style colours
+VARIANTS = {"bookcase": ("bookcase", "bookcase_b", "bookcase_c"), "stack": ("stack", "stack_b", "stack_c"), "magazines": ("magazines", "magazines_b"), "low_shelf": ("low_shelf", "low_shelf_b"), "loft_bed": ("loft_bed", "loft_bed", "loft_bed_b"), "loft_warm": ("loft_warm", "loft_warm", "loft_warm_b"), "loft_bed_open": ("loft_bed_open", "loft_bed_open", "loft_bed_open_b"), "loft_warm_open": ("loft_warm_open", "loft_warm_open", "loft_warm_open_b"), "cubicle": ("cubicle", "cubicle_shut", "cubicle"), "shower": ("shower", "shower_shut"),
+            "cabinet": ("cabinet", "cabinet_b", "cabinet_c"), "lockers": ("lockers", "lockers", "lockers_b"), "store_shelf": ("store_shelf", "store_shelf_b", "store_shelf_c"), "fridge": ("fridge", "fridge_b"), "scooter": ("scooter", "scooter_b", "scooter_c"), "lab_bench": ("lab_bench", "lab_bench_b"),
+            "story": ("story", "story_b", "story_c"), "plinth": ("plinth", "plinth_ring", "plinth_stones", "plinth", "plinth_bowls", "plinth_wave")}
 BACKED = {"rack", "switchboard", "instrument", "deep_freezer", "incubator", "fish_shelf", "growth_shelf", "gondola", "television", "rolling_board", "bookcase"}  # these want a wall behind them
-FIXED = {"loft_bed", "bunk_bed", "bed", "double_bed", "counter", "cashier"}  # what belongs to these is placed by the measure of the room
+FIXED = {"loft_bed", "loft_warm", "loft_bed_open", "loft_warm_open", "stair_shelf", "bunk_bed", "bed", "double_bed", "counter", "cashier"}  # what belongs to these is placed by the measure of the room
 LONG = {"graduate", "lab", "wetlab", "cleanlab", "office", "storage", "dorm", "club", "music", "lounge", "workshop", "kitchen", "study", "fitness", "art", "laundry", "shop", "plant", "shower", "changing"}  # rooms that are used along their longer side
 PLATES = [(0.04, 0.10, 0.24), (0.05, 0.20, 0.13), (0.10, 0.10, 0.11), (0.22, 0.09, 0.05), (0.06, 0.17, 0.20)]
 BOARDS = [(0.72, 0.60, 0.42), (0.68, 0.66, 0.58), (0.62, 0.46, 0.29), (0.52, 0.56, 0.52)]  # writing boards of chairs
@@ -92,7 +94,7 @@ class Place:
         self.inside = prep(self.shape.buffer(0.012, join_style="mitre"))
         self.lit = [(self._point(np.asarray(a)), self._point(np.asarray(b))) for a, b in storey.lit[i]]
         # Before a window only what is lower than its sill may stand.
-        self.windows = [(min(a[0], b[0]) - 0.02, min(a[1], b[1]) - 0.02, max(a[0], b[0]) + 0.02, max(a[1], b[1]) + 0.02) for a, b in self.lit]
+        self.windows = [(min(a[0], b[0]) - dx, min(a[1], b[1]) - dy, max(a[0], b[0]) + dx, max(a[1], b[1]) + dy) for a, b in self.lit for dx, dy in [(0.02, 0.22) if abs(b[0] - a[0]) > abs(b[1] - a[1]) else (0.22, 0.02)]]  # reaching a little into the room
 
     def settle(self, k: int) -> None:
         """Work in one of the rectangles that cover the room."""
@@ -150,7 +152,7 @@ class Place:
                 return False
             if any(ring[0] < b[2] and ring[2] > b[0] and ring[1] < b[3] and ring[3] > b[1] for _, b in self.doors):
                 return False
-            if z == 0 and piece.tall > 1.25 and any(x - w < b[2] and x + w > b[0] and y - d < b[3] and y + d > b[1] for b in self.windows) and piece.tall > 1.0 and kind not in ("loft_bed", "cubicle", "shower"):
+            if z == 0 and (piece.tall > 1.25 or kind == "kitchen_unit") and any(x - w < b[2] and x + w > b[0] and y - d < b[3] and y + d > b[1] for b in self.windows) and kind not in ("cubicle", "shower", "stair_shelf") and not kind.startswith("loft"):
                 return False
             for q in squares:
                 self.near.setdefault(q, []).append((x - w, y - d, x + w, y + d))
@@ -168,9 +170,16 @@ class Place:
     def tone(self, kind: str, colour) -> tuple:
         """The colour of a piece; one that shows something printed takes any cell of its sheet."""
         shows = PIECES[kind].shows
-        if shows and (tuple(colour) == (1, 1, 1) or colour[2] != 1):
-            return prints.one(shows, self.turn.integers(99))
+        if shows and colour[2] != prints.MARK:
+            return self.print(shows)
         return USUAL.get(kind, (1, 1, 1)) if tuple(colour) == (1, 1, 1) else tuple(colour)
+
+    def print(self, kind: str, own: tuple = ()) -> tuple:
+        """A cell of the printed sheet, dealt from a shuffled pack, so that a storey shows all of them before one comes again."""
+        pack = self.storey.packs.setdefault((kind, own), [])
+        if not pack:
+            pack += list(self.turn.permutation(own or len(prints.CELLS[kind])))
+        return prints.one(kind, pack.pop())
 
     def spot(self, kind: str, colour=(1, 1, 1)) -> bool:
         """Somewhere along the walls, where it finds room."""
@@ -187,6 +196,10 @@ class Place:
     def against(self, kind: str, side: str, s: float, colour=(1, 1, 1), off: float = 0.0, **options) -> bool:
         """With its back to a wall, s metres from the left end as seen from the door."""
         half = PIECES[kind].size[0] / 2
+        if options.get("loose") and not off and 0.5 < PIECES[kind].reach[0] + options.get("z", 0.0) < 2.1:
+            s = self._beside_doors(side, s, half)
+            if s is None:
+                return False
         behind = self._behind(side, s, half) if not self.part and not off else 0.0
         if behind is None and not options.get("loose") and PIECES[kind].reach[1] > 1.0:  # the side of a rectangle is not always a wall
             return False
@@ -197,6 +210,15 @@ class Place:
             if self.put(kind, x, y, look, colour, **options):
                 return True
         return False
+
+    def _beside_doors(self, side: str, s: float, half: float) -> float | None:
+        """The place on a wall nearest to s where nothing would hang across a door."""
+        lies, first = side in ("door", "far"), self.x0 if side in ("door", "far") else self.y0
+        wall = {"door": self.y0, "far": self.y1, "left": self.x0, "right": self.x1}[side]
+        gates = [(b[0] - first, b[2] - first) if lies else (b[1] - first, b[3] - first) for _, b in self.doors if (b[1] - 0.6 < wall < b[3] + 0.6 if lies else b[0] - 0.6 < wall < b[2] + 0.6)]
+        free = lambda q: all(q + half <= a or q - half >= b for a, b in gates)
+        spots = [q for q in (s, *(side_ for a, b in gates for side_ in (a - half - 0.02, b + half + 0.02))) if free(q) and (q == s or half + 0.05 <= q <= self.edge(side) - half - 0.05)]
+        return min(spots, key=lambda q: abs(q - s), default=None)
 
     def _behind(self, side: str, s: float, half: float) -> float | None:
         """How far the wall lies behind the side of the rectangle where a piece stands. None: there is no wall."""
@@ -738,6 +760,8 @@ def admin(p: Place) -> None:
 
 def lounge(p: Place) -> None:
     """Groups of sofas, tables and games, never quite the same."""
+    if p.storey.house.kind == "dormitory" and p.storey.level.index == 0:  # everybody passes here for his letters
+        p.row("mailboxes", p.pick(["left", "right"]), 0.5, most=2)
     nx, ny = max(1, int(p.wide // 3.8)), max(1, int((p.deep - 0.6) // 3.4))
     start = int(p.turn.integers(4))
     for i in range(nx):
@@ -764,6 +788,8 @@ def lounge(p: Place) -> None:
 
 
 def study(p: Place) -> None:
+    if p.storey.house.kind == "dormitory" and p.chance(0.65) and places_dorms.cram(p):
+        return
     nx, ny = int((p.wide + 0.4) // 2.1), int((p.deep - 0.8) // 2.0)
     for i in range(nx):
         for j in range(ny):
@@ -821,11 +847,17 @@ def workshop(p: Place) -> None:
 
 def dorm(p: Place) -> None:
     """Beds above desks, or two beds above each other; one or two of those who live here give the room its face."""
-    habit = p.turn.random()
-    couple = p.wide >= 2.75 and p.chance(0.22)  # for two, who have made the other half their living room
+    habit, beds = p.turn.random(), p.style.get("each", 0)  # how many live in a room, where that is known
+    alone = p.chance(p.style.get("single", 0.0))
+    couple = not alone and p.wide >= 2.75 and beds < 3 and p.chance(0.22)  # for two, who have made the other half their living room
     sides = ("left", "right") if p.chance(0.5) else ("right", "left")
-    placed = _bunks(p, sides) if p.style["beds"] == "bunk" else _lofts(p, sides[:1] if couple else ("left", "right"), 2 if p.wide < 2.75 or couple else 4, habit)
-    if not placed:
+    placed = 0 if alone else _bunks(p, sides) if p.style["beds"] == "bunk" else _lofts(p, sides[:1] if couple else ("left", "right"), beds or (2 if p.wide < 2.75 or couple else 4), habit)
+    if alone:
+        p.against("bed", "far", 0.6, p.pick(SHEETS))
+        if p.against("desk", "right", p.deep - 0.9, p.style["top"]):
+            _seat(p, "right", p.deep - 0.9, away=1.0)
+        p.against("wardrobe_warm" if p.style.get("loft") == "loft_warm" else "wardrobe", "right", p.deep - 2.3)
+    elif not placed:
         p.row("bed", "far", 0.1, most=2, colour=p.pick(SHEETS))
         p.row("desk", "left", 1.2, most=1, colour=(0.62, 0.46, 0.29))
     if habit < 0.05:  # moved out: what is left waits to be fetched
@@ -853,27 +885,33 @@ def _seat(p: Place, side: str, s: float, screen: bool = True, away: float = 1.35
     into = 1 if side == "left" else -1
     if screen:
         p.put(p.pick(["computer", "computer_two", "laptop", "laptop"]), x + into * 0.40, p.y0 + s, look, z=0.745, loose=True)
-    p.put("office_chair" if p.chance(0.35) else "chair", x + into * away, p.y0 + s, look, p.pick(CLOTH), gap=-0.02)
+    own = "chairs" in p.style and p.chance(0.85)  # some bring their own
+    kind, colour = p.pick(p.style["chairs"]) if own else ("office_chair" if p.chance(0.35) else "chair", p.pick(CLOTH))
+    p.put(kind, x + into * away, p.y0 + s, look, colour, gap=-0.02)
 
 
 def _lofts(p: Place, sides, most: int, habit: float) -> int:
-    """Beds above, desks below; some sleep behind a curtain."""
-    placed = 0
+    """Beds above, desks below; some sleep behind a curtain. Where the house has them and the wall is long enough, stairs of shelves lead up instead of ladders."""
+    placed, bed = 0, p.style.get("loft", "loft_bed")
     for side in sides:
         s = p.deep - 0.05
-        for _ in range(3):
-            if s < 2.1 + 1.0 and placed >= 1 or placed >= most + 2:
+        foot = 1 if side == "right" else -1  # the wardrobe stands at the foot, the desk at the head
+        for k in range(3):
+            if s < (2.06 if p.style.get("each", 0) > 2 else 3.1) and placed >= 1 or placed >= (most if "each" in p.style else most + 2) or len(sides) > 1 and "each" in p.style and side == sides[0] and placed >= most - most // 2:
                 break
-            if p.against("loft_bed", side, s - 1.03, p.pick(SHEETS)):
+            more = max(1, (most - most // 2 if side == sides[0] else most // 2) - k) if "each" in p.style else 1
+            stair = p.style.get("steps", False) and s - 0.5 > 2.06 * more and p.against("stair_shelf", side, s - (0.25 if foot > 0 else 2.31), p.style["top"])
+            s -= 0.5 if stair and foot > 0 else 0.0
+            if p.against(bed + "_open" if stair else bed, side, s - 1.03, p.pick(SHEETS)):
                 if habit >= 0.05:
-                    _seat(p, side, s - 1.33, p.chance(0.75))
+                    _seat(p, side, s - 1.03 - foot * 0.30, p.chance(0.75))
                 if p.high > 2.6 and p.chance(0.25):
                     x, look = (p.x0 + 1.04, 90) if side == "left" else (p.x1 - 1.04, 270)
                     top, wide = min(p.high - 0.05, 2.95), p.pick([1.3, 1.9, 1.9])
                     p.put("curtain_rail", x, p.y0 + s - 1.03, look, z=top, scale=(1.98, 1, 1), loose=True)
                     p.put("curtain", x, p.y0 + s - 1.03 - (1.98 - wide) / 2, look, p.pick(SHEETS + CLOTH), top - 0.01, (wide, 1, top - 1.72), loose=True)
                 placed += 1
-            s -= 2.12
+            s -= 2.12 + (0.5 if stair and foot < 0 else 0.0)
     return placed
 
 
@@ -900,38 +938,46 @@ def _bunks(p: Place, sides) -> int:
 
 
 def laundry(p: Place) -> None:
-    p.row("washer", "left", 0.9, gap=0.06)
+    kind = "top_washer" if p.storey.house.kind == "dormitory" else "washer"
+    p.row(kind, "left", 0.9, gap=0.06)
     p.row("dryer", "right", 0.9, gap=0.03, most=max(1, int(p.deep // 1.6)))
-    p.row("washer", "right", 0.9, gap=0.06)
+    p.row(kind, "right", 0.9, gap=0.06)
     p.against("sink", "far", p.wide / 2)
     p.put("bench", p.x0 + p.wide / 2, p.y0 + p.deep * 0.5, 90) if p.wide > 3.6 else None
     for _ in range(2):
         p.spot("laundry", p.pick(CUPS))
+    if kind == "top_washer":
+        p.spot("spinner"), p.spot("clothes_rail", p.pick(CLOTH))
 
 
 def shower(p: Place) -> None:
-    p.row("shower", "left", 1.25)
+    colour, wash = places_dorms.stalls(p), p.style.get("wash", "basin")
+    p.row("shower", "left", 1.25, colour=colour)
     if p.wide > 3.6:
-        p.row("shower", "right", 1.25)
-    p.row("basin", "far", 1.2, p.wide - 1.2, middle=True)
+        p.row("shower", "right", 1.25, p.edge("right") * (0.55 if wash == "trough" and p.deep > 5 else 1.0), colour=colour)
+        p.row(wash, "right", 1.25, p.deep - 0.1) if wash == "trough" else None
+    p.row(wash, "far", 1.2, p.wide - 1.2, middle=True)
+    if p.storey.house.kind == "dormitory":
+        p.spot("spinner")
 
 
 def toilet(p: Place) -> None:
     men = p.room.label != "女廁"
-    n = p.row("cubicle", "left", 1.25)
+    colour, wash = places_dorms.stalls(p), p.style.get("wash", "basin")
+    n = p.row("cubicle", "left", 1.25, colour=colour)
     if p.wide > 3.7:
         if men:
-            p.row("urinal", "right", 1.3, p.deep - 0.1, gap=0.18)
+            p.row("urinal", "right", 1.3, p.deep - 0.1, gap=0.18, colour=colour)
         else:
-            p.row("cubicle", "right", 1.25)
-        p.row("basin", "far", 1.5, p.wide - 0.6 if men else p.wide - 1.5, middle=True)
+            p.row("cubicle", "right", 1.25, colour=colour)
+        p.row(wash, "far", 1.5, p.wide - 0.6 if men else p.wide - 1.5, middle=True)
     elif n and p.wide > 2.4:
-        p.row("basin", "right", 1.3, most=2)
+        p.row(wash, "right", 1.3, most=2)
     else:
         p.row("basin", "far", 0.1, most=2)
         if not n:
             p.against("toilet", "far", p.wide - 0.35)
-    if not any(t[0][0] == "basin" for t in p.items):
+    if not any(t[0][0] in ("basin", "trough") for t in p.items):
         p.row("basin", "door", 0.05, most=2)
 
 
@@ -1565,7 +1611,8 @@ TOP = {"desk": (0.742, 1, WORK, ((-0.52, 0.10), (0.52, 0.12), (0.48, -0.18), (-0
        "low_table": (0.422, 0, ("books", "mug", "drink", "papers", "tissue"), ((-0.16, 0.1), (0.2, -0.14))),
        "canteen_table": (0.742, 0, MEAL, ((-0.35, -0.18), (0.35, -0.18), (-0.35, 0.18), (0.35, 0.18))),
        "dining_table": (0.742, 0, ("mug", "tray", "tissue", "mug"), ((-0.3, -0.2), (0.3, 0.2), (0.0, 0.05))),
-       "loft_bed": (0.742, -1, WORK, ((-0.68, -0.22), (-0.35, -0.04), (0.08, -0.22))),
+       **dict.fromkeys(("loft_bed", "loft_warm", "loft_bed_open", "loft_warm_open"), (0.742, -1, WORK, ((-0.68, -0.22), (-0.35, -0.04), (0.08, -0.22)))),
+       "booth": (0.742, -1, WORK, ((-0.22, -0.02), (0.22, 0.02))), "kitchen_unit": (0.882, -1, ("microwave", "toaster", "electric_pot", "microwave", "electric_pot"), ((-0.03, -0.08), (0.94, -0.08))),
        "lab_bench": (0.902, -1, BENCH, ((-0.55, 0.12), (0.1, 0.15), (0.62, 0.1))),
        "lab_island": (0.902, 0, BENCH, ((-0.8, -0.45), (0.1, -0.48), (0.75, 0.45), (-0.2, 0.48))),
        "workbench": (0.852, 1, ("papers", "carton", "bottle"), ((-0.45, 0.2), (0.25, -0.2))),
@@ -1790,6 +1837,8 @@ def furnish(storey, turn: np.random.Generator, style: dict) -> list[tuple]:
             for k in turn.permutation(len(RARE)):
                 if place.spot(RARE[k], place.pick(PAINTS)):
                     break
+        if gather(place):
+            storey.house.spec.setdefault("_grouped", set()).add(storey.level.floor)
         if room.kind != "corridor":
             place.connect()
             lived(place)

@@ -34,7 +34,7 @@ TABLE: dict[str, dict] = {
     "材料科技館: 工程四館": dict(storeys=4, sh=3.8, look=dict(wall=(0.50, 0.49, 0.45), bay=3.7, split=2, mullion=0.24, pier=0.62, sill=1.15, head=0.75, depth=0.4, fins=0.42, fin_wide=0.5, units=0.21), door=(-275, 636), wide=10.0, deep=4.0,
                          porch=dict(sign="材料系", ink=(0.10, 0.17, 0.34), fascia=0.95, colour=(0.33, 0.34, 0.36), surface="painted_metal")),
     "材料實驗館": dict(storeys=5, sh=3.0, look=dict(RIBBON, bay=3.7, split=2, pier=0.7, fins=0.35, units=0.17), roof=SHEET, door=(-350, 670)),
-    "合金實驗館": dict(storeys=1, sh=5.0, look=dict(wall=(0.36, 0.38, 0.38), surface="painted_metal", bay=6.0, pier=2.2, sill=2.6, head=0.8), roof=(0.20, 0.20, 0.20), door=(-440, 697)),
+    "合金實驗館": dict(storeys=1, sh=5.0, look=dict(wall=(0.36, 0.38, 0.38), surface="painted_metal", bay=6.0, pier=2.2, sill=2.6, head=0.8, pipes=False), roof=(0.20, 0.20, 0.20), door=(-440, 697)),
     "動機化學實驗室": dict(storeys=2, sh=3.4, look=dict(RIBBON, wall=OLD_WHITE, bay=5.0, split=2, pier=1.0, units=0.13), roof=(0.30, 0.29, 0.28), door=(75, 670)),
     "醫輔中心": dict(storeys=2, sh=3.6, look=dict(wall=(0.45, 0.27, 0.215), surface="tiles", band=K.WHITE, pier_colour=(0.45, 0.27, 0.215), bay=4.6, pier=2.9, sill=1.0, head=0.7, depth=0.25, units=0.21), door=(12, 622), wide=3.0, deep=2.2,
                  porch=dict(gable=1.1, sign="", colour=K.PALE, surface="concrete", stone=None)),
@@ -50,29 +50,29 @@ TABLE: dict[str, dict] = {
     "電工房": dict(storeys=2, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
     "藝術工坊": dict(storeys=1, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
     "陶藝教室": dict(storeys=1, sh=3.2, look=dict(WARD, wall=OLD_WHITE)),
-    "清齋": dict(storeys=11, sh=3.3, look=dict(WARD, wall=K.WHITE, bay=3.0, pier=1.2, sill=1.05, head=0.6), roof=(0.33, 0.27, 0.23), door=(-104, 74), wide=7.0, deep=4.0),
-    "儒齋": dict(storeys=9, sh=3.2, look=dict(WARD, wall=(0.40, 0.385, 0.36)), door=(6, 26), wide=5.0),
-    "學齋": dict(storeys=8, sh=3.2, look=dict(WARD, wall=(0.42, 0.39, 0.35)), door=(-108, -48), wide=5.0),
-    "鴻齋": dict(storeys=9, sh=3.2, look=dict(WARD, wall=(0.42, 0.36, 0.32)), door=(-50, 24), wide=3.0),
-    "碩齋": dict(storeys=7, sh=3.2, look=dict(WARD, wall=K.WHITE), door=(230, 95), wide=5.0),
-    "新齋": dict(storeys=5, sh=3.3, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-155, 112), wide=5.0),
-    "仁齋": dict(storeys=4, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(150, 116), wide=4.0),
-    "實齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(70, 118), wide=4.0),
-    "實齋交誼廳": dict(storeys=2, sh=3.4, look=dict(WARD, wall=OLD_WHITE, bay=4.0, pier=0.8), door=(18, 104), wide=4.0, up=1),
+    "清齋": dict(storeys=10, counted=True, sh=3.3, look=dict(WARD, wall=K.WHITE, bay=3.0, pier=1.2, sill=1.05, head=0.6), roof=(0.33, 0.27, 0.23), door=(-104, 74), wide=7.0, deep=4.0),
+    "儒齋": dict(storeys=7, counted=True, sh=3.2, look=dict(WARD, wall=(0.40, 0.385, 0.36)), door=(6, 26), wide=5.0),
+    "學齋": dict(storeys=7, counted=True, sh=3.2, look=dict(WARD, wall=(0.42, 0.39, 0.35)), door=(-108, -48), wide=5.0),
+    "鴻齋": dict(storeys=9, sh=3.2, look=dict(WARD, wall=(0.42, 0.36, 0.32)), door=(-50, 24), wide=3.0, wings=True),
+    "碩齋": dict(storeys=5, counted=True, sh=3.2, look=dict(WARD, wall=K.WHITE), door=(230, 95), wide=5.0),
+    "新齋": dict(storeys=8, counted=True, sh=3.3, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-155, 112), wide=5.0),
+    "仁齋": dict(storeys=4, counted=True, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(150, 116), wide=4.0),
+    "實齋": dict(storeys=5, counted=True, sh=3.2, look=dict(WARD, wall=(0.40, 0.31, 0.24), bay=3.0), door=(70, 118), wide=4.0),
+    "實齋交誼廳": dict(storeys=2, sh=3.4, look=dict(WARD, wall=OLD_WHITE, bay=4.0, pier=0.8), door=(18, 104), wide=4.0),
     "信齋A": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 60), wide=3.4),
     "信齋B": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(135, 50), wide=3.4),
     "信齋C": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(82, 46), wide=3.4),
-    "禮齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(92, 84), wide=3.4),
-    "義齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-82, 56), wide=3.4),
-    "誠齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-78, 94), wide=3.4),
-    "華齋": dict(storeys=4, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-33, 122), wide=3.4),
+    "禮齋": dict(storeys=4, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.40, 0.34)), door=(92, 84), wide=3.4),
+    "義齋": dict(storeys=4, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-82, 56), wide=3.4),
+    "誠齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-78, 94), wide=3.4),
+    "華齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-33, 122), wide=3.4),
     "善齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-80, 170), wide=3.0),
-    "明齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-100, 244), wide=3.4),
-    "平齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4),
+    "明齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-100, 244), wide=3.4),
+    "平齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4),
     "雅齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-262, 220), wide=4.0),
-    "靜齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 236), wide=4.0),
-    "慧齋": dict(storeys=5, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 150), wide=4.0),
-    "文齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.44, 0.42, 0.38)), door=(-350, 170), wide=4.0),
+    "靜齋": dict(storeys=4, counted=True, sunk=2.3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 236), wide=4.0),
+    "慧齋": dict(storeys=2, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 150), wide=4.0),
+    "文齋": dict(storeys=5, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.42, 0.38)), door=(-350, 170), wide=4.0),
 }
 
 
@@ -129,6 +129,8 @@ def others(m: K.Campus, features: list[dict], owned, use, folder: Path) -> None:
     for tags, shape, height, code in houses:
         if any(s.area > shape.area * 1.05 and s.intersection(shape).area > 0.8 * shape.area for s in solid):
             continue  # a part that the map draws inside a house
+        if shape.area < 45.0:  # no stair has room in it: a shed, and the survey measured the roof of its neighbour
+            height = min(height or 3.3, 4.0)
         given = str(tags.get("building:levels", ""))
         spec = ordinary(shape, height or 0.7 + 3.3 * (int(given) if given.isdigit() else 1), code)
         name = tags.get("name", "")
@@ -138,7 +140,7 @@ def others(m: K.Campus, features: list[dict], owned, use, folder: Path) -> None:
 
 
 # Houses with a builder of their own that takes its blocks from mass(): storeys and metres per storey, for tools/tiers.py.
-STEPPED = {"劉炯朗館": (9, 3.85), "台達館": (9, 4.1), "化工館": (7, 3.6), "第二綜合大樓": (8, 3.7), "第三綜合大樓": (9, 3.6), "生命科學一館": (7, 3.2), "生命科學二館": (6, 3.6), "工科館": (4, 4.5), "清華會館": (10, 3.3), "第二招待所": (8, 3.1)}
+STEPPED = {"台達館": (9, 4.1), "化工館": (7, 3.6), "第二綜合大樓": (8, 3.7), "第三綜合大樓": (9, 3.6), "生命科學一館": (7, 3.2), "生命科學二館": (6, 3.6), "工科館": (4, 4.5), "清華會館": (10, 3.3), "第二招待所": (8, 3.1)}
 
 
 @lru_cache(1)
@@ -153,12 +155,52 @@ def as_surveyed(shape: Polygon, spec: dict, name: str) -> dict:
     if plan is None or "steps" in spec:
         return spec
     look, extra = dict(spec["look"]), plan["sh"] - 3.7
+    if spec.get("counted"):  # somebody has counted the storeys, and the survey tells only their height
+        plan = _counted(plan, spec["storeys"], spec.get("sunk", 0.0))
+        extra = plan["sh"] - 3.7
     if extra > 0:  # high storeys of laboratories have more wall above their windows
         look["head"], look["sill"] = look.get("head", 0.45) + 0.55 * extra, look.get("sill", 0.95) + 0.15 * extra
     if plan["edge"] > 1.4:  # a wall hides the machines on the roof
         look["parapet"] = plan["edge"]
     steps = [(first, count, shapely.union_all([Polygon(rings[0], rings[1:]).buffer(0) for rings in parts]).intersection(shape)) for first, count, parts in plan["steps"]]
     return {**spec, "storeys": plan["storeys"], "sh": plan["sh"], "look": look, "first": plan["first"], "steps": steps}
+
+
+def _counted(plan: dict, count: int, sunk: float) -> dict:
+    """An entry of the survey with another number of storeys in the same height. sunk: metres from the floor of its lowest storey up to the ground that the survey measured from."""
+    full = plan["storeys"] * plan["sh"] + sunk
+    sh = min(full / count, 3.6)
+    at = lambda k: round((k * plan["sh"] + sunk) / sh)
+    steps, first = [], min(at(plan["first"]), count)
+    for k, n, area in plan["steps"]:
+        on_roof = k >= plan["storeys"]
+        low, high = max(at(k), count if on_roof else 1), at(k + n)
+        high = max(high, low + 1) if on_roof else min(high, count)
+        if high > low:
+            steps.append((low, high - low, area))
+    return {**plan, "storeys": count, "sh": sh, "first": count if not steps or steps[0][0] >= count else first, "steps": steps}
+
+
+def joined(wings: list[Polygon], spec: dict, name: str) -> tuple[Polygon, dict]:
+    """A house whose map shows every wing by itself, as one outline and one entry of the table.
+
+    All wings get storeys of the same height, so that their floors meet. Passages are as high as the lower of the wings they join.
+    """
+    plans = [min(tiers()[name], key=lambda p: np.hypot(*(np.array(p["spot"]) - wing.centroid.coords[0]))) for wing in wings]
+    large = [wing.area > 30 for wing in wings]
+    sh = float(np.average([p["sh"] for p in plans], weights=[wing.area * size for wing, size in zip(wings, large)]))
+    tall = [round(p["storeys"] * p["sh"] / sh) if size else 0 for p, size in zip(plans, large)]
+    tall = [t or min(other for other, wing in zip(tall, wings) if other and wing.distance(passage) < 0.5) for t, passage in zip(tall, wings)]
+    wings = [wing if size else wing.buffer(0.45, join_style="mitre") for wing, size in zip(wings, large)]  # their thick walls would leave too little to walk in
+    levels = sorted(set(tall))
+    steps = [(low, high - low, _together([wing for wing, t in zip(wings, tall) if t >= high])) for low, high in zip(levels, levels[1:])]
+    top = levels[-2] if steps and steps[-1][2].area < 150 else levels[-1]  # what only the core reaches are the machines of the lifts and the tanks
+    return _together(wings), {**spec, "storeys": top, "sh": sh, "first": levels[0], "steps": steps}
+
+
+def _together(shapes: list[Polygon]) -> Polygon:
+    """Outlines that touch as one, without the hair cracks between them."""
+    return shapely.union_all([s.buffer(0.05, join_style="mitre") for s in shapes]).buffer(-0.05, join_style="mitre")
 
 
 def parts(spec: dict, shape: Polygon) -> list[tuple]:
@@ -172,14 +214,21 @@ def parts(spec: dict, shape: Polygon) -> list[tuple]:
     return found
 
 
+def _roomy(part: Polygon) -> bool:
+    """Whether what the survey counts as standing on the roof is a storey: broad and solid as the tower of 綜合一館, no frame around machines as on 田家炳光電大樓."""
+    return part.area > 300 and part.buffer(-4.0).area > 0.2 * part.area
+
+
 def mass(m: K.Campus, shape: Polygon, spec: dict, name: str, base: float | None = None) -> tuple[float, dict]:
     """The blocks of a house, as high as the survey says. Returns the height of its lowest floor, and the entry they follow."""
     spec = as_surveyed(shape, spec, name)
     sh, roof = spec["sh"], spec.get("roof", K.ROOF)
+    if base is None and spec.get("sunk"):  # its lowest storey opens towards the foot of the slope
+        base = float(np.percentile(m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T), 5)) + K.CUT
     for part, first, count, above in parts(spec, shape):
         if first == 0:
             base, _ = K.block(m, part, count, sh, base=base, roof=roof, over=above, rail=spec["look"].get("parapet", 1.0) < 1.4, **spec["look"])
-        elif first < spec["storeys"]:
+        elif first < spec["storeys"] or _roomy(part):
             K.block(m, part, count, sh, base=base + first * sh, foot=base + first * sh, roof=roof, over=above, below=shape, rail=spec["look"].get("parapet", 1.0) < 1.4, **spec["look"])
         else:  # stairs, lifts and tanks on the roof
             K.block(m, part, count, sh, base=base + first * sh, foot=base + first * sh, roof=roof, over=above, inside=False, **{**spec["look"], "blank": range(0, 360, 45), "parapet": 0.5, "pipes": False, "units": 0.0})

@@ -13,6 +13,7 @@ from shapely.geometry import Polygon
 from ..colour import encode, luminance
 from ..geo import Grid
 from ..materials import INDEX, MATERIALS, NEUTRAL
+from ..plants.growth import NAMES
 from ..sources import houses_taiwan, landcover as lc
 from .terrain import noise, slope_degrees
 
@@ -27,6 +28,7 @@ YARD = [0.118, 0.114, 0.106]  # old concrete, grey from dust and rain
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
 OWN = "worldgen:floor"  # floors that a landmark lays itself, see kit.py of the campus of 清華
+AIRY = ("pine", "stone_pine", "royal_palm", "betel")  # bare trunks and high crowns: the sun reaches the grass below them
 LOOSE = {"gravel", "fine_gravel", "compacted", "pebblestone", "ground", "dirt", "earth", "unpaved", "grass"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 5, "tertiary_link": 5, "living_street": 4, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
@@ -100,6 +102,18 @@ def _soft_classes(cover: np.ndarray, grid: Grid) -> dict[int, np.ndarray]:
     return dict(zip(present, smooth(masks, blur) if blur > 0.3 else masks))
 
 
+def _worn(field: Polygon, metre: float) -> list[Polygon]:
+    """Where a field for ball games is played bare: a long spot around its middle and one before each goal."""
+    ring = np.asarray(field.oriented_envelope.exterior.coords)[:4]
+    sides = np.roll(ring, -1, 0) - ring
+    k = int(np.argmax(np.hypot(*sides.T)[:2]))
+    long, short, middle = sides[k], sides[k + 1], ring.mean(0)
+    turn = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    oval = lambda at, a, b: Polygon(at + np.outer(np.cos(turn), a) + np.outer(np.sin(turn), b))
+    way = long / max(np.hypot(*long), 1e-6) * metre
+    return [oval(middle, long * 0.27, short * 0.20), *(oval(middle + hand * (long / 2 - way * 6), way * 6, short / max(np.hypot(*short), 1e-6) * metre * 7) for hand in (1, -1))]
+
+
 def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str, np.ndarray]:
     """Masks from the map: areas by material, plus paths, roads and streams. laid: ids of the features that lie on the ground as sheets, see walks.py."""
     sheets: dict[str, Image.Image] = {}
@@ -121,6 +135,9 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
                     pen("floor").polygon(list(part.exterior.coords), fill=255)
         elif shape == "area" and (item["kind"], item["type"]) in AREAS:
             name = AREAS[item["kind"], item["type"]]
+            if item["type"] == "pitch" and {"soccer", "football", "rugby"} & set(tags.get("sport", "").split(";")) and tags.get("surface", "grass") == "grass":
+                for spot in _worn(Polygon(points), 1 / grid.spacing):
+                    pen("worn").polygon(list(spot.exterior.coords), fill=255)
             if name == "parking" and tags.get("surface"):
                 name = "road" if tags["surface"] in PAVED else "gravel" if tags["surface"] in LOOSE else "paving"
             area = Image.new("L", (grid.size, grid.size)) if item.get("holes") else None
@@ -130,6 +147,8 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
                     ImageDraw.Draw(area).polygon(cells(hole), fill=0)
                 pen(name)
                 sheets[name] = ImageChops.lighter(sheets[name], area)
+        elif item["kind"] == "building" and shape == "area" and len(points) > 3:
+            pen("house").polygon(points, fill=255)
         elif item["kind"] == "highway" and shape == "area" and item["type"] in ("pedestrian", "footway", "service", "platform"):
             pen("sett" if tags.get("surface") in SETTS else "paving" if item["type"] != "service" else "road").polygon(points, fill=255)
         elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel") and tags.get("bridge", "no") == "no" and not str(tags.get("layer", "0")).startswith("-"):
@@ -260,7 +279,8 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     scrub = trees * (1 - ramp(green + rough * 0.05, 0.42, 0.58))
     trees = trees - scrub
     # What the satellite takes for woods up there is juniper between broken stones.
-    high = trees * ramp(height, tree_line - 120, tree_line + 120) if tree_line < height.max() + 120 else zero
+    bald = ramp(height, tree_line - 120, tree_line + 120) if tree_line < height.max() + 120 else zero
+    high = trees * bald
     trees = trees - high
     out[INDEX["scree"]] += high * 0.75
     out[INDEX["moss"]] += high * 0.25
@@ -283,12 +303,23 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     marks = _draw(features, grid, laid) if grid.spacing < 10 else {}
     if "campus" in marks:  # between the houses of schools lie lawns, and nobody paves the ground under trees
         crowns = 0 if leaves is None else ndimage.gaussian_filter((np.nan_to_num(leaves) > 4).astype(np.float32), 1.0)
-        for name, tended in (("paving", np.maximum(ramp(green + rough * 0.08, 0.20, 0.38), 0.85 * crowns)), ("grass", 1 - ramp(slope, 14, 22))):
+        even = 1 - ramp(slope, 14, 22)
+        # Beside a house the satellite sees less green, which elsewhere means heath and stones.
+        for name, tended in (("paving", np.maximum(ramp(green + rough * 0.08, 0.20, 0.38), 0.85 * crowns)), ("grass", even), *((name, even * (1 - trees)) for name in ("moss", "scree", "gravel"))):
             yard = out[INDEX[name]] * marks["campus"] * tended
             out[INDEX[name]] -= yard
             out[INDEX["lawn"]] += yard
+        # What the satellite saw as grey is a yard if it is wide. A strip at a wall is lawn, and worn: the lanes and paths there have been laid.
+        grey = (out[INDEX["paving"]] > 0.4) & (marks.get("house", zero) < 0.1)
+        yards = ndimage.gaussian_filter(ndimage.binary_opening(grey, iterations=max(1, round(5 / grid.spacing))).astype(np.float32), 0.6)
+        strips = out[INDEX["paving"]] * marks["campus"] * (1 - yards)
+        out[INDEX["paving"]] -= strips
+        out[INDEX["lawn"]] += strips * 0.75
+        out[INDEX["soil"]] += strips * 0.25
     if "field" in marks:
         marks["paddy" if rice else "grass"] = np.maximum(marks["field"] * (level_ground if rice else 1), marks.get("paddy" if rice else "grass", 0))
+    if "forest" in marks:  # one outline on the map often takes in a whole mountain
+        marks["forest"] = marks["forest"] * (1 - bald)
     # Where people live, lanes and parking places have a hard surface.
     lived = np.clip(built * town * 1.5, 0, 1)
     if grid.spacing < 10 and lc.BUILT in share:
@@ -301,6 +332,11 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
             strength = marks[name] * (0.9 if name in ("sand", "snow", "rock", "scree", "gravel", "lawn", "paddy") else 0.6)
             out *= 1 - strength
             out[INDEX[name]] += strength
+
+    if "worn" in marks:
+        bare_ = np.clip(ndimage.gaussian_filter(marks["worn"], 5 / grid.spacing) * (0.45 + 0.55 * noise(grid, 9, 23)), 0, 0.6) * out[INDEX["lawn"]]
+        out[INDEX["lawn"]] -= bare_
+        out[INDEX["soil"]] += bare_
 
     # Rock shows where soil cannot hold. Roots hold it on steeper ground, and loose stones collect in hollows.
     # Coarse height data gives one slope for a whole hillside, so there the green counts for more.
@@ -378,19 +414,32 @@ def bed(share: np.ndarray, wet: np.ndarray, key: str = "gravel") -> None:
         share[INDEX[key]] += under
 
 
-def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid) -> None:
-    """Under trees on a lawn the grass is thin. There lie trodden soil and fallen leaves. Changes the shares in place."""
+def under_crowns(share: np.ndarray, trees: dict[str, np.ndarray], grid: Grid, features: list[dict] = ()) -> None:
+    """Under trees on a lawn the grass is thin. There lie trodden soil and fallen leaves. Under the pines and palms of a park it is mown up to the trunks. Changes the shares in place."""
     lawn = share[INDEX["lawn"]]
     row, col = grid.index(trees["x"], trees["y"])
-    on = (trees["height"] > 3.5) & (lawn[np.clip(np.rint(row).astype(int), 0, grid.size - 1), np.clip(np.rint(col).astype(int), 0, grid.size - 1)] > 0.1)
+    airy, tall = np.isin(trees["kind"], [NAMES.index(n) for n in AIRY]), trees["height"] > 3.5
+
+    def crowns(chosen: np.ndarray, reach: np.ndarray) -> np.ndarray:
+        sheet = Image.new("L", (grid.size, grid.size))
+        pen = ImageDraw.Draw(sheet)
+        for r, c, wide in zip(row[chosen].tolist(), col[chosen].tolist(), (reach[chosen] / grid.spacing).tolist()):
+            pen.ellipse((c - wide, r - wide, c + wide, r + wide), fill=255)
+        return np.asarray(sheet, np.float32) / 255
+
+    marks = _draw([f for f in features if f["shape"] == "area" and AREAS.get((f["kind"], f["type"])) in ("campus", "lawn")], grid)
+    if marks and (airy & tall).any():
+        bright = crowns(airy & tall, trees["height"] * 0.45) * (1 - crowns(~airy & tall, trees["height"] * 0.35)) * np.maximum(marks.get("campus", 0), marks.get("lawn", 0))
+        groves = ndimage.binary_opening(bright > 0.5, iterations=max(1, round(6 / grid.spacing)))  # a single pine in a wood gets no lawn
+        bright = ndimage.gaussian_filter(bright * groves, 1.0) * 0.95
+        for name in ("forest", "soil", "moss", "grass"):
+            mown = share[INDEX[name]] * bright
+            share[INDEX[name]] -= mown
+            lawn += mown
+    on = tall & (lawn[np.clip(np.rint(row).astype(int), 0, grid.size - 1), np.clip(np.rint(col).astype(int), 0, grid.size - 1)] > 0.1)
     if not on.any():
         return
-    sheet = Image.new("L", (grid.size, grid.size))
-    pen = ImageDraw.Draw(sheet)
-    reach = np.clip(trees["height"][on] * 0.30, 1.5, 5.0) / grid.spacing
-    for r, c, wide in zip(row[on].tolist(), col[on].tolist(), reach.tolist()):
-        pen.ellipse((c - wide, r - wide, c + wide, r + wide), fill=255)
-    worn = ndimage.gaussian_filter(np.asarray(sheet, np.float32) / 255, 0.9) * lawn * np.clip(0.75 + 0.45 * noise(grid, 18, 31), 0, 1)
+    worn = ndimage.gaussian_filter(crowns(on, np.where(airy, 0.8, np.clip(trees["height"] * 0.30, 1.5, 5.0))), 0.9) * lawn * np.clip(0.75 + 0.45 * noise(grid, 18, 31), 0, 1)
     leaves = np.clip(0.45 + 0.8 * noise(grid, 9, 32), 0, 1)
     lawn -= worn
     share[INDEX["forest"]] += worn * leaves

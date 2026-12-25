@@ -80,6 +80,7 @@ class Builder:
             move = np.array([place["x"] - east, place["y"] - north])
             sites = [site | {"ring": (np.asarray(site["ring"], float)[:, :2] + move).tolist()} for site in place["sites"]]
             near = terrain.level_sites(near, grid, [s for s in sites if (np.abs(s["ring"]).min(0) < grid.half + s.get("fade", 0.0)).all()])
+            features += [f | {"points": (np.asarray(f["points"], float)[:, :2] + move).tolist()} for f in place.get("floors", ())]
         dry = wet & (near > level + 0.05)  # filled in for a landmark
         wet, level = wet & ~dry, np.where(dry, water.DRY, level)
         return {"frame": frame, "grid": grid, "near": near, "level": level, "wet": wet, "sea": sea, "cover": cover, "reflect": reflect, "canopy": canopy.heights(frame, grid, self.region.work / "sources"), "famous": famous, "places": places, "features": features, "water": local}
@@ -106,6 +107,7 @@ class Builder:
                     place["sites"] = landmark.site(frame, lambda px, py: self.raw(np.asarray(px) + x, np.asarray(py) + y), features)
                 except Exception as error:
                     log(f"      ground of {landmark.NAME}: {type(error).__name__}: {error}")
+                place["floors"] = [f for f in features if f["kind"] == "worldgen" or "worldgen:court" in f["tags"]]  # what site() settled for the houses, and the squares before their doors
             place["trees"] = _chosen([landmark], frame, features, log)
         path = self.region.work / "ground" / f"{landmark.__name__.rsplit('.', 1)[-1]}_place.pkl"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -182,7 +184,6 @@ class Builder:
         share, reflect, mapped, others, urban = self.look(land, colours["usual"], laid.done)
         table = colours["table"]
         below = ground.under_trees(table)
-        local, crowns = ground.colours(share, reflect, below), ground.colours(share, reflect, table)
         damp = ground.dampness(near, grid, land["wet"], land["level"], land["water"].falls)
         move = np.array(grid.origin)
         solid = np.zeros(near.shape, bool)
@@ -194,6 +195,16 @@ class Builder:
                 if a.stop > a.start and b.stop > b.start:
                     solid[a, b] |= mask[a.start - r:a.stop - r, b.start - c:b.stop - c]
             others = [h for h, free in zip(others, _outside(others, solid, grid)) if free]
+
+        houses = [h for h in buildings.outlines(mapped, grid.half, replaced) if (lambda m: -HALF <= m.x < HALF and -HALF <= m.y < HALF)(h.shape.centroid)]
+        seed = (column + 64) * 1000 + row + 64
+        built_up = solid | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
+        chosen = [t | {"x": t["x"] + p["x"] - move[0], "y": t["y"] + p["y"] - move[1]} for p in land["places"] for t in p["trees"]]
+        chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
+        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up, walks.footways(laid))
+        crowns = ground.colours(share, reflect, table)
+        ground.under_crowns(share, trees, grid, features)
+        local = ground.colours(share, reflect, below)
 
         folder, name = self.region.folder, f"{column}_{row}"
         about = {"column": column, "row": row}
@@ -225,7 +236,6 @@ class Builder:
         if ramps is not None:
             sections["ramps"] = ramps
 
-        houses = [h for h in buildings.outlines(mapped, grid.half, replaced) if (lambda m: -HALF <= m.x < HALF and -HALF <= m.y < HALF)(h.shape.centroid)]
         models = Mesh()
         if houses:
             models = buildings.build(houses, near, grid)
@@ -258,7 +268,7 @@ class Builder:
             about["buildings"] = crowd["count"]
 
         walled = solid | land["wet"] | buildings.mask(houses, grid, 1.0) | town.outlines_mask(others, grid, 0)
-        seed, kerb = (column + 64) * 1000 + row + 64, town.streets(features, grid)[0]
+        kerb = town.streets(features, grid)[0]
         furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed, features), street.lanterns(features, lines, near, grid, HALF, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed), street.stops(features, lines, near, grid, HALF, seed)]
         furniture = [street.off_paths(f, walks.footways(laid), near, kerb, grid) for f in furniture]
         sections |= {f"street.{kind}": np.concatenate([f[kind] for f in furniture if kind in f]).astype("<f4") for kind in sorted({k for f in furniture for k in f})}
@@ -266,10 +276,6 @@ class Builder:
             sections["borders"] = _packed(walks.borders(laid, features + others, HALF, rooms), 85)
         size = files.write(folder / "squares" / f"{name}.land", sections, about)
 
-        built_up = solid | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
-        chosen = [t | {"x": t["x"] + p["x"] - move[0], "y": t["y"] + p["y"] - move[1]} for p in land["places"] for t in p["trees"]]
-        chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
-        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up, walks.footways(laid))
         inside = (np.abs(trees["x"]) < HALF - 0.01) & (np.abs(trees["y"]) < HALF - 0.01)
         trees = {k: v[inside] for k, v in trees.items()}
         listing = planting.write(folder / "squares" / f"{name}.wood", planting.tiles(trees, HALF, seed))

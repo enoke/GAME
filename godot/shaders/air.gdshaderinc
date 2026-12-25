@@ -36,11 +36,20 @@ vec4 air_between(vec3 eye, vec3 point) {
 	vec3 way = point - eye;
 	float away = length(way);
 	// The first metres stand in the shade of trees and houses as often as not, and nobody sees haze there but in a fog.
-	away -= 60.0 * (1.0 - exp(-away / 60.0)) * (1.0 - air_state.z);
-	vec3 lost = vec3(5.8e-6, 13.6e-6, 33.1e-6) * _air_path(eye.y, point.y, away, 8000.0) + air_state.x * _air_path(eye.y, point.y, away, air_state.y);
+	away -= 250.0 * (1.0 - exp(-away / 250.0)) * (1.0 - air_state.z);
+	vec3 lost = vec3(5.8e-6, 13.6e-6, 33.1e-6) * _air_path(eye.y, point.y, away, 8000.0)
+			+ mix(vec3(0.8, 1.0, 1.3), vec3(1.0), air_state.z) * air_state.x * _air_path(eye.y, point.y, away, air_state.y);  // smoke is finer than fog
 	vec4 mist = air_misted(eye, point);
 	vec3 through = exp(-lost);
-	vec3 glow = sky_light(normalize(vec3(way.x, 0.0, way.z) + 1e-5)) * (1.0 - through);
+	vec3 level = vec3(way.x, 0.0, way.z) + 1e-5;
+	vec3 glow = sky_light(normalize(level));
+	// Once the sun has set, the red along the horizon is light far out in high air. The air before the hills is in the shade of the earth, blue and
+	// half as bright as the sky, and only far away it melts into the colour of the horizon.
+	float set = smoothstep(-0.02, -0.09, sky_sun.y) * exp(-away / 12000.0);
+	if (set > 0.0) {
+		glow = mix(glow, 0.55 * sky_light(normalize(level + vec3(0.0, 0.8 * length(level), 0.0))), set);
+	}
+	glow *= 1.0 - through;
 	return vec4(mix(mist.rgb, glow, mist.w), 1.0 - dot(through, vec3(0.3, 0.45, 0.25)) * mist.w);
 }
 

@@ -4,6 +4,7 @@ shader_type spatial;
 #include "land.gdshaderinc"
 #include "shade.gdshaderinc"
 #include "rock_skin.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform float side = 16.0;
 uniform float stones = 256.0;
@@ -76,4 +77,5 @@ void fragment() {
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
 	AO *= sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

@@ -89,7 +89,7 @@ void vertex() {
 			}
 		}
 		float hue = float(c.y) / 255.0 - 0.5;
-		tint = vec3(1.0 + hue * 0.75, 1.0 + hue * 0.15, 1.0 - hue * 0.6) * exp2((float(c.z) / 255.0 - 0.5) * 1.3);
+		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * exp2((float(c.z) / 255.0 - 0.5) * 1.3);
 	}
 	MODELVIEW_MATRIX = VIEW_MATRIX;
 	MODELVIEW_NORMAL_MATRIX = mat3(VIEW_MATRIX);
@@ -127,7 +127,7 @@ void fragment() {
 	AO = min(shade, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * n));
 	AO_LIGHT_AFFECT = 0.85;
 	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55;
-	EMISSION = colour * (open_light * vec3(0.055, 0.070, 0.030) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
+	EMISSION = colour * (open_light * vec3(0.028, 0.035, 0.018) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.25 * AO;
 	n = mat3(VIEW_MATRIX) * n;

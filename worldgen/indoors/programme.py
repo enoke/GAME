@@ -121,7 +121,14 @@ def alone(house: House, level, spec: dict) -> str:
     return spec.get("single_room") or {"dormitory": "lounge", "house": "living", "flats": "living", "offices": "admin", "clubs": "club", "arts": "art", "clinic": "clinic"}.get(house.kind, "seminar" if level.shape.area > 20 else "storage")
 
 
+BACK = {"dormitory": "study", "guesthouse": "lounge", "house": "bedroom", "flats": "bedroom", "clubs": "club", "arts": "art", "offices": "meeting", "library": "study", "clinic": "storage", "sports": "storage",
+        "theatre": "storage", "museum": "storage", "canteen": "storage", "parking": "storage", "plant": "storage", "booth": "storage", "guard": "storage", "shed": "storage"}
+for _kind, _back in BACK.items():
+    KINDS[_kind]["back"] = _back
+
+
 def back_room(area: float, spec: dict) -> str:
+    """The use of a room without a corridor, behind another one."""
     return "storage" if area < 16 else spec.get("back", "graduate")
 
 
@@ -142,6 +149,7 @@ def cut(house: House, level, strip, spec: dict, turn: np.random.Generator, count
     state = spec["_next"]
     key = (level.index,)
     start = state.get(key, 0 if level.index <= spec["_first"] else int(turn.integers(len(mix))))  # the storey with the entrance keeps its order
+    due = spec["_due"].setdefault(level.index, []) if spec.get("ordered") else None  # each room of the list once, whatever does not fit here waits for the next row
     result = []
     lo, hi = strip.t0, strip.t1
     first_wall, last_wall = max(lo + 1.6, 1.4), strip.edge - 1.4  # each room needs a piece of the corridor for its door
@@ -149,12 +157,15 @@ def cut(house: House, level, strip, spec: dict, turn: np.random.Generator, count
     while hi - at > 0.4:
         left = hi - at
         chosen = None
-        for step in range(len(mix)):
-            kind = mix[(start + step) % len(mix)]
-            low, usual, high = ROOMS[kind].get("width", (3.0, 6.0, 12.0))
-            if strip.depth >= ROOMS[kind].get("deep", 2.0) and low <= left + 0.05:
+        if due == []:
+            due.extend(mix)
+        for step in range(len(mix if due is None else due)):
+            kind = mix[(start + step) % len(mix)] if due is None else due[step]
+            low, usual, high, deep = spec.get("sizes", {}).get(kind) or (*ROOMS[kind].get("width", (3.0, 6.0, 12.0)), ROOMS[kind].get("deep", 2.0))
+            if strip.depth >= deep and low <= left + 0.05:
                 chosen = kind, low, usual, high
                 start += step + 1
+                due and due.pop(step)
                 break
         if chosen is None:
             kind = "storage" if left < 2.7 or strip.depth < 3.0 or left * strip.depth < 9 else "office" if house.kind not in ("house", "flats", "dormitory", "guesthouse") else "storage"
@@ -176,6 +187,28 @@ def cut(house: House, level, strip, spec: dict, turn: np.random.Generator, count
             result += _deep(room, strip, at, end, spec, house)
         at = end
     state[key] = start
+    return _shared_baths(result, strip) if spec.get("shared") else result
+
+
+BATH = 2.1, 2.4  # depth and width of a bathroom between two bedrooms
+
+
+def _shared_baths(rooms: list, strip) -> list:
+    """Two bedrooms side by side give up a corner each for the bathroom between them, by the corridor; both have a door to it."""
+    from .plan import Room
+    result = []
+    while rooms:
+        room, near = rooms[0], rooms[1] if len(rooms) > 1 else None
+        along = [(np.asarray(r.shape.exterior.coords)[:, :2] - strip.a) @ strip.u for r in rooms[:2]]
+        if near is None or room.kind != "dorm" or near.kind != "dorm" or strip.depth < BATH[0] + 3.4 or min(np.ptp(t) for t in along) < 2.7:
+            result.append(rooms.pop(0))
+            continue
+        middle = along[0].max()
+        cell = strip.cell(middle - BATH[1] / 2, middle + BATH[1] / 2, -2.6, BATH[0])
+        bath = whole(union_all([room.shape, near.shape]).intersection(cell))[0]
+        room.shape, near.shape = (whole(r.shape.difference(cell))[0] for r in (room, near))
+        result += [room, Room(bath, "bath", beside=room.beside), near]
+        rooms = rooms[2:]
     return result
 
 
@@ -203,7 +236,7 @@ def _deep(room, strip, t0: float, t1: float, spec: dict, house: House) -> list:
 def carve(house: House, levels: list, spec: dict, entries: list) -> None:
     """Take the halls and open floors out of the storeys before corridors are drawn."""
     from .plan import Line, fill
-    spec["_halls"], spec["_next"] = {}, {}
+    spec["_halls"], spec["_next"], spec["_due"] = {}, {}, {}
     def take(level, shape, kind: str, tall: int, low: int) -> None:
         spec["_halls"][(level.index, len(level.halls))] = (kind, tall, low)
         level.halls.append(shape)
@@ -287,7 +320,7 @@ def name_rooms(house: House, spec: dict) -> None:
                 given[room.kind] = given.get(room.kind, -1) + 1
                 label = label[given[room.kind] % len(label)]
             room.label = label
-        sexes = 0
+        sexes = int(floor <= spec.get("men", 0))
         for room in level.rooms:
             if room.kind == "toilet":
                 room.label = ("女廁", "男廁")[sexes % 2] if spec.get("both", True) else "廁所"

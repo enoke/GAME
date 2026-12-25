@@ -84,14 +84,17 @@ func set_night(amount: float) -> void:
 	_look.set_shader_parameter("night", amount)
 
 
+## Two boxes of one metre above each other without the faces below. The upper one, UV.x = 1, becomes the small house on the roof in box.gdshader.
 static func _raised_box() -> ArrayMesh:
-	var box := BoxMesh.new()
-	box.size = Vector3.ONE
-	var arrays := box.get_mesh_arrays()
-	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	for i in points.size():
-		points[i].y += 0.5
-	arrays[Mesh.ARRAY_VERTEX] = points
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for level: float in [0.0, 1.0]:
+		for out: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.BACK, Vector3.FORWARD, Vector3.UP]:
+			var up := Vector3.FORWARD if out == Vector3.UP else Vector3.UP
+			var right := up.cross(out)
+			for corner: Vector2 in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, 1), Vector2(1, -1)]:
+				tool.set_normal(out)
+				tool.set_uv(Vector2(level, 0.0))
+				tool.add_vertex((out + right * corner.x + up * corner.y) * 0.5 + Vector3.UP * (0.5 + level))
+	tool.index()
+	return tool.commit()

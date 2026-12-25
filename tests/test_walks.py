@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString, Point, box
 
-from worldgen.compose import ground, roads, street, terrain, walks
+from worldgen.compose import ground, package, roads, street, terrain, walks
 from worldgen.geo import Grid, LocalFrame
+from worldgen.region import files
 from worldgen.sources import landcover as lc, osm
 
 GRID = Grid(256, 2.0)
@@ -39,9 +40,11 @@ def test_a_path_lies_on_the_ground_with_its_width():
     (piece,) = found.pieces
     assert piece.width == 2 and 135 < piece.shape.area / 2 < 160
     v, place, _, _ = corners(found, HILL)
-    top = np.abs(place[:, 0]) <= 1.0001
     above = v[:, 2] - terrain.sample(HILL, GRID, v[:, 0], v[:, 1])
-    assert (above[top] > 0.03).all() and above[top].max() < 0.15 and above[~top].max() < -0.05
+    top = above > -0.02
+    assert (above[top] > 0.03).all() and above[top].max() < 0.15 and above[~top].max() < -0.05 and np.abs(place[:, 0]).max() < 1.02
+    assert np.abs(place[~top, 0]).min() > 0.9 or np.abs(place[~top, 1] - LineString(piece.line).length / 2).min() > 1  # the edges reach into the soil
+    assert np.ptp(place[:, 1]) == pytest.approx(LineString(piece.line).length, abs=0.05)
 
 
 def test_paths_end_at_roads_and_houses_and_leave_out_water():
@@ -54,6 +57,29 @@ def test_paths_end_at_roads_and_houses_and_leave_out_water():
         assert not any(s.intersects(walks.box(x - 1, -1, x + 1, 1)) for s in shapes)
 
 
+def test_paths_that_meet_do_not_lie_on_each_other():
+    wide = way("footway", [[-60, 0], [0, 0], [60, 5]], surface="paving_stones", width="3")
+    items = [way("footway", [[0, 0], [20, 40]], surface="concrete", width="2"), wide, way("footway", [[30, -40], [30, 40]], surface="concrete", width="2"),
+             way("footway", [[-40, 0], [-40, -60]], surface="paving_stones", width="2"), area("highway", "pedestrian", -50, -40, -30, -20, surface="concrete", area="yes")]
+    pieces = lay(items).pieces
+    shapes = [p.shape for p in pieces]
+    assert max(a.intersection(b).area for i, a in enumerate(shapes) for b in shapes[:i]) < 0.02
+    assert [p.shape.area for p in pieces if p.width == 3][0] > 350  # the wide one goes through
+    for spot in ((1.2, 2.4), (30, 4.6), (30, 0.6), (-40, -1.6), (-40, -19.9), (-40, -40.1)):  # and no gap is left where they meet
+        assert min(s.distance(Point(spot)) for s in shapes) < 0.1
+    corners(walks.Plan(pieces=pieces), HILL)
+
+
+def test_the_square_before_a_door_of_a_school_has_bands():
+    square = lambda west, surface: area("highway", "pedestrian", west, 0, west + 12, 9, surface=surface, area="yes")
+    school = area("amenity", "university", -100, -100, 100, 100)
+    found = {round(p.shape.centroid.x): p for p in lay([school, square(0, "paving_stones"), square(40, "concrete:plates"), square(150, "paving_stones")]).pieces}
+    assert found[6].size[0] == pytest.approx(4.5) and found[6].size[1] in (1, 2, 3)
+    assert found[46].style == walks.POURED and found[46].size == found[156].size == (0, 0)
+    look = corners(walks.Plan(pieces=[found[6]]))[2]
+    assert (look[:, 1:3] == np.float32(found[6].size)).all()  # so the shader knows it from a path, whose third number is 0
+
+
 def test_trails_far_from_houses_stay_earth():
     items = [way("path", [[-100, 0], [100, 0]]), way("footway", [[-100, 20], [100, 20]], surface="gravel"), way("track", [[-100, 40], [100, 40]])]
     found = lay(items, lived=FLAT)
@@ -64,7 +90,8 @@ def test_trails_far_from_houses_stay_earth():
 def test_stairs_have_real_steps_and_a_slope_to_walk_on():
     height = np.clip(GRID.x()[None, :] * 0.4, 0, 6).repeat(256, 0).astype(np.float32)
     v, _, look, ramp = corners(lay([way("steps", [[0, 0], [15, 0]], surface="concrete")], height), height)
-    levels = np.unique(np.round(v[look[:, 1] > 0][:, 2], 2))  # the low walls beside them have no width
+    levels = np.unique(v[look[:, 1] > 0][:, 2])  # the low walls beside them have no width
+    levels = levels[np.append(True, np.diff(levels) > 0.05)]
     assert 30 < len(levels) < 45 and np.diff(levels[1:]).max() < 0.2
     up = np.column_stack([ramp[:, 0], -ramp[:, 2], ramp[:, 1]])
     off = up[:, 2] - terrain.sample(height, GRID, up[:, 0], up[:, 1])
@@ -138,12 +165,14 @@ def test_a_green_patch_seen_from_space_becomes_a_lawn_in_a_square():
     assert 300 < 6400 - laid.area < 1300
 
 
-def test_a_running_track_has_round_ends_and_a_red_floor_beside_the_field():
-    ring = np.asarray(LineString([(-42, 0), (42, 0)]).buffer(46, quad_segs=4).exterior.coords)
-    track = {"kind": "leisure", "type": "track", "shape": "area", "tags": {}, "points": ring.tolist(), "holes": []}
+@pytest.mark.parametrize("width", (None, 11.1))  # some maps draw the whole ground, others only the lanes
+def test_a_running_track_has_round_ends_and_a_red_floor_beside_the_field(width):
+    ring, *hole = (np.asarray(LineString([(-42, 0), (42, 0)]).buffer(46 - w, quad_segs=4).exterior.coords).tolist() for w in (0, width) if w is not None)
+    track = {"kind": "leisure", "type": "track", "shape": "area", "tags": {}, "points": ring, "holes": hole}
     field = area("leisure", "pitch", -50, -30, 50, 30, sport="soccer")
     found = [p for p in lay([track, field]).pieces if p.style == walks.RUNNING]
-    lanes, ends = [p for p in found if p.line is not None], [p for p in found if p.line is None]
+    lanes, ends, starts = [p for p in found if p.line is not None], [p for p in found if p.line is None and p.size[1] == 1], [p for p in found if p.line is None and p.size[1] == 0]
+    assert len(starts) == 2 and all(p.shape.bounds[3] < -35 or p.shape.bounds[1] > 35 for p in starts) and {round(np.sign(p.shape.centroid.x)) for p in starts} == {1, -1}
     assert len(lanes) == 1 and len(ends) == 2 and not any(p.shape.contains(Point(0, 0)) for p in found)
     assert np.abs(np.hypot(*(lanes[0].line[lanes[0].line[:, 0] > 43] - (42, 0)).T) - 46).max() < 0.3
     walks.build(walks.Plan(pieces=found), FLAT, GRID, DRY)
@@ -210,3 +239,21 @@ def test_a_gutter_runs_along_the_walls_that_a_house_really_has():
     gutter = [p.shape for p in laid.pieces if p.style == walks.POURED]
     assert len(gutter) == 1 and gutter[0].distance(walls) < 0.02 and gutter[0].intersection(walls).area < 0.1
     assert gutter[0].area == pytest.approx(21 * 21 - 19 * 19, rel=0.02) and len(laid.floors) == 1
+
+
+def test_bicycles_do_not_stand_on_the_road():
+    road, strip = way("tertiary", [[-60, 0], [60, 0]]), area("amenity", "bicycle_parking", -10, 2.2, 10, 3.8)
+    lane = LineString(road["points"]).buffer(ground.road_width(road) / 2)
+    assert lane.intersects(box(-10, 2.2, 10, 3.8))
+    laid = walks.plan([road, strip], FLAT, GRID, DRY, TOWN)
+    floor = [p.shape for p in laid.pieces if p.style == walks.POURED]
+    assert len(floor) == 1 and floor[0].intersection(lane).area < 0.2 and floor[0].centroid.y > 3 and len(laid.bikes[0]) > 20
+    assert not any(lane.contains(Point(p[:2])) for p in laid.bikes[0])
+
+
+def test_the_file_of_the_streets_tells_replant_where_paths_are(tmp_path):
+    features = [way("tertiary", [[-150, 0], [150, 0]]), way("footway", [[-100, 20], [100, 20]]), area("amenity", "parking", 20, 40, 60, 60)]
+    laid = walks.plan(features, FLAT, GRID, DRY, TOWN)
+    done = package.write_streets(tmp_path, laid, features, FLAT, GRID, DRY, np.full(FLAT.shape, lc.BUILT, np.uint8), DRY, lambda line: None)
+    rows = np.frombuffer(files.read(tmp_path / done["file"])[1]["paths"], "<f4").reshape(-1, 3)
+    assert len(np.unique(rows[:, 2])) == len(walks.footways(laid)) == 1 and abs(rows[:, 1].mean() - 20) < 0.5

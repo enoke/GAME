@@ -32,7 +32,8 @@ OPEN = {"roof", "greenhouse", "carport", "storage_tank", "static_caravan"}  # no
 
 _shades = lambda names: np.array([to_linear(np.array([int(n[i:i + 2], 16) for i in (1, 3, 5)]) / 255) for n in names.split()], np.float32)
 TONES = {
-    TILED: _shades("#d9cfbe #c8b8a2 #b9a48c #cfc6bb #e2dccf #a99683 #bfa99a #d6c4b0 #b8b4aa #9c8b7c #c4aca0 #dad4c8 #a7a39b #c9bda4 #b59d86 #cbb9b0 #8f8378 #d3cdbf"),
+    TILED: _shades("#d9cfbe #c8b8a2 #b9a48c #cfc6bb #e2dccf #a99683 #bfa99a #d6c4b0 #b8b4aa #9c8b7c #c4aca0 #dad4c8 #a7a39b #c9bda4 #b59d86 #cbb9b0 #8f8378 #d3cdbf"
+                   " #c98f74 #b9745c #8a4a3c #d8b978 #cfa56a #a8675a #6e564c #e6d3a8"),  # every third is ochre, salmon, brick red or brown
     PAINTED: _shades("#d8d4ca #c9c4b8 #b5b0a5 #e0dbce #cdbfa6 #bdb7ab #d5c9b2 #a9a59c #c2cabd #cfd3d0 #d9c9b8 #b7bbb8"),
     SHEET: _shades("#8fa3a8 #6f8f8b #b8bcb8 #7d97a6 #a8aca6 #5f8478 #c9ccc7 #8c8f8a #9b8f80 #6b8796 #a3b1a9 #7a6a5c"),
     BRICK: _shades("#8f4f3a #9c5a42 #7f4634 #a5664c #87523f"),
@@ -405,19 +406,20 @@ def around(mapped: list[dict], frame: LocalFrame, half: float, replaced=lambda f
     """merge() for the land around a place. Where no survey is known, all houses are those of the map."""
     surveyed = []
     if houses_taiwan.covers(frame.lat, frame.lon):
-        houses_taiwan.download(frame.bounds(half))
-        surveyed = houses_taiwan.features(frame, half)
+        houses_taiwan.download(frame.bounds(half + 160.0))
+        surveyed = houses_taiwan.features(frame, half + 160.0)  # those on the edge too: the one with its middle inside is drawn here, the others by skyline.py
     return merge(mapped, surveyed, replaced)
 
 
 def outside(houses: list[dict], solid: np.ndarray, grid: Grid) -> list[dict]:
-    """Without the houses that stand mostly where something else stands."""
-    result = []
+    """Without the houses that stand mostly where something else stands. What is low and small and leans on it is a porch in the survey."""
+    result, beside = [], ndimage.binary_dilation(solid)
     for house in houses:
         p = np.asarray(house["points"], float)
         spots = np.vstack([p, p.mean(0, keepdims=True), (p + p.mean(0)) / 2])
         row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(spots[:, 0], spots[:, 1]))
-        if solid[row, col].mean() < 0.4:
+        porch = float(house["tags"].get("height") or 9.0) < 6.0 and shapely.Polygon(p).area < 150.0
+        if solid[row, col].mean() < 0.4 and not (porch and beside[row, col].mean() > 0.25):
             result.append(house)
     return result
 

@@ -28,6 +28,7 @@ var _mutex := Mutex.new()
 var _results: Array = []
 var _jobs: Array[int] = []
 var _shader: Shader
+var _pane: Shader
 var _prints: Texture2D  # kept, because it would be read from the disk again for the next house
 var _until := 0  # when the work of this step has to stop
 var _boards: Array[Label3D] = []
@@ -38,6 +39,7 @@ var _spot := Vector3.ZERO
 
 func _ready() -> void:
 	_shader = load("res://shaders/indoors.gdshader")
+	_pane = load("res://shaders/pane.gdshader")
 	_prints = load("res://assets/indoors/prints.png")
 	if _pieces.is_empty():
 		var file := LandFile.open("res://assets/indoors/pieces.land")
@@ -515,7 +517,31 @@ static func _read(file: LandFile, plan: int) -> Dictionary:
 		heaps[-1].set_faces(solid.slice(i, i + HEAP))
 	var picture := Image.new()
 	picture.load_webp_from_buffer(file.raw(name + ".light"))
-	return {"mesh": mesh, "heaps": heaps, "pieces": pieces, "light": ImageTexture.create_from_image(picture), "light_place": file.about.plans[plan].light, "leaves": file.raw(name + ".leaves").to_float32_array() if file.has(name + ".leaves") else PackedFloat32Array(), "signs": file.about.plans[plan].signs}
+	return {"mesh": mesh, "glass": _panes(file.raw(name + ".glass").to_float32_array()) if file.has(name + ".glass") else null, "heaps": heaps, "pieces": pieces, "light": ImageTexture.create_from_image(picture), "light_place": file.about.plans[plan].light, "leaves": file.raw(name + ".leaves").to_float32_array() if file.has(name + ".leaves") else PackedFloat32Array(), "signs": file.about.plans[plan].signs}
+
+
+## The panes of the windows of a storey, as its rooms see them: two corners for each.
+static func _panes(corners: PackedFloat32Array) -> ArrayMesh:
+	if corners.is_empty():
+		return null
+	var places := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for i in range(0, corners.size(), 6):
+		var low := Vector3(corners[i], corners[i + 1], corners[i + 2])
+		var high := Vector3(corners[i + 3], corners[i + 4], corners[i + 5])
+		var beside := Vector3(high.x, low.y, high.z)
+		var above := Vector3(low.x, high.y, low.z)
+		var way := (beside - low).cross(high - low).normalized()
+		for place: Vector3 in [high, beside, low, above, high, low]:
+			places.append(place)
+			normals.append(way)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = places
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 # ---------------------------------------------------------------- putting a storey in its place
@@ -537,6 +563,14 @@ func _put(house: Dictionary, k: int) -> void:
 	rooms.material_override = paint
 	rooms.layers = Daylight.ROOMS
 	node.add_child(rooms)
+	if plan.glass != null:
+		var panes := MeshInstance3D.new()
+		panes.mesh = plan.glass
+		panes.material_override = _look(house, about, plan, false)
+		panes.material_override.shader = _pane
+		panes.layers = Daylight.ROOMS
+		panes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(panes)
 	var furniture := Node3D.new()
 	node.add_child(furniture)
 	var doors := []

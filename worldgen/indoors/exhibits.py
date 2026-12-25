@@ -10,15 +10,15 @@ from .props import _ball
 BRONZE, STONE = (0.16, 0.10, 0.045), (0.42, 0.40, 0.36)
 
 
-def _block(p, top: float = 0.95) -> None:
+def _block(p, top: float = 0.95, words: int = 3) -> None:
     p.b(-0.30, 0.30, -0.30, 0.30, 0, top, WHITE, "paint")
-    p.rear(-0.10, 0.10, -0.302, top - 0.30, top - 0.16, "label", 1)
+    p.rear(-0.10, 0.10, -0.302, top - 0.27, top - 0.16, "words", words)
 
 
 @piece(0.7, 0.7, 1.2)
 def plinth(p):
     """A glazed vase."""
-    _block(p)
+    _block(p, words=6)
     p.lathe(0, 0, [(0.075, 0.95), (0.082, 0.965), (0.12, 1.02), (0.165, 1.10), (0.178, 1.18), (0.16, 1.26), (0.105, 1.33), (0.062, 1.37), (0.055, 1.41), (0.072, 1.445), (0.066, 1.445), (0.045, 1.40)], ANY, "gloss", 20, 1)
 
 
@@ -46,7 +46,7 @@ def plinth_stones(p):
 @piece(0.7, 0.7, 1.2)
 def plinth_bowls(p):
     """Three tea bowls from the kiln, one of them lying."""
-    _block(p, 0.88)
+    _block(p, 0.88, 6)
     for x, y, s, c in ((-0.13, 0.05, 1.0, ANY), (0.13, 0.09, 0.8, (0.34, 0.40, 0.38)), (0.05, -0.14, 0.66, (0.10, 0.07, 0.05))):
         p.lathe(x, y, [(r * s, 0.88 + z * s) for r, z in ((0.045, 0), (0.048, 0.015), (0.09, 0.045), (0.115, 0.10), (0.122, 0.155), (0.115, 0.155), (0.105, 0.10), (0.07, 0.045), (0.0, 0.03))], c, "gloss", 18, 1 if c is ANY else 0)
 
@@ -69,9 +69,9 @@ def glass_case(p):
     p.legs(0.60, 0.28, 0.78, OAK, 0.045, "timber")
     p.b(-0.65, 0.65, -0.325, 0.325, 0.74, 0.84, OAK, "timber")
     p.b(-0.62, 0.62, -0.295, 0.295, 0.84, 0.845, (0.30, 0.055, 0.05), "carpet", sides="Z")
-    turn = np.random.default_rng(17)
-    for k, x in enumerate((-0.47, -0.17, 0.10, 0.46)):
-        p.lying(x - 0.11, x + 0.11, -0.24, 0.02, 0.848, "paper", int(turn.integers(24)))
+    for x, kind, k in ((-0.47, "art", 5), (-0.19, "words", 1), (0.12, "art", 8), (0.44, "words", 3)):
+        half = 0.088 if kind == "art" else 0.0605
+        p.lying(x - 0.11, x + 0.11, -0.11 - half, -0.11 + half, 0.848, kind, k)
     p.lathe(-0.36, 0.15, [(0.07, 0.845), (0.07, 0.86), (0.012, 0.87), (0.012, 0.93), (0.05, 0.95), (0.05, 0.965), (0.0, 0.97)], BRONZE, "metal", 16)
     _ball(p, 0.0, 0.14, 0.93, 0.06, (0.30, 0.36, 0.34), "gloss", sides=14)
     p.b(-0.045, 0.045, 0.095, 0.185, 0.845, 0.872, OAK, "timber")

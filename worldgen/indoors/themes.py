@@ -21,7 +21,7 @@ LABS: dict[str, list[tuple[str, tuple, tuple]]] = {
             ("神經科學實驗室", ("optical_table", "incubator"), ("microscope", "pipettes", "aquarium")), ("解剖學教室", ("skeleton", "skeleton"), ("microscope", "microscope", "papers"))],
     "chem": [("有機合成實驗室", ("deep_freezer",), ("flasks", "flasks", "molecule", "test_tubes")), ("分析化學實驗室", ("instrument", "instrument"), ("flasks", "pipettes", "laptop")), ("手套箱室", ("glove_box", "glove_box"), ("flasks", "test_tubes")),
              ("核磁共振室", ("magnet", "rack"), ("laptop", "test_tubes")), ("觸媒實驗室", ("furnace", "gas_bottle"), ("flasks", "flasks", "test_tubes"))],
-    "physics": [("普通物理實驗室", ("rolling_board",), ("oscilloscope", "molecule", "globe", "papers")), ("低溫物理實驗室", ("magnet", "vacuum_chamber"), ("oscilloscope", "laptop")), ("表面物理實驗室", ("vacuum_chamber", "rack"), ("oscilloscope", "papers")), ("粒子偵測實驗室", ("rack", "optical_table"), ("oscilloscope", "solder"))],
+    "physics": [("普通物理實驗室", ("rolling_board",), ("oscilloscope", "molecule", "globe", "papers")), ("低溫物理實驗室", ("magnet", "vacuum_chamber"), ("oscilloscope", "laptop")), ("表面物理實驗室", ("vacuum_chamber", "rack"), ("oscilloscope", "papers")), ("天文觀測室", ("telescope", "telescope", "rolling_board"), ("globe", "camera", "laptop", "papers")), ("粒子偵測實驗室", ("rack", "optical_table"), ("oscilloscope", "solder"))],
     "people": [("認知心理實驗室", ("partition", "partition"), ("laptop", "headphones", "papers")), ("語言學實驗室", ("console",), ("headphones", "laptop", "papers")), ("考古標本室", ("skeleton", "gondola"), ("carton", "globe", "papers")), ("運動科學實驗室", ("treadmill", "bike"), ("laptop", "papers"))],
     "code": [("人工智慧實驗室", ("rack", "rack"), ("laptop", "robot_arm", "drink")), ("互動設計實驗室", ("television", "rolling_board"), ("printer3d", "headphones", "laptop")), ("網路系統實驗室", ("rack", "rack"), ("laptop", "solder"))],
 }
@@ -66,6 +66,7 @@ ROOMY: dict[str, tuple] = {
     "laundry": (60, (1e9, ("lounge", "dining", "study")), ("study",)),
 }
 RARE = {"lounge": 14, "cafe": 99, "coffee": 99, "exhibition": 25, "workshop": 16, "dance": 20, "art": 20, "lecture": 14, "kitchen": 30, "laundry": 30, "shower": 12, "dining": 25, "study": 16, "clinic": 12, "admin": 14, "meeting": 10, "storage": 9, "music": 14}  # one of these for so many rooms of a storey, unless the house asks for more
+USUAL = {"dormitory": ("dorm", "study"), "guesthouse": ("guest", "study"), "canteen": ("shop", "club"), "clubs": ("club", "club"), "museum": ("office", "exhibition"), "sports": ("office", "fitness")}  # what the others become, small and large; elsewhere offices and classrooms
 TAUGHT = {"classroom", "lecture", "seminar", "computer", "meeting", "dance", "art"}
 
 # Who lives in a dormitory: what lies on their desk, what stands beside it, what hangs on the wall.
@@ -128,12 +129,12 @@ def _rare(house, level) -> None:
     own, asked = house.spec.get("names", {}), {}
     for kind, times in house.spec["_floors"].get(level.index, ()):
         asked[kind] = asked.get(kind, 0) + times
-    rooms, seen, usual = [r for r in level.rooms if r.group == "room"], {}, {"dormitory": "dorm", "guesthouse": "guest"}.get(house.kind)
+    rooms, seen, usual = [r for r in level.rooms if r.group == "room"], {}, USUAL.get(house.kind)
     for room in rooms:
         seen[room.kind] = seen.get(room.kind, 0) + 1
         if room.kind in RARE and room.kind != house.kind and seen[room.kind] > max(asked.get(room.kind, 0), 1 + len(rooms) // RARE[room.kind]):
             area = room.shape.area
-            room.kind = "storage" if area < 8 else usual if usual and area < 40 else "office" if area < 30 else "seminar" if area < 52 else "classroom"
+            room.kind = "storage" if area < 8 else usual[area >= 40] if usual else "office" if area < 30 else "seminar" if area < 52 else "classroom"
             label = own.get((level.floor, room.kind)) or own.get(room.kind) or ROOMS[room.kind]["name"]
             room.label = label[seen["office"] % len(label)] if isinstance(label, tuple) and "office" in seen else label[0] if isinstance(label, tuple) else label
 
@@ -171,7 +172,8 @@ def name(house, level) -> None:
             field = "chem" if room.kind == "wetlab" and fields[0] not in ("chem", "bio") else fields[(start + level.index + labs) % len(fields)]
             choice = LABS[field]
             k = (start // 7 + level.index * 2 + labs) % len(choice)
-            room.theme, label = f"{field} {k}", choice[k][0]
+            field, k = next(((f, j) for f, themes in LABS.items() for j, theme in enumerate(themes) if theme[0] == room.label), (field, k))  # a house may name what it wants
+            room.theme, label = f"{field} {k}", LABS[field][k][0]
             labs += 1
         elif room.kind == "club":
             k = (start + level.index * 5 + clubs) % len(CLUBS)

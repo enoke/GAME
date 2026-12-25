@@ -213,7 +213,7 @@ func _lay_materials(materials: Array) -> void:
 		terrain.assets.set_texture_asset(i, _texture(pictures[i]))
 	var shader := Shader.new()  # the plugin hands on the bare text, so what it includes has to be put in by hand
 	var code := FileAccess.get_file_as_string("res://shaders/ground.gdshader")
-	for part: String in ["ground_look", "shade", "fallen"]:
+	for part: String in ["ground_look", "shade", "fallen", "sunlight"]:
 		code = code.replace("#include \"%s.gdshaderinc\"" % part, FileAccess.get_file_as_string("res://shaders/%s.gdshaderinc" % part))
 	shader.code = code
 	terrain.material.shader_override = shader
@@ -276,6 +276,8 @@ func _make_backdrop(far: Image, side: int, spacing: float, inner: float, colours
 	material.set_shader_parameter("near_half", inner)
 	material.set_shader_parameter("snow_line", _snow_line(package.info.lat))
 	material.set_shader_parameter("has_colours", colours != null)
+	material.set_shader_parameter("housed", float(package.info.has("skyline")))
+	material.set_shader_parameter("grown", smoothstep(8000.0, 25000.0, package.info.woods.tiles.reduce(func(sum: float, tile: Dictionary) -> float: return sum + tile.count, 0.0)) if package.info.has("woods") else 1.0)
 	if colours != null:
 		material.set_shader_parameter("colours", colours)
 	var cells := (side - 1) / BACKDROP_CHUNKS

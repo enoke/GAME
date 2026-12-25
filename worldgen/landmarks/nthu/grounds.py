@@ -8,6 +8,7 @@ from __future__ import annotations
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
+from ...compose.walks import stepped
 from . import kit as K
 
 TARTAN, COURT_RED, COURT_GREEN, COURT_BLUE = (0.215, 0.052, 0.042), (0.165, 0.028, 0.028), (0.040, 0.112, 0.050), (0.018, 0.036, 0.098)
@@ -192,7 +193,7 @@ def basketball(m: K.Campus) -> None:
     z = _level(m, shape) + 0.05
     K.lid(m, shape, z, "concrete", COURT_RED)
     for x, y in BASKET:
-        play_basketball(Court(m, x, y, BASKET_TURN, z), COURT_GREEN, (0.40, 0.30, 0.30))
+        play_basketball(Court(m, x, y, BASKET_TURN, z), COURT_GREEN, (0.24, 0.165, 0.16))
 
 
 def play_tennis(court: Court, colour) -> None:
@@ -230,8 +231,12 @@ def volleyball(m: K.Campus) -> None:
 def fence(m: K.Campus, shape: Polygon, high: float, gap=None, colour=(0.035, 0.10, 0.06), at=None) -> None:
     """A wire fence on posts. The part near gap is left open. at: height of the ground, if m does not know it."""
     ring = np.asarray(shape.simplify(0.1).exterior.coords)[:, :2]
-    line = np.concatenate([K.along(ring[k:k + 2], 3.0)[:-1] for k in range(len(ring) - 1)] + [ring[-1:]])  # with a post at every corner
-    z = np.asarray((at or m.at)(*line.T), float)
+    fence_along(m, np.concatenate([K.along(ring[k:k + 2], 3.0)[:-1] for k in range(len(ring) - 1)] + [ring[-1:]]), at or m.at, high, gap, colour)  # with a post at every corner
+
+
+def fence_along(m, line: np.ndarray, at, high: float, gap=None, colour=(0.035, 0.10, 0.06)) -> None:
+    """The same along a line, with a post at every point."""
+    z = np.asarray(at(*line.T), float)
     for k in range(len(line) - 1):
         a, b = line[k], line[k + 1]
         if gap and np.hypot(*((a + b) / 2 - gap)) < 2.6:
@@ -268,35 +273,19 @@ def baseball(m: K.Campus) -> None:
 
 
 def flights(m: K.Campus, features: list[dict], campus: Polygon) -> None:
-    """Steps on the many outdoor stairs of the campus, such as those of the dormitories. Feet follow the terrain below them.
-
-    The map gives their course and a few widths. The number of steps follows from the height of the ground.
-    """
+    """Handrails of the many outdoor stairs of the campus, such as those of the dormitories. They stand on the low walls that compose/walks.py lays beside its steps."""
     for f in features:
         if f["type"] != "steps" or f["shape"] != "line" or f["tags"].get("bridge") not in (None, "no") or len(f["points"]) < 2:
             continue
         if not campus.contains(Point(np.mean([p[:2] for p in f["points"]], axis=0))):
             continue
-        width = min(float(f["tags"].get("width", 2.2)), 6.0)
         line = K.along(m.points(f), 0.1)
-        side, z = K.sideways(line) * width / 2, m.at(*line.T)
-        edges = np.maximum(np.maximum(m.at(*(line + side).T), m.at(*(line - side).T)), z)  # steps lie level across a slope
-        cuts = [0]
-        for i in range(1, len(line)):
-            if abs(z[i] - z[cuts[-1]]) >= 0.16 or i - cuts[-1] >= 15:
-                cuts.append(i)
-        cuts = cuts + [len(line) - 1] if cuts[-1] < len(line) - 1 else cuts
-        for i, j in zip(cuts[:-1], cuts[1:]):
-            top = float(max(edges[i], edges[j])) + 0.012
-            low = float(min(z[i], z[j])) - 0.45
-            a, b, c, d = line[i] - side[i], line[j] - side[j], line[j] + side[j], line[i] + side[i]
-            m.quad((*a, top), (*b, top), (*c, top), (*d, top), "stone", (0.31, 0.30, 0.285), solid=False)
-            for p, q in ((a, b), (b, c), (c, d), (d, a)):
-                m.quad((*p, low), (*q, low), (*q, top), (*p, top), "stone", (0.24, 0.235, 0.22), solid=False)
-        if len(line) > 60:
-            rail = line[::8] + side[::8] * 1.03
-            K.tube(m, np.c_[rail, z[::8] + 0.95], 0.028, "painted_metal", K.STEEL)
-            K.posts(m, rail, z[::8], 2.2, 0.05, 0.95, "painted_metal", K.STEEL, sink=0.4)
+        z = m.at(*line.T)
+        if len(line) <= 60 or not stepped(abs(z[-1] - z[0]), len(line) * 0.1):
+            continue
+        rail = (line + K.sideways(line) * (min(float(f["tags"].get("width", 2.2)), 6.0) / 2 + 0.1))[::8]
+        K.tube(m, np.c_[rail, z[::8] + 1.1], 0.028, "painted_metal", K.STEEL)
+        K.posts(m, rail, z[::8], 2.2, 0.05, 1.1, "painted_metal", K.STEEL, sink=0.4)
 
 
 def build(m: K.Campus, features: list[dict], campus: Polygon) -> None:

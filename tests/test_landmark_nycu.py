@@ -95,7 +95,7 @@ def test_library_has_eight_storeys_over_the_map_outline():
 def test_heights_of_the_sports_halls():
     shape = Polygon(rect(0, 0, 59, 48))
     assert 11 < sports.gymnasium(campus(level), shape, level) - GROUND < 15
-    assert 13 < sports.arena(campus(level), shape, level) - GROUND < 17
+    assert 17 < sports.arena(campus(level), shape, level) - GROUND < 20
 
 
 @pytest.mark.parametrize("model", [library.build, sports.gymnasium, sports.arena])
@@ -109,10 +109,10 @@ def test_foundations_reach_below_a_slope(model):
 
 def test_fields_are_level_and_can_be_stepped_on(world):
     sites = grounds.site(world, slope)
-    assert len(sites) == 2 and all(s["fade"] > 0 for s in sites)
+    assert len([s for s in sites if s["fade"] == 8.0]) == 2  # track and courts, the others are the banks below the terraces
     m = Mesh()
     grounds.build(m, world, level)
-    floor = np.concatenate([v for (surface, _, solid), parts in m.groups.items() if solid and surface in ("asphalt", "concrete") for v, n, _ in parts if n[0][2] > 0.9])
+    floor = np.concatenate([v for (surface, _, solid), parts in m.groups.items() if solid and surface == "asphalt" for v, n, _ in parts if n[0][2] > 0.9])  # the terraces are of concrete
     assert floor[:, 2].max() < GROUND + 0.4
 
 
@@ -136,7 +136,9 @@ def test_name_wall_stands_in_the_ground_and_carries_letters():
     m = Mesh()
     gates.name_wall(m, [(0, 0), (8, 1), (16, 0)], slope, 1.9)
     low, high = m.bounds()
-    assert low[2] < slope(0, 0) and high[2] == pytest.approx(slope(16, 0) + 1.9)
+    assert low[2] < slope(0, 0) and high[2] == pytest.approx(slope(8, 0) + 1.9)  # its top is level, while the lane climbs beside it
+    gates.name_wall(steep := Mesh(), [(0, 0), (8, 1), (16, 0)], lambda x, y: slope(6 * np.asarray(x, float), y), 1.9)
+    assert steep.bounds()[1][2] == pytest.approx(slope(96, 0) + 0.6)
     assert any(surface == "painted_metal" and not solid for surface, _, solid in m.groups)
 
 
@@ -151,7 +153,7 @@ def test_infield_lies_on_the_grass():
 
 def test_courts_lie_on_a_hard_floor_added_once(world):
     floors = [f for f in world if f["tags"].get(grounds.FLOOR, nycu.NAME) != nycu.NAME]  # without those under the houses
-    assert {f["tags"][grounds.FLOOR] for f in floors} == {"籃球場A  &  排球場"}  # walks.py lays the track
+    assert {f["tags"][grounds.FLOOR] for f in floors} == {"籃球場A  &  排球場", "操場"}  # walks.py lays the track, stadium.py what stands around it
     nycu.amend(world)
     assert sum(f["tags"].get(grounds.FLOOR) == "籃球場A  &  排球場" for f in world) == 1
     m = Mesh()

@@ -10,7 +10,7 @@ const MERGE := 1.6  ## metres within which bright areas are one lamp
 
 var ground := Callable()  ## height of the land, from x and z
 var _known := {}  ## node -> places in the world
-var _lights: Array[OmniLight3D] = []
+var _lights: Array[SpotLight3D] = []
 var _dark := 0.0
 var _chosen_at := Vector3.INF
 
@@ -65,9 +65,12 @@ func follow(spot: Vector3) -> void:
 		near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for i in mini(near.size(), MANY):
 		if i == _lights.size():
-			var light := OmniLight3D.new()
+			var light := SpotLight3D.new()  # downwards, or the wall behind it would burn out
 			light.light_color = Color(1.0, 0.80, 0.56)
-			light.omni_attenuation = 1.2
+			light.rotation.x = -PI / 2.0
+			light.spot_angle = 78.0
+			light.spot_angle_attenuation = 0.7
+			light.spot_attenuation = 0.9
 			light.light_cull_mask = ~Daylight.ROOMS  # it has no shadow and would shine through the walls
 			light.distance_fade_enabled = true
 			add_child(light)
@@ -76,8 +79,8 @@ func follow(spot: Vector3) -> void:
 		var high := clampf(place.y - ground.call(place.x, place.z), 0.5, 8.0)
 		# A lamp is made for the ground below it. Small ones beside a path reach three metres, one on a mast thirty.
 		_lights[i].position = place
-		_lights[i].omni_range = 3.0 + 3.5 * high
-		_lights[i].light_energy = _dark * 0.75 * pow(high, 1.2) * minf(sqrt(near[i][2] / 0.08), 1.5)
+		_lights[i].spot_range = 3.0 + 3.5 * high
+		_lights[i].light_energy = _dark * 0.5 * pow(high, 0.9) * minf(sqrt(near[i][2] / 0.08), 1.5)
 	# The farthest have faded away before others take their place, so none is seen to go on or off.
 	var reach: float = maxf((near[MANY][0] if near.size() > MANY else RANGE) - STEP, 12.0)
 	for i in _lights.size():

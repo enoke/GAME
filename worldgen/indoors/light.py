@@ -6,6 +6,9 @@ daylight comes (east and north, 0.5 is nowhere), blue how much a sunbeam through
 alpha how high the furniture is that throws the shade. A sky or a lamp is a patch of light; what a place gets follows from
 the angle under which it sees the patch. Walls stop it, because every room is reckoned alone; what is bright on one side of
 an open passage shines through it like a weaker window.
+
+A storey with halls that reach through several floors has a third part: red is the daylight just below their ceiling, green how
+high the middle of their windows lies and blue how high they are. The shader goes from the floor to it with the height.
 """
 
 from __future__ import annotations
@@ -22,14 +25,20 @@ BOUNCE = 0.55  # share of the light that walls, floor and ceiling give back
 WHITE = 0.6  # daylight that fills the red channel, as a share of the light under the open sky
 EDGE = 0.30  # how much darker a floor is right beside a wall
 TALLEST = 3.0  # height of a cover that fills the alpha of the lower half
+HALL = 4.4  # a room higher than this gets the third part
+ROOF = 0.45  # share of the sky's light that comes through a roof of glass with louvres
+HIGHEST = (12.0, 25.0)  # heights of windows and of halls that fill green and blue of the third part
 
 
-def _daylight(p: np.ndarray, glass: list, area: float, high: float) -> np.ndarray:
+def _daylight(p: np.ndarray, glass: list, area: float, high: float, level: float | None = None) -> np.ndarray:
     """Share of the sky's light that places get through windows (two ends, from and to a height above the floor, brightness beside the sky),
-    and the same as an arrow towards the windows: from many sides it cancels out."""
+    and the same as an arrow towards the windows: from many sides it cancels out. level: height of the places in a hall, whose windows
+    may lie far above them."""
     if not glass:
         return np.zeros((len(p), 3))
-    spots, normals, size = [], [], []
+    if level is not None:  # high windows in pieces, each with its own height
+        glass = [(a, b, z0 + (z1 - z0) * i / n, z0 + (z1 - z0) * (i + 1) / n, bright) for a, b, z0, z1, bright in glass for n in [max(1, round((z1 - z0) / 2.5))] for i in range(n)]
+    spots, normals, size, rise = [], [], [], []
     for a, b, z0, z1, bright in glass:
         long = float(np.hypot(*(b - a)))
         k = max(1, round(long / 1.1))
@@ -37,17 +46,30 @@ def _daylight(p: np.ndarray, glass: list, area: float, high: float) -> np.ndarra
         spots.append(a + u * ((np.arange(k) + 0.5) / k * long)[:, None])
         normals.append(np.broadcast_to((-u[1], u[0]), (k, 2)))
         size.append(np.full(k, long / k * (z1 - z0) * bright))
-    spots, normals, size = np.concatenate(spots), np.concatenate(normals), np.concatenate(size)
+        rise.append(np.full(k, 0.7 if level is None else max(((z0 + z1) / 2 - level) ** 2, 0.7)))  # most windows lie about a metre above the places that count
+    spots, normals, size, rise = (np.concatenate(v) for v in (spots, normals, size, rise))
     total = np.zeros((len(p), 3))
     for start in range(0, len(p), 20000):
         d = p[start:start + 20000, None] - spots[None]
         ahead = np.maximum((d * normals).sum(2), 0.0)
-        away = (d * d).sum(2) + 0.7  # most windows lie about a metre above the places that count
+        away = (d * d).sum(2) + rise
         share = size * (ahead + 0.12) / np.sqrt(away) / (np.pi * away)
         total[start:start + 20000, 0] = share.sum(1)
         total[start:start + 20000, 1:] = -(d * (share / np.sqrt(away))[..., None]).sum(1)
     total[:, 0] += size.sum() / _walls(area, high) * BOUNCE / (1 - BOUNCE) * 0.6
     return total
+
+
+def _from_above(p: np.ndarray, shape, drop: float) -> np.ndarray:
+    """Share of the sky's light that places get through a roof of glass, drop metres above them."""
+    x0, y0, x1, y1 = shape.bounds
+    size = max(1.0, np.sqrt((x1 - x0) * (y1 - y0) / 900))
+    spots = np.stack(np.meshgrid(np.arange(x0 + size / 2, x1, size), np.arange(y0 + size / 2, y1, size)), -1).reshape(-1, 2)
+    spots, total = spots[contains_xy(shape, spots[:, 0], spots[:, 1])], np.zeros(len(p))
+    for start in range(0, len(p), 20000):
+        away = ((p[start:start + 20000, None] - spots[None]) ** 2).sum(2) + drop * drop
+        total[start:start + 20000] = (drop * drop / (np.pi * away * away)).sum(1) * size * size
+    return ROOF * total
 
 
 def _passages(storey) -> list[tuple]:
@@ -103,7 +125,7 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
     x0, y0, x1, y1 = storey.level.shape.buffer(0.4).bounds
     nx, ny = int(np.ceil((x1 - x0) / CELL)), int(np.ceil((y1 - y0) / CELL))
     xs, ys = x0 + (np.arange(nx) + 0.5) * CELL, y1 - (np.arange(ny) + 0.5) * CELL
-    day, lamp, shade, gleam, east, north, beam, tall = (np.zeros((ny, nx)) for _ in range(8))
+    day, lamp, shade, gleam, east, north, beam, tall, above, middle, hall = (np.zeros((ny, nx)) for _ in range(11))
     known = np.zeros((ny, nx), bool)
     lamps = np.array([(v[0], v[1]) for v in storey.lamps]).reshape(-1, 2)
     ways, places = _passages(storey), {}
@@ -135,8 +157,16 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
         near = distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1][inside] * CELL
         corner = 1 - EDGE * np.exp(-np.maximum(near - 0.1, 0) / 0.32)
         high = max(high, 2.0)
-        sky = _daylight(p, glass, inner.area, high)
+        sky = _daylight(p, glass, inner.area, high, 0.8 if high > HALL else None)
+        open_roof = high > HALL and storey.look(room).get("ceiling") == "louvres"
+        if open_roof:
+            sky[:, 0] += _from_above(p, shape, high - 0.8)
         day[at][inside] = spread(sky[:, 0]) * corner
+        if high > HALL:
+            above[at][inside] = spread(_daylight(p, glass, inner.area, high, high - 1.0)[:, 0] + (ROOF * 0.8 if open_roof else 0.0))
+            size = [np.hypot(*(b - a)) * (z1 - z0) * bright for a, b, z0, z1, bright in glass]
+            middle[at][inside] = sum(v * (z0 + z1) / 2 for v, (_, _, z0, z1, _) in zip(size, glass)) / sum(size) if size else 0.0
+            hall[at][inside] = high
         places[k] = at, inside, spread, p, sky, corner, inner.area, high
         beam[at][inside] = sum(np.hypot(*(b - a)) * (z1 - z0) * bright for a, b, z0, z1, bright in glass) / _walls(inner.area, high) * BOUNCE / (1 - BOUNCE)
         lamp[at][inside] = spread(_lamplight(p, mine, high)) * corner
@@ -182,11 +212,13 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
     if not known.all() and known.any():  # what lies between rooms takes after its neighbour
         away, (rows, columns) = distance_transform_edt(~known, return_indices=True)
         near = away < 4
-        day, lamp, east, north, beam = (np.where(near, layer[rows, columns], 0) for layer in (day, lamp, east, north, beam))
+        day, lamp, east, north, beam, above, middle, hall = (np.where(near, layer[rows, columns], 0) for layer in (day, lamp, east, north, beam, above, middle, hall))
     file = io.BytesIO()
     picture = np.stack([np.sqrt(np.clip(day / WHITE, 0, 1)), np.clip(lamp / 2, 0, 1), np.clip(shade, 0, 1), np.clip(gaussian_filter(gleam, 0.6) * 1.2, 0, 1)], -1)
     ways = np.stack([np.clip(east * 0.5 + 0.5, 0, 1), np.clip(north * 0.5 + 0.5, 0, 1), np.clip(beam * 4, 0, 1), np.clip(tall / TALLEST, 0, 1)], -1)
     # As few shades as the eye allows, because they pack well.
-    halves = [np.round(half * steps) * (255 // steps) for half, steps in ((picture, np.array([85, 85, 15, 5])), (ways, np.array([51, 51, 51, 15])))]
-    Image.fromarray(np.concatenate(halves).astype("u1")).save(file, "WEBP", lossless=True, quality=70, method=4, exact=True)
+    parts = [(picture, np.array([85, 85, 15, 5])), (ways, np.array([51, 51, 51, 15]))]
+    if hall.any():
+        parts.append((np.stack([np.sqrt(np.clip(above / WHITE, 0, 1)), np.clip(middle / HIGHEST[0], 0, 1), np.clip(hall / HIGHEST[1], 0, 1), np.ones_like(hall)], -1), np.array([85, 51, 51, 1])))
+    Image.fromarray(np.concatenate([np.round(part * steps) * (255 // steps) for part, steps in parts]).astype("u1")).save(file, "WEBP", lossless=True, quality=70, method=4, exact=True)
     return file.getvalue(), [round(float(v), 3) for v in (x0, -y1, nx * CELL, ny * CELL)]

@@ -98,3 +98,13 @@ def test_combing_keeps_the_height_of_a_summit():
     cone = coarse((3950 - 0.9 * np.hypot(X - 30, Y + 20)).astype(np.float32))
     combed = terrain.comb(cone, GRID, 20.0)
     assert abs(combed.max() - cone.max()) < 0.5
+
+
+def test_a_road_on_a_slope_is_level_up_to_its_kerb_and_so_is_the_pavement():
+    slope = (GRID.x()[None, :] * 0.35 + np.zeros((GRID.size, 1))).astype(np.float32)
+    along = np.arange(-200.0, 201.0, 10.0)
+    way = lambda kind, x: {"kind": "highway", "type": kind, "shape": "line", "points": [[x, float(y)] for y in along], "tags": {"highway": kind}}
+    laid = terrain.lay_paths(slope, GRID, [way("secondary", 0.0), way("footway", 6.0), way("footway", 30.0)])
+    across = terrain.sample(laid, GRID, np.array([-3.0, 0.0, 3.0, 5.0, 6.0]), np.zeros(5))
+    assert np.ptp(across) < 0.15
+    assert abs(terrain.sample(laid, GRID, np.array([30.0]), np.zeros(1))[0] - 30 * 0.35) < 0.3  # a path further up stays there

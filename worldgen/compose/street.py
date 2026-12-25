@@ -367,6 +367,16 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
     level = lambda p: sample(height, grid, p[:, 0], p[:, 1])
     here = lambda p: (p >= -limit).all(1) & (p < limit).all(1)
 
+    def parked(q, facing):
+        """Cars of all kinds, those left out that would touch a wall."""
+        clear = here(q) & ~look(walled, q)
+        q, facing = q[clear], facing[clear]
+        sort, paint = dice.random(len(q)), PAINTS[dice.integers(0, len(PAINTS), len(q))]
+        for name, low, high, tint in (("truck", 0, 0.10, np.array([0.035, 0.12, 0.33])), ("van", 0.10, 0.26, None), ("hatch", 0.26, 0.46, None), ("suv", 0.46, 0.70, None), ("car", 0.70, 0.95, None), ("car", 0.95, 1.0, TAXI)):
+            chosen = (sort >= low) & (sort < high)
+            if chosen.any():
+                found[name].append(_matrix(*q[chosen].T, level(q[chosen]) + 0.05, facing[chosen], paint[chosen] if tint is None else tint))
+
     def spots(road, step: float, first: float = 0.0):
         """Points every step metres along a road: index of the row before, place, direction, metres to the next junction."""
         at = np.arange(first, road["run"][-1] - 1.0, step)
@@ -440,6 +450,13 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                     q = q[here(q) & ~look(walled, q)]
                     turn = dice.uniform(0, 2 * np.pi, len(q))
                     found["cone"].append(_matrix(*q.T, level(q) + 0.05, np.column_stack([np.cos(turn), np.sin(turn)]), (1, 1, 1)))
+        if road["stand"].any() and (made := spots(road, 6.2, 4.0)):  # the bays that the shader paints on the roads of a campus
+            p, way, away = made
+            left = np.column_stack([-way[:, 1], way[:, 0]])
+            row = np.searchsorted(road["run"], np.arange(len(p)) * 6.2 + 4.0)
+            for side, hand in ((0, 1.0), (1, -1.0)):
+                i = np.nonzero(road["stand"][row - 1, side] & road["stand"][np.minimum(row, len(road["run"]) - 1), side] & (dice.random(len(p)) < 0.72))[0]
+                parked(p[i] + left[i] * hand * (width / 2 - 1.12) + dice.normal(0, 0.07, (len(i), 2)), way[i] * -hand)
         town = float(look(urban, road["line"][len(road["line"]) // 2][None])[0])
         if town < 0.25 or kind in ("track", "trunk"):
             continue
@@ -474,15 +491,7 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 ok = here(q) & (dice.random(len(p)) < (0.34 if width < 9 else 0.14)) & (away > 9) & ~look(walled, q)
                 i = np.nonzero(ok)[0]
                 facing = way[i] * -hand
-                q = q[i] + dice.normal(0, 0.10, (len(i), 2))
-                clear = ~look(walled, q)
-                q, facing, i = q[clear], facing[clear], i[clear]
-                sort = dice.random(len(i))
-                paint = PAINTS[dice.integers(0, len(PAINTS), len(i))]
-                for name, low, high, tint in (("truck", 0, 0.10, np.array([0.035, 0.12, 0.33])), ("van", 0.10, 0.26, None), ("hatch", 0.26, 0.46, None), ("suv", 0.46, 0.70, None), ("car", 0.70, 0.95, None), ("car", 0.95, 1.0, TAXI)):
-                    chosen = (sort >= low) & (sort < high)
-                    if chosen.any():
-                        found[name].append(_matrix(*q[chosen].T, level(q[chosen]) + 0.05, facing[chosen], paint[chosen] if tint is None else tint))
+                parked(q[i] + dice.normal(0, 0.10, (len(i), 2)), facing)
         # Traffic lights where two larger streets meet.
         if kind in ("primary", "secondary", "trunk") and width >= 9:
             for end in road["crossings"]:

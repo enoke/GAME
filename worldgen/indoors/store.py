@@ -22,7 +22,8 @@ from .furnish import furnish, style_of
 from .house import House, whole
 from .light import chart
 from .pieces import PIECES
-from .plan import _seed, lay_out
+from .plan import _seed, lay_out, storeys
+from .programme import ROOMS
 
 OWN = {"dorm", "graduate", "office", "club", "lab", "circuits", "code_lab", "wetlab", "studio", "meeting", "lounge", "classroom", "seminar"}  # people make themselves at home there, so equal storeys are furnished in three ways
 LEAVES = ("plain", "steel", "wood", "glazed", "lift")
@@ -128,6 +129,7 @@ def _raise(house: House, path: Path, made: str) -> dict:
             for name, values in (_sheet(storey.sheet.arrays()) | _solid(np.asarray(storey.sheet.solid))).items():
                 sections[f"p{k}.{name}"] = values
             sections[f"p{k}.leaves"] = np.array([(x, y, a, w, side, LEAVES.index(kind)) for x, y, a, w, side, kind in storey.leaves], "<f4").reshape(-1, 6)
+            sections[f"p{k}.glass"] = np.array([(x0, z0, -y0, x1, z1, -y1) for x0, y0, z0, x1, y1, z1 in storey.clear], "<f4").reshape(-1, 6)
             sections[f"p{k}.lamps"] = np.array([(x, z, -y) for x, y, z, *_ in storey.lamps], "<f4").reshape(-1, 3)
             counts, sections[f"p{k}.pieces"] = _pieces(items)
             sections[f"p{k}.light"], where = chart(storey, items, PIECES)
@@ -158,15 +160,16 @@ def _raise(house: House, path: Path, made: str) -> dict:
     about = {"kind": "indoors", "name": house.name, "made": made, "levels": storeys, "plans": plans, "lifts": _lifts(house), "tour": tour}
     files.write(path, sections, about)
     return {"key": house.key, "name": house.name, "use": house.kind, "z": round(z0, 3), "turn": round(house.turn, 5), "box": box, "high": round(house.levels[-1].z + house.levels[-1].high - z0, 2), "storeys": sum(not lv.roof for lv in house.levels), "rooms": rooms, **_head(house), **_halls(house),
-            "area": round(sum(lv.shape.area for lv in house.levels)), "doors": doors, "lost": lost, "bytes": path.stat().st_size, "outline": [[round(float(v), 1) for v in p] for p in outline.simplify(0.3).exterior.coords]}
+            "area": round(sum(lv.shape.area for lv in house.levels)), "doors": doors, "lost": lost, "grouped": sorted(house.spec.get("_grouped", ())), "bytes": path.stat().st_size, "outline": [[round(float(v), 1) for v in p] for p in outline.simplify(0.3).exterior.coords]}
 
 
 def _lid(house: House, level) -> list:
     """What lies between a ceiling and the floor above. Nobody sees it, but without it the sun shines down through the hollow walls."""
     through = [r.shape.buffer(0.1) for r in level.rooms if r.tall > 1 or r.shaft is not None and r.shaft.kind == "stairs" and r.shaft.high > level.index]
     for i, hall in enumerate(level.halls):
-        _, tall, low = house.spec["_halls"][(level.index, i)]
-        if low + tall - 1 > level.index:
+        kind, tall, low = house.spec["_halls"][(level.index, i)]
+        glazed = {**ROOMS[kind], **house.spec["_looks"].get(kind, {})}.get("ceiling") == "louvres"  # the sun falls in through its roof
+        if glazed or low + tall - 1 > level.index:
             through.append(hall)
     return whole(level.shape.difference(union_all(through)) if through else level.shape, 0.5)
 
@@ -210,6 +213,12 @@ def _signed(level) -> list:
     return [level.rooms[w.rooms[1]] for w in level.ways if w.style == "lift" or w.style in ("leaf", "double") and w.rooms[1] >= 0 and level.rooms[w.rooms[1]].group in ("room", "hall", "toilet")]
 
 
+def _air(house: House, level) -> bool:
+    """Whether what looks like a storey from outside is the upper part of a hall, as in a theatre."""
+    halls = [r.shape for lv in house.levels for r in lv.rooms if r.group == "hall" and lv.index + r.tall > level.index]
+    return bool(halls) and level.shape.intersection(union_all(halls)).area > 0.4 * level.shape.area
+
+
 def _tour(house: House) -> tuple[list, list]:
     """A walk for the test in the game: through the door, into a room, and up to a room on the highest storey. Also the rooms that nobody can reach."""
     levels = {lv.index: lv for lv in house.levels}
@@ -249,6 +258,9 @@ def _tour(house: House) -> tuple[list, list]:
                 if room.group == "room" and room.shape.area < 60:
                     closed.append((levels[k], i))
     lost += [f"{lv.floor}F: no way up" for lv in house.levels if lv.index not in starts]
+    lost += [f"{lv.floor}F: a stair without a way in" for lv in house.levels for s in stairs if s.low <= lv.index <= s.high and not any(r.shaft is s for r in lv.rooms)]
+    inside = {lv.index: lv.floor for lv in house.levels}
+    lost += [f"{lv.index - min(inside) + 1}F: seen from outside, but no stair fits" for lv in storeys(house) if lv.index > min(inside) and lv.index not in inside and not _air(house, lv)]
 
     spot, z = place - inward * 2.2, levels[first].z - z0
     way = [[*spot, z]]

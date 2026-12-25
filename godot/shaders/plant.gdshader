@@ -23,6 +23,7 @@ varying flat vec3 tint;
 varying flat float crowd;  // 0 for a tree that stands alone, 1 deep in a wood
 varying float rise;  // height above the foot
 varying float level;  // the same against the height of the tree
+varying flat float perch;  // the same for a whole twig: all triangles of a card begin at one corner
 varying flat float tall;
 
 float speckle(vec2 p) {
@@ -51,6 +52,7 @@ void vertex() {
 	crowd = floor(INSTANCE_CUSTOM.a) / 31.0;
 	tall = max(fract(INSTANCE_CUSTOM.a) * 64.0, 0.5);
 	level = rise / tall;
+	perch = level;
 	if (max(gone.x, gone.y) > 0.999) {
 		VERTEX = vec3(0.0, -1e4, 0.0);
 	} else {
@@ -103,11 +105,12 @@ void fragment() {
 			if (noise(UV * 13.0 + COLOR.gb * 200.0) < 0.3) {  // small spots of light between the leaves
 				discard;
 			}
-		} else if (abs(dot(normalize(cross(across, down)), VIEW)) < 0.10 + 0.36 * hash(vec2(small > 0.5 ? dice : COLOR.b, layer))) {
-			discard;  // a picture seen from its edge would be a blade and not a twig. Close up it goes as a whole, or its leaves would have square holes
+		} else if (abs(dot(normalize(cross(across, down)), VIEW)) < 0.20 + 0.34 * (small > 0.5 ? noise(UV * 7.0 + COLOR.b * 200.0) : hash(vec2(COLOR.b, layer)))) {
+			discard;  // a picture seen from its edge would be a blade and not a twig. It goes in handfuls of leaves and close up as a whole: single dots would hang in the air like dust
 		}
-		// In a wood the lower branches die for want of light, so one looks far between the trunks.
-		if (level + 0.22 * dice < 0.62 * crowd && tall > 7.0) {
+		// In a wood the lower branches die for want of light, so one looks far between the trunks. Twigs die as a whole: thinned leaf by leaf
+		// they would hang in the air like dust.
+		if (perch + 0.22 * hash(vec2(COLOR.b, layer)) < 0.62 * crowd && tall > 7.0) {
 			discard;
 		}
 		float need = mix(0.45, 0.12 + 0.76 * dice, smoothstep(0.6, 2.4, small));
@@ -156,7 +159,7 @@ void fragment() {
 		EMISSION = wood * open_light * (vec3(0.02, 0.022, 0.016) + vec3(1.05, 1.0, 0.75) * ground_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, (INV_VIEW_MATRIX * vec4(crown, 0.0)).xyz));
 	}
 	if (leafy) {  // Leaves around throw light into every shadow, and the sky sends some through a leaf from behind. Seen from below, that is most of its light.
-		EMISSION = ALBEDO * open_light * vec3(0.055, 0.070, 0.030) * mix(1.0, 0.45, crowd);
+		EMISSION = ALBEDO * open_light * vec3(0.028, 0.035, 0.018) * mix(1.0, 0.45, crowd);
 		EMISSION += ALBEDO * BACKLIGHT * skylight * seen * (0.3 - 0.3 * (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y);
 	}
 	AO = seen;

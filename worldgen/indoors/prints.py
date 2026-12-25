@@ -17,9 +17,10 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from . import paintings
 
 UNIT, SIDE = 16, 256
+MARK = (254 / 255) ** 2  # blue of a colour that chooses a cell
 # kind: width and height of a cell in units, and how many there are.
 KINDS = {"chart": (40, 28, 6), "poster": (18, 25, 28), "board": (62, 20, 4), "chalk": (62, 20, 4), "spines": (56, 16, 8), "goods": (56, 16, 4), "art": (20, 16, 13), "cloth": (16, 16, 6),
-         "paper": (11, 15, 24), "cover": (11, 15, 20), "screen": (20, 11, 24), "menu": (40, 10, 6), "sign": (10, 10, 12), "clock": (10, 10, 1), "exit": (16, 7, 3), "keys": (16, 6, 1), "label": (12, 6, 5)}
+         "paper": (11, 15, 15), "tall": (11, 15, 9), "cover": (11, 15, 20), "screen": (20, 11, 16), "words": (20, 11, 8), "menu": (40, 10, 6), "sign": (10, 10, 12), "clock": (10, 10, 1), "exit": (16, 7, 3), "keys": (16, 6, 1), "label": (12, 6, 8)}
 FOLDER = Path(__file__).resolve().parents[2] / "godot" / "assets" / "indoors"
 FONTS = Path("C:/Windows/Fonts")
 
@@ -49,9 +50,9 @@ def cell(kind: str) -> tuple[int, int, int, int]:
 
 
 def one(kind: str, k: int) -> tuple[float, float, float]:
-    """The colour of a place that shows the k-th cell of a kind."""
+    """The colour of a place that shows the k-th cell of a kind. Files hold the root of a colour in 255 steps, so these are squares."""
     (x0, y0), (x, y) = CELLS[kind][0], CELLS[kind][int(k) % len(CELLS[kind])]
-    return (x - x0) % SIDE / SIDE, (y - y0) % SIDE / SIDE, 1.0
+    return ((x - x0) % SIDE / 255) ** 2, ((y - y0) % SIDE / 255) ** 2, MARK
 
 
 # ---------------------------------------------------------------- drawing
@@ -238,7 +239,7 @@ def _writing(k: int, w: int, h: int, turn, chalk: bool) -> Image.Image:
 def _screen(k: int, w: int, h: int, turn) -> Image.Image:
     """What a monitor shows. The last ones are off."""
     dark, light = (30, 32, 38), (244, 245, 247)
-    if k >= 20:
+    if k >= 14:
         return Image.new("RGB", (w, h), (7, 8, 10))
     what = k % 10
     im = Image.new("RGB", (w, h), dark if what in (0, 1, 4, 7) else light)
@@ -659,19 +660,38 @@ def _keys(k: int, w: int, h: int, turn) -> Image.Image:
 
 
 def _label(k: int, w: int, h: int, turn) -> Image.Image:
-    a = [WHITE, WHITE, (252, 220, 90), (232, 236, 240), (244, 240, 226)][k]
+    a = [WHITE, WHITE, (252, 220, 90), (232, 236, 240), (244, 240, 226), WHITE, (252, 220, 90), (214, 236, 204)][k]
     im = Image.new("RGB", (w, h), a)
     d = ImageDraw.Draw(im)
-    d.rectangle((2, 2, w - 3, h - 3), outline=(170, 40, 36) if k < 2 else (60, 60, 64), width=3)
-    _text(d, (w / 2, 10), ["乙醇", "丙酮", "易燃", "樣品", "易碎"][k], _font(38, weight=800), (170, 40, 36) if k < 2 else INK, "mt")
+    d.rectangle((2, 2, w - 3, h - 3), outline=(30, 60, 120) if k < 2 else (60, 60, 64), width=3)
+    title = ["還書箱", "導覽", "易燃", "樣品", "易碎", "投幣式", "注意安全", "檢查合格"][k]
+    _text(d, (w / 2, 10), title, _fit(title, w - 24, 38, "sans", 800), (30, 60, 120) if k < 2 else INK, "mt")
     for i in range(2):
         d.rectangle((14, 60 + i * 14, w - 14 - 30 * i, 64 + i * 14), fill=(110, 110, 112))
     return im
 
 
+# What boards and labels in exhibitions say: general things that are true of any campus and any museum.
+WORDS = [("校園的開始", "一九五〇年代，學校在新竹重新開始。最早的校舍只有幾棟，四周多是樹林與農田。"), ("從前的街屋", "照片裡的騎樓與木窗大多已經改建，街道的寬度和轉角還看得出來。"),
+         ("地圖", "黑點是房屋，細線是道路與水圳。和今天的街道比一比，有哪些沒有改變？"), ("湖邊的下午", "湖水、木橋和樹影，是許多人畫下的第一張校園風景。"),
+         ("水墨、紙本", "墨色有濃淡乾濕，留白的地方是雲，是水，也是距離。"), ("油彩、畫布", "顏料一層一層疊上去，靠近看是筆觸，退後幾步才是風景。"),
+         ("陶與釉", "拉坯、修坯、上釉，最後在窯裡以高溫燒成。同一種釉，每一窯的顏色都不同。"), ("木刻版畫", "先在木板上刻出線條，上墨之後把紙覆在板上，一張一張印出來。")]
+TITLE, BODY = (0.0, 1.0, 0.0, 0.27), (0.0, 1.0, 0.27, 1.0)  # the parts of such a cell
+
+
+def _words(k: int, w: int, h: int, turn) -> Image.Image:
+    im = Image.new("RGB", (w, h), WHITE)
+    d = ImageDraw.Draw(im)
+    title, body = WORDS[k]
+    _text(d, (14, h * 0.135), title, _font(32, weight=800), INK, "lm")
+    for i in range(0, len(body), 13):
+        _text(d, (14, h * 0.27 + 8 + 30 * (i // 13)), body[i:i + 13], _font(22, weight=500), INK)
+    return im
+
+
 def draw() -> Image.Image:
     sheet = Image.new("RGB", (SIDE * UNIT, SIDE * UNIT), (120, 120, 120))
-    make = {"chart": _chart, "poster": _poster, "spines": _spines, "goods": _goods, "art": paintings.draw, "cloth": _cloth, "paper": _paper, "cover": _cover, "screen": _screen, "menu": _menu, "sign": _sign, "clock": _clock, "exit": _exit, "keys": _keys, "label": _label,
+    make = {"chart": _chart, "poster": _poster, "spines": _spines, "goods": _goods, "art": paintings.draw, "tall": paintings.draw_tall, "words": _words, "cloth": _cloth, "paper": _paper, "cover": _cover, "screen": _screen, "menu": _menu, "sign": _sign, "clock": _clock, "exit": _exit, "keys": _keys, "label": _label,
             "board": lambda *a: _writing(*a, chalk=False), "chalk": lambda *a: _writing(*a, chalk=True)}
     for number, (kind, (w, h, _)) in enumerate(KINDS.items()):
         for k, (x, y) in enumerate(CELLS[kind]):

@@ -46,6 +46,16 @@ static func bamboo_line(latitude: float, longitude: float) -> float:
 	return 2350.0 if longitude > 95.0 and longitude < 125.0 and latitude > 20.0 and latitude < 32.0 else 1e9
 
 
+## Where the woods end, and with them the ferns: metres above the sea, as tree_line() in worldgen/compose/planting.py has it.
+static func woods_end(latitude: float, longitude: float) -> float:
+	var warm := 27.0  # mean of the year at the sea
+	for step: Array in [[15.0, 0.45, 25.0], [25.0, 0.70, 35.0], [35.0, 0.45, 45.0], [45.0, 0.40, 55.0], [55.0, 0.375, 63.0]]:
+		warm -= step[1] * (clampf(absf(latitude), step[0], step[2]) - step[0])
+	var taiwan := latitude > 21.5 and latitude < 26.5 and longitude > 119.0 and longitude < 122.4
+	var line := (warm - (2.8 if taiwan else 1.3)) / 0.0055
+	return line if line > 1000.0 else 1e9
+
+
 func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: float, rock_look: Dictionary) -> void:
 	_terrain = terrain
 	var library := PlantLibrary.shared()
@@ -111,6 +121,7 @@ func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: flo
 		layer.material.set_shader_parameter("herbs", herbs)
 		layer.material.set_shader_parameter("side", layer.side)
 		layer.material.set_shader_parameter("bamboo_from", bamboo_line(latitude, longitude))
+		layer.material.set_shader_parameter("ferns_until", woods_end(latitude, longitude))
 	refresh()
 
 
@@ -360,7 +371,11 @@ static func _stones(count: int, around: int, rings: int, faces: int, ledge := fa
 	var round_order: PackedInt32Array = ball.get_mesh_arrays()[Mesh.ARRAY_INDEX]
 	var dice := RandomNumberGenerator.new()
 	dice.seed = 5
-	var shapes: Array[PackedVector3Array] = []
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var numbers := PackedVector2Array()
+	var shapes: Array[PackedVector3Array] = []  # corners of six stones, three for each face
+	var skins: Array[PackedVector3Array] = []  # and which way they look
 	for i in 6:
 		# Cut flat faces into the ball, which makes it look broken instead of worn.
 		var cuts: Array[Plane] = []
@@ -369,29 +384,39 @@ static func _stones(count: int, around: int, rings: int, faces: int, ledge := fa
 				cuts.append(Plane((way + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.12).normalized(), dice.randf_range(0.24, 0.34)))
 		for k in faces:
 			cuts.append(Plane(Vector3(dice.randfn(), dice.randfn(), dice.randfn()).normalized(), dice.randf_range(0.27, 0.42)))
-		var shape := round_points.duplicate()
-		for k in shape.size():
+		var cut_ball := round_points.duplicate()
+		for k in cut_ball.size():
 			for cut in cuts:
-				var over := cut.distance_to(shape[k])
+				var over := cut.distance_to(cut_ball[k])
 				if over > 0.0:
-					shape[k] -= cut.normal * over
-		shapes.append(shape)
-	var points := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var numbers := PackedVector2Array()
-	var order := PackedInt32Array()
-	for stone in count:
-		var shape := shapes[stone % 6]
+					cut_ball[k] -= cut.normal * over * (1.0 if ledge else 0.85)  # water and frost have rounded the faces of loose stones
+		var shape := PackedVector3Array()
+		var corners := {}  # which way all faces at a corner look together
 		for k in range(0, round_order.size(), 3):
-			var a := shape[round_order[k]]
-			var b := shape[round_order[k + 1]]
-			var c := shape[round_order[k + 2]]
+			var a := cut_ball[round_order[k]]
+			var b := cut_ball[round_order[k + 1]]
+			var c := cut_ball[round_order[k + 2]]
 			var normal := (c - a).cross(b - a)
 			if normal.length_squared() < 1e-9 or ledge and maxf(a.z, maxf(b.z, c.z)) < -0.15:
 				continue
 			for corner: Vector3 in [a, b, c]:
-				order.append(points.size())
-				points.append(corner)
-				normals.append(normal.normalized())
-				numbers.append(Vector2(stone, stone % 6))
+				shape.append(corner)
+				var key := corner.snappedf(0.001)
+				corners[key] = corners.get(key, Vector3.ZERO) + normal
+		var skin := PackedVector3Array()
+		for k in shape.size():
+			var first := k - k % 3
+			var normal := (shape[first + 2] - shape[first]).cross(shape[first + 1] - shape[first]).normalized()
+			var corner: Vector3 = corners[shape[k].snappedf(0.001)]
+			skin.append(normal.lerp(corner.normalized(), 0.35 if ledge else 0.75).normalized())  # worn edges, not sharp ones
+		shapes.append(shape)
+		skins.append(skin)
+	for stone in count:
+		points.append_array(shapes[stone % 6])
+		normals.append_array(skins[stone % 6])
+		var number := PackedVector2Array()
+		number.resize(shapes[stone % 6].size())
+		number.fill(Vector2(stone, stone % 6))
+		numbers.append_array(number)
+	var order := PackedInt32Array(range(points.size()))
 	return _pack(points, PackedVector2Array(), numbers, normals, order)

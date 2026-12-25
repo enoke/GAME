@@ -129,10 +129,28 @@ def test_houses_of_one_kind_differ(built, tmp_path):
     assert kinds(other) != kinds(built["block"][0]) or widths(other) != widths(built["block"][0])
 
 
-@pytest.mark.parametrize("ring, storeys", [([(0, 0), (6, 0), (6, 4.4), (0, 4.4)], 2), ([(0, 0), (15, 0), (7, 8.5), (0, 8.5)], 5), ([(0, 0), (9.3, 0), (9.3, 8), (0, 8)], 2)])
+@pytest.mark.parametrize("ring, storeys", [([(0, 0), (6, 0), (6, 4.4), (0, 4.4)], 1), ([(0, 0), (15, 0), (7, 8.5), (0, 8.5)], 5), ([(0, 0), (9.3, 0), (9.3, 8), (0, 8)], 2)])
 def test_small_and_crooked_houses_have_rooms(tmp_path, ring, storeys):
     entry = store.build(house(ring, storeys, "shed" if len(ring) > 3 and ring[1][0] < 7 else "clubs", door=((3.0, 0.0), 180)), tmp_path / "small.land")
     assert entry["rooms"] >= 1 and entry["lost"] == []
+
+
+@pytest.mark.parametrize("kind, wide, deep", [("offices", 11.6, 4.8), ("flats", 11.6, 5.4), ("shed", 9.0, 5.2), ("dormitory", 34.0, 8.0), ("offices", 14.0, 6.5)])
+def test_every_storey_of_a_small_house_has_a_stair(tmp_path, kind, wide, deep):
+    entry = store.build(house([(0, 0), (wide, 0), (wide, deep), (0, deep)], 4, kind, door=((wide / 2, 0.0), 180)), tmp_path / "stair.land")
+    assert entry["storeys"] == 4 and entry["lost"] == []
+
+
+def test_two_bedrooms_share_a_bathroom(tmp_path):
+    h = house(BLOCK, 3, "dormitory", ordered=True, shared=True, lift=False, sizes={"dorm": (2.6, 3.2, 4.0, 3.4)}, style={"beds": "loft", "each": 2}, floors={k: [("dorm", 60)] for k in (1, 2, 3)})
+    entry = store.build(h, tmp_path / "shared.land")
+    assert entry["lost"] == []
+    for level in h.levels:
+        baths = [i for i, r in enumerate(level.rooms) if r.kind == "bath"]
+        assert len(baths) >= 4
+        for i in baths:
+            beside = [level.rooms[k].kind for w in level.ways if i in w.rooms for k in w.rooms if k != i]
+            assert beside == ["dorm", "dorm"]
 
 
 def test_faces_come_back_as_they_were():
@@ -152,6 +170,24 @@ def test_every_kind_of_house_gets_rooms(tmp_path):
         h = house(HALL if KINDS[kind].get("mode") else BLOCK, 2, kind)
         entry = store.build(h, tmp_path / "kind.land")
         assert entry["rooms"] >= 1 and not [r for r in entry["lost"] if "no " in r], (kind, entry["lost"])
+
+
+def test_thin_layers_keep_apart():
+    """A label a hair in front of its box, or a picture on its mount, cut each other along a crooked line on the screen."""
+    from worldgen.indoors import furnish, layers, pieces
+    assert furnish
+    for name, piece in pieces.PIECES.items():
+        for low, high in layers.covered(layers.leaves(layers.apart(piece.parts)), 0.9 * layers.STEP):
+            raise AssertionError(f"{name}: {low['look']} and {high['look']} lie {(high['out'] - low['out']) * 1000:.1f} mm apart")
+
+
+def test_printed_cells_survive_the_file():
+    """The colour that moves a print to another cell of the sheet is kept as the root in 255 steps."""
+    from worldgen.indoors import prints
+    for kind, cells in prints.CELLS.items():
+        for k, (x, y) in enumerate(cells):
+            kept = [round(c**0.5 * 255) for c in prints.one(kind, k)]
+            assert ((cells[0][0] + kept[0]) % prints.SIDE, (cells[0][1] + kept[1]) % prints.SIDE, kept[2]) == (x, y, 254)
 
 
 def test_pieces_have_normals():

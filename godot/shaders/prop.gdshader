@@ -4,6 +4,7 @@ render_mode cull_disabled;
 // INSTANCE_CUSTOM: the paint of this copy.
 #include "res://shaders/wall.gdshaderinc"
 #include "shade.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform float night = 0.0;
 uniform float shine = 0.0;  // strength of what is a lamp, after dark
@@ -52,4 +53,5 @@ void fragment() {
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, vec3(0.0));
 	AO = sky_seen;
 	SPECULAR *= sky_seen;
+	polish = SPECULAR;
 }

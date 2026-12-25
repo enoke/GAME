@@ -4,6 +4,7 @@ shader_type spatial;
 // COLOR: reflectance, and in alpha the kind of surface (see town.py).
 #include "res://shaders/wall.gdshaderinc"
 #include "shade.gdshaderinc"
+#include "sunlight.gdshaderinc"
 
 uniform sampler2D plaster : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D plaster_bump : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -498,4 +499,5 @@ void fragment() {
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, mat3(INV_VIEW_MATRIX) * NORMAL);
 	AO *= sky_seen;
 	SPECULAR *= mix(sky_seen, 1.0, pane);  // what stands around is in the mirror already
+	polish = SPECULAR;
 }

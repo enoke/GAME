@@ -11,7 +11,7 @@ from shapely.prepared import prep
 
 from ...indoors import shell
 from ...mesh import Mesh
-from . import buildings, garden, gate, grounds, lake, north, planting, roofs, rooms, south, stops
+from . import buildings, courts, garden, gate, grounds, lake, north, planting, roofs, rooms, south, stops
 from . import kit as K
 
 NAME = "國立清華大學"
@@ -25,6 +25,7 @@ SOURCES = [
     {"source": "Photographs of the campus from 2005 to 2026, looked at for shapes and colours", "license": "see the file pages", "credit": "Wikimedia Commons", "url": "https://commons.wikimedia.org/wiki/Category:National_Tsing_Hua_University"},
     {"source": "Aerial photograph 2024, looked at for roofs, plazas and the walk around the lake", "license": "government open data", "credit": "內政部國土測繪中心", "url": "https://maps.nlsc.gov.tw/"},
     {"source": "旺宏館: maps of the storeys, uses and pictures of the rooms, read and looked at", "license": "facts only", "credit": "國立清華大學圖書館", "url": "https://www.lib.nthu.edu.tw/library/libtour.html"},
+    {"source": "齋舍介紹: storeys, beds, sizes of the bedrooms, lounges and lifts of the dormitories, read; pictures of 義齋, 清齋 and 鴻齋 looked at", "license": "facts only", "credit": "國立清華大學學生住宿組", "url": "https://sthousing.site.nthu.edu.tw/p/412-1254-3455.php"},
 ]
 OWN = "worldgen:model"
 NEEDS = ("indoors",)
@@ -91,7 +92,8 @@ def amend(features: list[dict]) -> None:
 def site(frame, ground, features) -> list[dict]:
     m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
     _houses(plain, features)
-    return lake.site(m, features) + grounds.sites(m) + garden.sites(m) + K.cuts(plain)
+    courts.lay(plain, features, "nthu")
+    return lake.site(m, features) + grounds.sites(m) + garden.sites(m) + K.cuts(plain, features)
 
 
 def trees(frame, features) -> list[dict]:
@@ -100,6 +102,7 @@ def trees(frame, features) -> list[dict]:
 
 def _houses(m: K.Campus, features: list[dict]) -> None:
     m.learn_ways(features)
+    joined = set()
     for f in features:
         name = f["tags"].get("name", "")
         if f["kind"] != "building" or not replaces(f) or name in GONE or buildings.PLAIN in f["tags"]:
@@ -110,9 +113,13 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
         if special:
             with m.house(label, shape, kind, **own):
                 special(m, shape)
-        elif name in buildings.TABLE:
+        elif name in buildings.TABLE and name not in joined:
+            spec = buildings.TABLE[name]
+            if spec.get("wings"):
+                joined.add(name)
+                shape, spec = buildings.joined([m.shape(q) for q in features if q["kind"] == "building" and q["tags"].get("name") == name and replaces(q)], spec, name)
             with m.house(label, shape, kind, **own):
-                buildings.raise_block(m, shape, buildings.TABLE[name], name)
+                buildings.raise_block(m, shape, spec, name)
     with m.house("王默人周安儀文學館", Polygon(K.circle(-444, 34, 12, 6)), "museum"):
         south.literature(m)
     south.arts_college(m)
@@ -132,6 +139,7 @@ def build(frame, ground, features) -> Mesh:
     grounds.build(m, features, campus)
     if campus is not None:
         stops.build(m, features, campus.contains, m.at, stops.sign, m.campus)
+    shell.clear(m)
     return m
 
 
