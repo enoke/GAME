@@ -1,0 +1,6 @@
+C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\regions\新竹 C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\scenes\新竹
+   18 s       heights of the region ready
+   44 s       151,341 waters, roads and railways
+  158 s       7,471 courses of running water, 4,215 ponds and lakes, 73 waterfalls
+  162 s       6,102 bridges, 618 km
+169 s; 4,365 pipes under roads on 2,054 courses, 85 km of 7417 km

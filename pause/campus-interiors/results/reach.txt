@@ -1,0 +1,28 @@
+第二綜合大樓 f760 24 m; shut in: 39 m2 to walk on
+桌球館 4f80 shut in: 13 m2 to walk on
+信齋A 9333 shut in: 337 m2 to walk on
+高能光電實驗室 8d32 shut in: 29 m2 to walk on
+教職員宿舍 7c77 shut in: 26 m2 to walk on
+BTB+ 48c0 shut in: 31 m2 to walk on
+教職員宿舍 da63 shut in: 326 m2 to walk on
+教職員宿舍 f34f shut in: 74 m2 to walk on
+教職員宿舍 bdc9 shut in: 319 m2 to walk on
+教職員宿舍 816d shut in: 236 m2 to walk on
+教職員宿舍 a6ba shut in: 142 m2 to walk on
+教職員宿舍 8b3e shut in: 225 m2 to walk on
+教職員宿舍 437e shut in: 134 m2 to walk on
+教職員宿舍 8ee7 shut in: 126 m2 to walk on
+倉庫 581b shut in: 6 m2 to walk on
+教職員宿舍 4b80 shut in: 103 m2 to walk on
+教職員宿舍 b4cb shut in: 100 m2 to walk on
+倉庫 a17a shut in: 59 m2 to walk on
+倉庫 851e shut in: 3 m2 to walk on
+倉庫 7fc7 shut in: 9 m2 to walk on
+科學一館 1340 no road on foot; 2797 m2
+工程一館 4a1c shut in: 1603 m2 to walk on
+交誼廳與自習室 8f71 shut in: 558 m2 to walk on
+宿舍附樓 4bfa shut in: 360 m2 to walk on
+宿舍附樓 7c30 shut in: 360 m2 to walk on
+實驗附樓 6d11 shut in: 3 m2 to walk on
+倉庫 8ac7 shut in: 669 m2 to walk on
+316 houses 1059 s; no door reached: ['桌球館 4f80', '信齋A 9333', '高能光電實驗室 8d32', '教職員宿舍 7c77', 'BTB+ 48c0', '教職員宿舍 da63', '教職員宿舍 f34f', '教職員宿舍 bdc9', '教職員宿舍 816d', '教職員宿舍 a6ba', '教職員宿舍 8b3e', '教職員宿舍 437e', '教職員宿舍 8ee7', '倉庫 581b', '教職員宿舍 4b80', '教職員宿舍 b4cb', '倉庫 a17a', '倉庫 851e', '倉庫 7fc7', '科學一館 1340', '工程一館 4a1c', '交誼廳與自習室 8f71', '宿舍附樓 4bfa', '宿舍附樓 7c30', '實驗附樓 6d11', '倉庫 8ac7']

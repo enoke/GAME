@@ -1,0 +1,12 @@
+5 squares, 5 borders of 2.048 km. Median, 95, 99 and 100 %:
+ground   bend at the border 0.016/0.219/0.734/2.125 m, inside 0.016/0.094/0.180/0.578 m; steps above 0.05 m that are not usual there: 35 places, 132 m, largest 1.297 m
+         ground that two squares give for the same place differs by 0.000/0.000/0.000/0.031 m, asked at 2 borders
+look     another material across the border 7.7%, inside 8.2%
+roads    295 edges meet, step 0.000/0.080/0.215/0.324 m, gap 0.000/0.000/0.435/0.937 m; 24 above the limit, 261 edges end without another, 68 at lines 256 m inside
+rivers   9 meet, step 0.000/0.000/0.000/0.000 m; 0 above the limit, 0 end without another
+path     142 m meet, step 0.000/0.176/0.200/0.245 m; 14 m at one side only, 8 steps, 12 ends
+water    0 m meet, step none m; 0 m at one side only, 0 steps, 0 ends
+wet      8 cells of 8 m wet at both sides, 22 at one side only, inside 14
+bridges  15 cross a border, 0 with a step, 0 end there
+houses   305.0 within 10 m of a border, 268 at lines inside; 0 drawn twice; 35 stand in one of the next square, 15 across the lines inside
+340 places in C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\regions\新竹\borders.json

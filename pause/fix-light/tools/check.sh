@@ -1,0 +1,1 @@
+cd /c/Users/enoke/Desktop/Program/GAME; tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path godot --check-only -s C:/Users/enoke/AppData/Local/Temp/claude/s/579422097956/scratchpad/light/variants.gd 2>&1 | tail -5

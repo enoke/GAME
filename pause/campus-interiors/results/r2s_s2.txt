@@ -1,0 +1,9 @@
+waited 135 s
+  ok   scene loads
+load time: 15647 ms, memory 711 MB, at most 859 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  校友體育館 24a6: entered 20 of 20 rooms, stuck 0 times
+  工程四館 8c23: entered 238 of 238 rooms, stuck 0 times
+  ok   walked 3267 m through 2 houses, the highest storey reached on foot in 2, stuck in 0
+RESULT OK

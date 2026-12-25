@@ -1,0 +1,7 @@
+waited 40 s
+  ok   scene loads
+load time: 9145 ms, memory 689 MB, at most 837 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  ok   walked 2969 m through 6 houses, the highest storey reached on foot in 6, stuck in 0
+RESULT OK

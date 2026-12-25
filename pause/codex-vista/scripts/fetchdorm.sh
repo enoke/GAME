@@ -1,0 +1,2 @@
+V=C:/Users/enoke/AppData/Local/Temp/claude/s/579422097956/scratchpad/photo/vista; cd $V/ref/dorm
+for k in "$@"; do mkdir -p $k; for u in $(grep -oiE 'src="https?://[^"]*img/[^"]*\.(jpg|jpeg|png)"' pages/$k.html | sort -u | cut -d'"' -f2); do f=$k/$(basename "$u"); [ -f "$f" ] || { curl -s -m 30 -A "Mozilla/5.0" -o "$f" "$u"; sleep 0.2; }; done; echo $k $(ls $k | wc -l) $(du -sh $k | cut -f1); done

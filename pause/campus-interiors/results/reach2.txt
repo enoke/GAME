@@ -1,0 +1,34 @@
+第二綜合大樓 f760 24 m; shut in: 39 m2 to walk on
+高能光電實驗室 8d32 shut in: 27 m2 to walk on
+捷英文物館 ed92 shut in: 489 m2 to walk on
+教職員宿舍 da63 shut in: 319 m2 to walk on
+教職員宿舍 e1a0 shut in: 81 m2 to walk on
+教職員宿舍 bdc9 shut in: 319 m2 to walk on
+教職員宿舍 816d shut in: 232 m2 to walk on
+教職員宿舍 3031 shut in: 3 m2 to walk on
+教職員宿舍 bf46 shut in: 277 m2 to walk on
+教職員宿舍 b82b shut in: 277 m2 to walk on
+教職員宿舍 a6ba shut in: 140 m2 to walk on
+教職員宿舍 19fb shut in: 467 m2 to walk on
+教職員宿舍 6991 shut in: 467 m2 to walk on
+倉庫 145e shut in: 188 m2 to walk on
+倉庫 6354 shut in: 9 m2 to walk on
+教職員宿舍 b483 shut in: 138 m2 to walk on
+教職員宿舍 be65 shut in: 146 m2 to walk on
+教職員宿舍 437e shut in: 3 m2 to walk on
+倉庫 581b shut in: 3 m2 to walk on
+教職員宿舍 4b80 shut in: 101 m2 to walk on
+教職員宿舍 b4cb shut in: 98 m2 to walk on
+倉庫 a17a shut in: 2 m2 to walk on
+辦公室 367c shut in: 33 m2 to walk on
+倉庫 851e shut in: 3 m2 to walk on
+倉庫 7fc7 shut in: 6 m2 to walk on
+交誼廳與自習室 8f71 shut in: 553 m2 to walk on
+人社三館 103f shut in: 1139 m2 to walk on
+宿舍附樓 4bfa shut in: 242 m2 to walk on
+宿舍附樓 7c30 shut in: 242 m2 to walk on
+實驗附樓 6d11 shut in: 2 m2 to walk on
+倉庫 8ac7 shut in: 644 m2 to walk on
+倉庫 87f9 shut in: 17 m2 to walk on
+倉庫 f9ef shut in: 109 m2 to walk on
+316 houses 824 s; no door reached: ['高能光電實驗室 8d32', '捷英文物館 ed92', '教職員宿舍 da63', '教職員宿舍 e1a0', '教職員宿舍 bdc9', '教職員宿舍 816d', '教職員宿舍 3031', '教職員宿舍 bf46', '教職員宿舍 b82b', '教職員宿舍 a6ba', '教職員宿舍 19fb', '教職員宿舍 6991', '倉庫 145e', '倉庫 6354', '教職員宿舍 b483', '教職員宿舍 be65', '教職員宿舍 437e', '倉庫 581b', '教職員宿舍 4b80', '教職員宿舍 b4cb', '倉庫 a17a', '辦公室 367c', '倉庫 851e', '倉庫 7fc7', '交誼廳與自習室 8f71', '人社三館 103f', '宿舍附樓 4bfa', '宿舍附樓 7c30', '實驗附樓 6d11', '倉庫 8ac7', '倉庫 87f9', '倉庫 f9ef']

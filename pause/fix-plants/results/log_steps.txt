@@ -1,0 +1,18 @@
+2 s 內政部 DTM 20 m 20.0 (2048, 2048)
+10 s raw
+38 s before lay_paths took 5.3 s
+   paths near doors      9207 half metres, 50/95/99 % 0.012 0.103 0.293, largest 0.92, above 15 cm 3.08% (284)
+   roads near doors      6139 half metres, 50/95/99 % 0.010 0.065 0.149, largest 0.92, above 15 cm 0.99% (61)
+   all paths           334462 half metres, 50/95/99 % 0.008 0.069 0.151, largest 0.92, above 15 cm 1.01% (3384)
+   all roads           504149 half metres, 50/95/99 % 0.007 0.041 0.081, largest 1.00, above 15 cm 0.13% (653)
+   main doors 316: ground above the floor 1 m out 0, 5 m out 2; floor above ground 2 m out 5/50/95 % [0.3, 0.3, 1.64], 6 m out [-0.04, 0.3, 1.85]
+99 s now lay_paths took 5.2 s
+   paths near doors      9207 half metres, 50/95/99 % 0.012 0.102 0.293, largest 0.94, above 15 cm 3.07% (283)
+   roads near doors      6169 half metres, 50/95/99 % 0.010 0.065 0.148, largest 0.94, above 15 cm 0.94% (58)
+   all paths           334462 half metres, 50/95/99 % 0.008 0.068 0.149, largest 0.94, above 15 cm 0.98% (3284)
+   all roads           504149 half metres, 50/95/99 % 0.007 0.040 0.081, largest 1.00, above 15 cm 0.13% (631)
+   main doors 316: ground above the floor 1 m out 0, 5 m out 2; floor above ground 2 m out 5/50/95 % [0.3, 0.3, 1.62], 6 m out [-0.04, 0.3, 1.83]
+130 s ground changed: above 1 cm 1.61 %, above 5 cm 0.094 %, largest 0.52 m
+   half metres that are a step now and were none 19 the other way round 141
+   [(433, -841, 0.11, 0.15), (-1478, 288, 0.12, 0.15), (433, -840, 0.12, 0.16), (-167, 938, 0.13, 0.17), (-1477, 289, 0.15, 0.17), (-268, 455, 0.14, 0.16), (-1045, -1147, 0.15, 0.16), (895, -1608, 0.14, 0.15), (226, -662, 0.14, 0.16), (893, -1625, 0.14, 0.15), (314, -224, 0.15, 0.15), (446, 1176, 0.15, 0.15)]
+   doors: change of the floor above the ground, largest 1.49

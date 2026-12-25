@@ -1,0 +1,11 @@
+waited 33 s
+  ok   scene loads
+load time: 8559 ms, memory 689 MB, at most 837 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  體育館: stuck at (-0.0, 27.8) height -0.60 before (0.1, 22.4) height 0.00
+  體育館: stuck at (0.0, 27.9) height 1.41 before (0.0, 28.0) height -0.60
+  實齋交誼廳: stuck at (-2.5, 15.9) height 0.02 before (-2.5, 16.5) height 0.05
+  實齋交誼廳: stuck at (-3.0, 16.2) height 0.02 before (-2.5, 16.5) height 0.05
+  FAIL walked 3003 m through 13 houses, the highest storey reached on foot in 11, stuck in 2
+RESULT 1 FAILED

@@ -1,0 +1,8 @@
+waited 411 s
+  ok   scene loads
+load time: 8786 ms, memory 690 MB, at most 838 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  教職員宿舍: stuck at (-5.9, 1.4) height 0.00 before (-10.3, -0.1) height -0.30
+  FAIL walked 2809 m through 18 houses, the highest storey reached on foot in 17, stuck in 1
+RESULT 1 FAILED

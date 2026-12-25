@@ -1,0 +1,3 @@
+cd /c/Users/enoke/Desktop/Program/GAME
+PY="./.venv/Scripts/python.exe -X utf8 -m worldgen models"
+$PY colosseum --only colosseum; $PY colosseum --only arch_of_constantine; $PY colosseum --only temple_of_venus_and_roma; $PY moscow_kremlin --only kremlin; $PY 東京鐵塔 --only tokyo_tower

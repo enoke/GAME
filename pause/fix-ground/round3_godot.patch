@@ -1,0 +1,251 @@
+--- a/godot/project.godot
++++ b/godot/project.godot
+@@ -30,6 +30,10 @@
+ 
+ [shader_globals]
+ 
++winter={
++"type": "float",
++"value": 0.0
++}
+ viewer={
+ "type": "vec3",
+ "value": Vector3(0, 0, 0)
+--- a/godot/scripts/daylight.gd
++++ b/godot/scripts/daylight.gd
+@@ -384,6 +384,7 @@
+ 	var white := _vector(fill) * 1.2 + open * 0.12
+ 	RenderingServer.global_shader_parameter_set("skylight", white.lerp(Vector3.ONE * white.dot(Vector3(0.21, 0.72, 0.07)), 0.55))  # a camera takes the light of a room for nearly white
+ 	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))
++	RenderingServer.global_shader_parameter_set("winter", 0.5 + 0.5 * cos((month - (1 if latitude >= 0.0 else 7)) / 6.0 * PI))
+ 	if is_inside_tree():
+ 		get_tree().call_group("night", "set_night", dark)
+ 		get_tree().call_group("night", "set_month", posmod(month - (1 if latitude >= 0.0 else 7), 12), absf(latitude))
+--- a/godot/shaders/grass.gdshader
++++ b/godot/shaders/grass.gdshader
+@@ -23,7 +23,8 @@
+ 		return 1.0;
+ 	}
+ 	float sky = sky_share(vec3(spot.x, land_height(round(spot / _vertex_spacing)), spot.y), vec3(0.0));
+-	return 1.0 - land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
++	float bare = land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
++	return 1.0 - 0.95 * land_straw(bare, textureLod(land_fields, land_close(spot), 0.0));
+ }
+ 
+ void vertex() {
+--- a/godot/shaders/ground.gdshader
++++ b/godot/shaders/ground.gdshader
+@@ -269,10 +269,17 @@
+ 	share[litter] += trodden * patches.b * 0.9;
+ 
+ 	float sky_seen = sky_share(v_vertex, vec3(0.0));
+-	float bare = land_bare(patches, fine, sky_seen) * share[lawn];
+-	share[lawn] -= bare * 0.95;
+-	share[soil] += bare * 0.65;
+-	share[litter] += bare * 0.30 * smoothstep(0.75, 0.40, sky_seen);
++	vec4 close = vec4(0.5);
++	float straw = 0.0;
++	if (share[lawn] > 0.0) {
++		close = textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz));
++		float bare = land_bare(patches, fine, sky_seen);
++		straw = land_straw(bare, close);
++		bare *= straw * share[lawn];
++		share[lawn] -= bare * 0.62;
++		share[soil] += bare * 0.42;
++		share[litter] += bare * 0.20 * smoothstep(0.75, 0.40, sky_seen);
++	}
+ 
+ 	int first = 0, second = 0;
+ 	float most = -1.0, next = -1.0, total = 0.0;
+@@ -316,6 +323,7 @@
+ 	}
+ 
+ 	Layer land = material(first, seen, grad_x, grad_y, face, patches.b, patches, foot);
++	float earth = float(first == soil);
+ 	if (next > 0.03 * total) {
+ 		Layer other = material(second, seen, grad_x, grad_y, face, patches.b, patches, foot);
+ 		float sharp = 0.06 + foot * 1.5;
+@@ -323,6 +331,7 @@
+ 		float cover = smoothstep(-sharp, sharp, edge);
+ 		land = over(land, other, cover);
+ 		alive = mix(paint[first].a, paint[second].a, cover);
++		earth = mix(earth, float(second == soil), cover);
+ 	} else {
+ 		alive = paint[first].a;
+ 	}
+@@ -336,12 +345,14 @@
+ 	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
+ 	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
+ 	if (mown > 0.0) {
+-		tuft = mix(tuft, land_even(mood, patches, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
++		tuft = mix(tuft, land_even(mood, patches, fine, close) * (1.0 + 0.06 * swath), mown);
+ 	}
+ 	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
+ 	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
+ 	tuft = mix(tuft, vec3(dot(tuft, vec3(0.3333))), 0.7 * cane);  // a slope of bamboo is all of one plant
++	vec3 dead = STRAW * dot(land.colour.rgb, vec3(0.3333)) / max(dot(paint[first].rgb, vec3(0.3333)), 1e-3) * (0.75 + 0.5 * close.g);
+ 	colour *= mix(vec3(1.0), tuft * land_alpine(spot.y, bamboo_from), alive);
++	colour = mix(colour, dead, straw * smoothstep(0.0, 0.3, alive) * step(0.01, mown));
+ 	if (habit[first].w > 1.5) {  // algae on concrete where the sun hardly comes, at walls and under trees
+ 		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
+ 	}
+@@ -366,7 +377,7 @@
+ 	lean += air_lean * (wall ? 0.9 : alive * mix(0.5, 1.1, steep) * (1.0 - mown));
+ 	lean += vec3(0.56, 0.0, -0.83) * 0.08 * swath;  // the blades lie the way the mower went
+ 	lean += land_steps(spot, up, patches, foot) * alive;
+-	fallen_leaves(colour, lean, spot.xz, grad_x.xz, grad_y.xz, foot, smoothstep(0.15, 0.70, 1.0 - sky_seen) * alive * (0.10 + 0.55 * smoothstep(0.25, 0.75, patches.a * 0.5 + fine.r * 0.5)) * smoothstep(0.85, 0.95, up.y));
++	fallen_leaves(colour, lean, spot.xz, grad_x.xz, grad_y.xz, foot, smoothstep(0.15, 0.70, 1.0 - sky_seen) * max(alive, earth * 0.6) * (0.10 + 0.55 * smoothstep(0.25, 0.75, patches.a * 0.5 + fine.r * 0.5)) * smoothstep(0.85, 0.95, up.y));
+ 	vec3 facing = normalize(up + lean * 0.95);
+ 
+ 	ALBEDO = colour;
+--- a/godot/shaders/turf.gdshader
++++ b/godot/shaders/turf.gdshader
+@@ -31,7 +31,8 @@
+ 		return 1.0;
+ 	}
+ 	float sky = sky_share(vec3(spot.x, land_height(round(spot / _vertex_spacing)), spot.y), vec3(0.0));
+-	return 1.0 - land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
++	float bare = land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
++	return 1.0 - 0.95 * land_straw(bare, textureLod(land_fields, land_close(spot), 0.0));
+ }
+ 
+ // Leaves of dwarf bamboo that all slant to one side, at a place on the card in metres. Returns the number of the leaf there, 0 between the leaves.
+--- a/godot/shaders/walk.gdshader
++++ b/godot/shaders/walk.gdshader
+@@ -1,7 +1,7 @@
+ shader_type spatial;
+ render_mode cull_disabled;
+ // Footpaths, stairs, squares, parking places and sports grounds, see walks.py. UV: metres across and along the pattern.
+-// CUSTOM0: style, two lengths of the pattern (for a strip its width and nothing), a number of its own from 0 to 1.
++// CUSTOM0: style, two lengths of the pattern (for a strip its width and nothing, for the edge of a step -1), a number of its own from 0 to 1.
+ 
+ #include "ground_look.gdshaderinc"
+ #include "shade.gdshaderinc"
+@@ -45,6 +45,13 @@
+ 	return smoothstep(half_width + blur, half_width - blur, abs(x)) * min(1.0, half_width / max(blur, 0.001));
+ }
+ 
++// The same for lines that come back every few metres. blur: metres across the pixel, for each direction by itself, so that
++// lines which run away from the eye stay sharp where those across them have long become one grey.
++vec2 rows(vec2 off, float half_width, float apart, vec2 blur) {
++	vec2 near_ = smoothstep(half_width + blur, half_width - blur, abs(off)) * min(vec2(1.0), half_width / blur);
++	return mix(near_, vec2(min(2.0 * half_width / apart, 1.0)), smoothstep(0.2, 0.5, blur / apart));
++}
++
+ // The outline of a rectangle around the origin, given by half its lengths.
+ float frame(vec2 p, vec2 reach, float line, float blur) {
+ 	vec2 off = abs(p) - reach;
+@@ -114,7 +121,7 @@
+ 	vec3 to_eye = CAMERA_POSITION_WORLD - world;
+ 	face *= dot(face, to_eye) < 0.0 ? -1.0 : 1.0;
+ 	float grain = foot * 0.6 + 0.002;
+-	bool strip = kind.z == 0.0 && kind.y > 0.0 && style < CARS;
++	bool strip = kind.z == 0.0 && kind.y > 0.0 && style < CARS, lip = kind.y < 0.0;
+ 
+ 	float wall = smoothstep(0.75, 0.5, face.y);  // the side of a slab or step
+ 	vec2 flat_ = world.xz + vec2(0.61, 0.79) * world.y * wall;  // so that nothing smears down there
+@@ -124,8 +131,8 @@
+ 	float edge = strip ? max(kind.y * 0.5 - abs(UV.x), border.x - 0.5) : border.x;  // metres to the grass beside
+ 	float sky_seen = sky_share(world, vec3(0.0));
+ 
+-	bool banded = kind.z > 0.5 && style < CARS;
+-	bool grown = style == GRANITE && !strip && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
++	bool banded = kind.z > 0.5 && style < TILED;
++	bool grown = style == GRANITE && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
+ 	int layer = grown || style == TILED ? POURED : style < CARS ? style : style == CARS && fract(kind.x) > 0.3 ? TURFSTONE : TAR;
+ 	vec2 uv = mix(UV, vec2(UV.x + UV.y, world.y), wall) / TILES[layer];
+ 	gx = mix(gx, vec2(gx.x + gx.y, wx.y), wall);
+@@ -141,8 +148,8 @@
+ 	// ---- what it is made of
+ 	vec3 green = mix(vec3(0.060, 0.050, 0.032), vec3(0.060, 0.082, 0.026), smoothstep(0.25, 0.55, fine.r + fine.a * 0.3)) * (0.7 + 0.6 * close.b);
+ 	if (grown) {
+-		vec2 slab = vec2(1.2, 0.8), at = UV / slab;
+-		at.x += 0.5 * mod(floor(at.y), 2.0);
++		vec2 slab = strip ? vec2(kind.y * 0.5, 0.55) : vec2(1.2, 0.8), at = UV / slab;  // two beside each other on a path
++		at.x += strip ? 0.0 : 0.5 * mod(floor(at.y), 2.0);
+ 		vec2 off = (0.5 - abs(fract(at) - 0.5)) * slab;
+ 		float gap = smoothstep(0.030 + grain, 0.030 - grain, min(off.x, off.y) - 0.035 * (close.b - 0.4)) * min(1.0, 0.030 / grain);
+ 		colour = mix(picture * mix(DARK, GREY, 0.25 + 0.35 * hash(floor(at) + seed * 50.0)), green, gap);
+@@ -166,12 +173,24 @@
+ 	} else if (layer == PEBBLES) {
+ 		colour = picture * mix(GREY, SAND, 0.4) * 0.95;
+ 	} else if (style == TILED) {
+-		// Squares have small sandy tiles, paths in parks larger ones, grey and reddish without order.
+-		float side = strip ? 0.4 : 0.3;
+-		vec2 number = floor(UV / side) + seed * 40.0, off = (0.5 - abs(fract(UV / side) - 0.5)) * side;
+-		vec3 tile = strip ? mix(vec3(0.215, 0.208, 0.196), vec3(0.170, 0.142, 0.134), step(0.5, hash(number + 7.0))) : vec3(0.285, 0.238, 0.190);
+-		colour = mix(picture, vec3(1.0), 0.4) * tile * (0.84 + 0.28 * hash(number));
+-		colour *= 1.0 - 0.6 * band(min(off.x, off.y), 0.006, grain);
++		// Squares have small pink or white tiles, paths in parks larger ones, grey and reddish without order.
++		float side = strip ? 0.4 : 0.1875;
++		vec2 number = floor(UV / side) + seed * 40.0, off = (0.5 - abs(fract(UV / side) - 0.5)) * side, blur = 0.6 * (abs(gx) + abs(gy)) + 0.001;
++		float apart = smoothstep(1.0, 0.3, max(blur.x, blur.y) / side);  // whether one tile can be told from the next
++		vec3 tile = strip ? mix(vec3(0.215, 0.208, 0.196), vec3(0.170, 0.142, 0.134), mix(0.5, step(0.5, hash(number + 7.0)), apart)) : seed < 0.5 ? vec3(0.325, 0.315, 0.290) : vec3(0.285, 0.203, 0.144);
++		if (kind.z > 0.5) {  // rows of another colour, three tiles wide, between the fields, every second time two of them, and grey where they meet
++			float half_ = kind.y > 2.0 ? 1.5 * side : side, back = kind.y * 2.0;
++			vec2 at = mod(UV + 0.25 * kind.y, back) - 0.25 * kind.y;
++			vec2 belt = max(rows(at - half_, half_, back, blur), rows(at - kind.y - half_, half_, back, blur));
++			belt = kind.y > 4.0 ? max(belt, rows(at - 5.0 * half_, half_, back, blur)) : belt;
++			vec3 other = int(kind.z) == 1 ? vec3(0.215, 0.092, 0.066) : int(kind.z) == 2 ? vec3(0.125, 0.122, 0.118) : vec3(0.330, 0.318, 0.285);
++			tile = mix(mix(tile, other, max(belt.x, belt.y)), int(kind.z) == 3 ? vec3(0.150, 0.143, 0.134) : other, belt.x * belt.y);
++		}
++		colour = mix(picture, vec3(1.0), 0.4) * tile * mix(1.0, 0.86 + 0.28 * hash(number), apart);
++		vec2 joint = rows(off, strip ? 0.006 : 0.007, side, blur);
++		colour *= 1.0 - (strip ? 0.6 : 0.8) * (joint.x + joint.y - joint.x * joint.y);
++	} else if (lip) {
++		colour = picture * GREY * 1.5;
+ 	} else if (layer == POURED) {
+ 		colour = picture * GREY * (0.92 + 0.16 * seed);
+ 		// A joint every three metres, on squares both ways, and fields that dried in different shades.
+@@ -200,7 +219,7 @@
+ 	if (banded) {  // bands of small stones, red, dark or pale, divide the square before a door into fields
+ 		vec2 off = abs(fract(UV / kind.y + 0.5) - 0.5) * kind.y;
+ 		float belt = smoothstep(0.20 + grain, 0.20 - grain, min(off.x, off.y)) * (1.0 - wall);
+-		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * (style == TILED ? 1.7 : 1.2)};
++		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * 1.2};
+ 		vec4 beds = textureGrad(bumps, at, gx / TILES[PAVERS], gy / TILES[PAVERS]);
+ 		colour = mix(colour, textureGrad(pictures, at, gx / TILES[PAVERS], gy / TILES[PAVERS]).rgb / 0.30 * stones[int(kind.z) - 1], belt);
+ 		lean = mix(lean, (beds.rg * 2.0 - 1.0) * vec2(1.0, -1.0), belt);
+@@ -266,7 +285,7 @@
+ 	colour = mix(colour, vec3(0.046, 0.058, 0.020) * (0.7 + 0.6 * close.b), moss * 0.75);
+ 	colour *= 1.0 - 0.30 * at_wall;
+ 	// Soil and roots creep over the edge.
+-	colour *= 1.0 - 0.35 * wall;  // splashed with earth
++	colour *= 1.0 - (lip ? 0.10 : 0.35) * wall;  // splashed with earth
+ 	float soil = (1.0 - 0.6 * wall) * smoothstep(0.035, -0.02, edge - 0.17 * max(fine.a - 0.38, 0.0) * age - 0.05 * close.b) * (1.0 - 0.7 * sports);
+ 	colour = mix(colour, mix(vec3(0.075, 0.058, 0.038), vec3(0.052, 0.062, 0.022), smoothstep(0.4, 0.7, patches.a)) * (0.6 + 0.8 * close.b), soil);
+ 	// Fallen leaves: whole drifts where the wind leaves them, along the edges and under trees.
+--- a/godot/shaders/ground_look.gdshaderinc
++++ b/godot/shaders/ground_look.gdshaderinc
+@@ -26,6 +26,8 @@
+ 	return vec2(spot.x * 0.6 - spot.y * 0.8, spot.y * 0.6 + spot.x * 0.8) / 3.7;
+ }
+ 
++global uniform float winter;  // 1 in January, 0 in July
++
+ // A lawn is cut everywhere alike, but every step another kind of grass has the upper hand, dark leaves of weeds sit between them,
+ // thin places dry to straw, and every tuft throws a little shade. Patches a few metres wide are thick and dark or short and pale.
+ // Without that it looks like cloth. fine: the fields every nine metres, close: see land_close().
+@@ -34,12 +36,20 @@
+ 	float weeds = smoothstep(0.48, 0.68, fine.g * 0.40 + close.r * 0.35 + fine.a * 0.25);
+ 	float dry = smoothstep(0.52, 0.82, fine.r * 0.45 + close.g * 0.35 + fine.a * 0.20);
+ 	vec3 kind = mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
+-	return grown * mix(vec3(1.0), mood, 0.5) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.68, 1.40, smoothstep(0.10, 0.90, close.a));
++	return grown * mix(vec3(1.0), mood, 0.5) * mix(vec3(1.0), vec3(1.14, 0.97, 0.90), smoothstep(0.6, 1.0, winter)) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.68, 1.40, smoothstep(0.10, 0.90, close.a));
+ }
+ 
+ // Where a lawn wears thin and the soil shows: in the shade of trees and walls, and in spots here and there. sky: see sky_share().
+ float land_bare(vec4 patches, vec4 fine, float sky) {
+-	return max(smoothstep(0.58, 0.16, sky + (fine.r - 0.5) * 0.40) * 0.9, smoothstep(0.60, 0.88, patches.g * 0.5 + fine.a * 0.5) * 0.5);
++	float cold = smoothstep(0.6, 1.0, winter) * smoothstep(0.25, 0.80, patches.g * 0.4 + patches.a * 0.3 + fine.b * 0.3);  // in winter it turns in patches
++	return max(smoothstep(0.76, 0.20, sky + (fine.r - 0.5) * 0.40) * 0.9, max(smoothstep(0.60, 0.88, patches.g * 0.5 + fine.a * 0.5) * 0.5, cold * 0.6));
++}
++
++const vec3 STRAW = vec3(0.112, 0.092, 0.064);  // dead grass
++
++// Grass starves clump by clump. Green islands a hand wide are left between the straw. bare: see land_bare(), close: see land_close(). Returns the share of straw.
++float land_straw(float bare, vec4 close) {
++	return smoothstep(-0.12, 0.12, bare * 1.1 - 0.12 - close.a * 0.7 - close.r * 0.3);
+ }
+ 
+ // The tracks of the mower, 1.2 m wide, there and back, -1 to 1. They fade where the last cut is long ago.

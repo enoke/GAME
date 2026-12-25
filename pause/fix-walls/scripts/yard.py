@@ -1,0 +1,2 @@
+import sys; sys.argv=["x","nycu","139","-280","1"]; exec(open("C:/Users/enoke/AppData/Local/Temp/claude/s/579422097956/scratchpad/walls/around.py",encoding="utf-8").read().split("x,y,r=")[0])
+q=next(q for q in f if q["tags"].get("name")=="科學三館" and q["kind"]=="building"); s=m.shape(q); print([(round(a,1),round(b,1)) for a,b in s.exterior.coords], [[(round(a,1),round(b,1)) for a,b in h.coords] for h in s.interiors])

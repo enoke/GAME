@@ -1,0 +1,1734 @@
+{
+"cut": [
+{
+"km": 15.95,
+"at": [
+2087.5,
+20700.3
+],
+"square": [
+1,
+-11
+],
+"to_next_road": 54.0,
+"next_road": [
+2034.1,
+20692.7
+],
+"leads_on_by": [
+"outside",
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 11.96,
+"at": [
+9535.1,
+13670.0
+],
+"square": [
+4,
+-7
+],
+"to_next_road": 550.8,
+"next_road": [
+9492.1,
+13120.9
+],
+"leads_on_by": [
+"outside",
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 6.32,
+"at": [
+1262.5,
+22164.3
+],
+"square": [
+0,
+-11
+],
+"to_next_road": 717.9,
+"next_road": [
+657.0,
+21778.5
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 5.94,
+"at": [
+-2070.2,
+22872.4
+],
+"square": [
+-2,
+-12
+],
+"to_next_road": 25.1,
+"next_road": [
+-2094.7,
+22877.5
+],
+"leads_on_by": [
+"outside",
+"path",
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 5.79,
+"at": [
+23485.8,
+-16031.6
+],
+"square": [
+11,
+7
+],
+"to_next_road": 5574.6,
+"next_road": [
+19452.6,
+-12183.2
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 5.39,
+"at": [
+-7399.9,
+-20144.1
+],
+"square": [
+-4,
+9
+],
+"to_next_road": 3502.8,
+"next_road": [
+-5193.8,
+-17423.4
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 2.08,
+"at": [
+-2492.4,
+23881.1
+],
+"square": [
+-2,
+-12
+],
+"to_next_road": 162.9,
+"next_road": [
+-2402.2,
+23745.4
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": false
+},
+{
+"km": 2.07,
+"at": [
+-2769.3,
+24314.2
+],
+"square": [
+-2,
+-12
+],
+"to_next_road": 18.8,
+"next_road": [
+-2756.9,
+24300.2
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 1.81,
+"at": [
+4531.0,
+12618.4
+],
+"square": [
+2,
+-7
+],
+"to_next_road": 9.5,
+"next_road": [
+4540.5,
+12619.4
+],
+"leads_on_by": [],
+"on_foot": false
+},
+{
+"km": 1.74,
+"at": [
+19363.4,
+1564.4
+],
+"square": [
+9,
+-1
+],
+"to_next_road": 1145.3,
+"next_road": [
+18797.8,
+568.5
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": false
+},
+{
+"km": 1.51,
+"at": [
+-13780.8,
+30154.8
+],
+"square": [
+-7,
+-15
+],
+"to_next_road": 7.8,
+"next_road": [
+-13776.8,
+30148.1
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 1.49,
+"at": [
+9495.3,
+13111.8
+],
+"square": [
+4,
+-7
+],
+"to_next_road": 6.4,
+"next_road": [
+9489.5,
+13114.8
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 1.44,
+"at": [
+-11736.7,
+-6786.2
+],
+"square": [
+-6,
+3
+],
+"to_next_road": 156.9,
+"next_road": [
+-11604.4,
+-6701.8
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": false
+},
+{
+"km": 1.41,
+"at": [
+5059.9,
+15147.0
+],
+"square": [
+2,
+-8
+],
+"to_next_road": 31.7,
+"next_road": [
+5030.7,
+15134.8
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 1.3,
+"at": [
+-13451.2,
+30693.9
+],
+"square": [
+-7,
+-15
+],
+"to_next_road": 10.8,
+"next_road": [
+-13461.8,
+30696.2
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 1.21,
+"at": [
+5920.7,
+14500.3
+],
+"square": [
+2,
+-8
+],
+"to_next_road": 111.1,
+"next_road": [
+5832.9,
+14432.2
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 1.2,
+"at": [
+-13541.4,
+19207.4
+],
+"square": [
+-7,
+-10
+],
+"to_next_road": 1.3,
+"next_road": [
+-13540.6,
+19206.4
+],
+"leads_on_by": [],
+"on_foot": false
+},
+{
+"km": 1.17,
+"at": [
+-22584.1,
+6161.8
+],
+"square": [
+-12,
+-4
+],
+"to_next_road": 16.4,
+"next_road": [
+-22597.4,
+6171.4
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 1.16,
+"at": [
+-11338.2,
+-8011.8
+],
+"square": [
+-6,
+3
+],
+"to_next_road": 174.8,
+"next_road": [
+-11164.3,
+-8029.3
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 1.12,
+"at": [
+-25992.4,
+4081.9
+],
+"square": [
+-13,
+-2
+],
+"to_next_road": 8.3,
+"next_road": [
+-25997.6,
+4088.5
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.96,
+"at": [
+-9151.0,
+-7951.9
+],
+"square": [
+-5,
+3
+],
+"to_next_road": 763.6,
+"next_road": [
+-9712.2,
+-7434.2
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.94,
+"at": [
+-13898.2,
+18958.3
+],
+"square": [
+-7,
+-10
+],
+"to_next_road": 2.5,
+"next_road": [
+-13900.4,
+18957.3
+],
+"leads_on_by": [],
+"on_foot": false
+},
+{
+"km": 0.88,
+"at": [
+-2380.2,
+24512.3
+],
+"square": [
+-2,
+-12
+],
+"to_next_road": 413.3,
+"next_road": [
+-2715.0,
+24270.1
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.85,
+"at": [
+-3472.8,
+10275.6
+],
+"square": [
+-2,
+-6
+],
+"to_next_road": 15.5,
+"next_road": [
+-3471.2,
+10260.2
+],
+"leads_on_by": [
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 0.77,
+"at": [
+-8855.8,
+10179.1
+],
+"square": [
+-5,
+-5
+],
+"to_next_road": 18.1,
+"next_road": [
+-8872.1,
+10171.1
+],
+"leads_on_by": [
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 0.76,
+"at": [
+-12847.8,
+14988.5
+],
+"square": [
+-7,
+-8
+],
+"to_next_road": 13.4,
+"next_road": [
+-12839.1,
+14998.7
+],
+"leads_on_by": [
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 0.74,
+"at": [
+-8491.6,
+27091.8
+],
+"square": [
+-5,
+-14
+],
+"to_next_road": 23.6,
+"next_road": [
+-8515.2,
+27092.8
+],
+"leads_on_by": [
+"outside",
+"path",
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.73,
+"at": [
+-8128.5,
+8502.5
+],
+"square": [
+-4,
+-5
+],
+"to_next_road": 2.1,
+"next_road": [
+-8128.0,
+8504.5
+],
+"leads_on_by": [
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 0.64,
+"at": [
+-5103.8,
+10007.8
+],
+"square": [
+-3,
+-5
+],
+"to_next_road": 22.8,
+"next_road": [
+-5118.9,
+10025.0
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.58,
+"at": [
+6171.2,
+15404.6
+],
+"square": [
+3,
+-8
+],
+"to_next_road": 66.9,
+"next_road": [
+6124.7,
+15452.8
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.58,
+"at": [
+-8319.6,
+-2286.4
+],
+"square": [
+-5,
+1
+],
+"to_next_road": 128.6,
+"next_road": [
+-8191.0,
+-2288.7
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.57,
+"at": [
+-12280.7,
+7587.4
+],
+"square": [
+-6,
+-4
+],
+"to_next_road": 6.2,
+"next_road": [
+-12275.8,
+7583.7
+],
+"leads_on_by": [],
+"on_foot": false
+},
+{
+"km": 0.56,
+"at": [
+1436.8,
+13281.1
+],
+"square": [
+0,
+-7
+],
+"to_next_road": 23.9,
+"next_road": [
+1422.1,
+13262.3
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.54,
+"at": [
+-1919.4,
+11795.4
+],
+"square": [
+-1,
+-6
+],
+"to_next_road": 34.3,
+"next_road": [
+-1886.0,
+11787.7
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.51,
+"at": [
+4098.6,
+17612.6
+],
+"square": [
+2,
+-9
+],
+"to_next_road": 73.8,
+"next_road": [
+4089.9,
+17686.0
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.5,
+"at": [
+-3455.6,
+3856.4
+],
+"square": [
+-2,
+-2
+],
+"to_next_road": 9.9,
+"next_road": [
+-3459.2,
+3847.2
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.45,
+"at": [
+-10038.5,
+9301.8
+],
+"square": [
+-5,
+-5
+],
+"to_next_road": 3.5,
+"next_road": [
+-10040.5,
+9304.6
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.45,
+"at": [
+-17547.7,
+25554.2
+],
+"square": [
+-9,
+-13
+],
+"to_next_road": 4.5,
+"next_road": [
+-17543.5,
+25552.5
+],
+"leads_on_by": [],
+"on_foot": false
+},
+{
+"km": 0.45,
+"at": [
+6194.7,
+-3040.5
+],
+"square": [
+3,
+1
+],
+"to_next_road": 733.7,
+"next_road": [
+6259.9,
+-2309.7
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.44,
+"at": [
+-14283.7,
+30493.8
+],
+"square": [
+-7,
+-15
+],
+"to_next_road": 79.9,
+"next_road": [
+-14204.4,
+30484.2
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.43,
+"at": [
+-7086.2,
+21728.6
+],
+"square": [
+-4,
+-11
+],
+"to_next_road": 11.4,
+"next_road": [
+-7091.5,
+21738.7
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.42,
+"at": [
+-8195.1,
+8665.6
+],
+"square": [
+-5,
+-5
+],
+"to_next_road": 15.8,
+"next_road": [
+-8201.0,
+8650.9
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.41,
+"at": [
+-8457.1,
+26902.3
+],
+"square": [
+-5,
+-14
+],
+"to_next_road": 48.3,
+"next_road": [
+-8444.6,
+26855.6
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.39,
+"at": [
+-20478.2,
+384.6
+],
+"square": [
+-10,
+-1
+],
+"to_next_road": 35.7,
+"next_road": [
+-20480.4,
+420.3
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.37,
+"at": [
+61.7,
+22306.0
+],
+"square": [
+0,
+-11
+],
+"to_next_road": 91.3,
+"next_road": [
+135.3,
+22360.1
+],
+"leads_on_by": [
+"outside",
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.36,
+"at": [
+-16587.2,
+11720.3
+],
+"square": [
+-9,
+-6
+],
+"to_next_road": 29.7,
+"next_road": [
+-16616.9,
+11720.9
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.3,
+"at": [
+-19280.1,
+21559.2
+],
+"square": [
+-10,
+-11
+],
+"to_next_road": 122.4,
+"next_road": [
+-19308.7,
+21440.2
+],
+"leads_on_by": [
+"path",
+"tunnel"
+],
+"on_foot": true
+},
+{
+"km": 0.3,
+"at": [
+4089.3,
+18236.8
+],
+"square": [
+1,
+-9
+],
+"to_next_road": 135.7,
+"next_road": [
+4035.2,
+18112.3
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.27,
+"at": [
+12359.2,
+4782.2
+],
+"square": [
+6,
+-3
+],
+"to_next_road": 468.1,
+"next_road": [
+12016.0,
+5100.6
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.26,
+"at": [
+-13564.0,
+15556.5
+],
+"square": [
+-7,
+-8
+],
+"to_next_road": 14.4,
+"next_road": [
+-13551.6,
+15549.1
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.25,
+"at": [
+-1997.0,
+22417.4
+],
+"square": [
+-1,
+-11
+],
+"to_next_road": 63.5,
+"next_road": [
+-2045.2,
+22376.1
+],
+"leads_on_by": [
+"outside"
+],
+"on_foot": false
+},
+{
+"km": 0.25,
+"at": [
+10630.8,
+14165.7
+],
+"square": [
+5,
+-7
+],
+"to_next_road": 1545.4,
+"next_road": [
+9492.1,
+13120.9
+],
+"leads_on_by": [
+"outside",
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.24,
+"at": [
+-19111.3,
+2733.2
+],
+"square": [
+-10,
+-2
+],
+"to_next_road": 24.2,
+"next_road": [
+-19120.3,
+2755.8
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.23,
+"at": [
+-12826.2,
+11505.1
+],
+"square": [
+-7,
+-6
+],
+"to_next_road": 29.5,
+"next_road": [
+-12838.2,
+11478.2
+],
+"leads_on_by": [
+"path"
+],
+"on_foot": true
+},
+{
+"km": 0.23,
+"at": [
+-17574.1,
+5810.6
+],
+"square": [
+-9,
+-3
+],
+"to_next_road": 9.1,
+"next_road": [
+-17568.0,
+5804.0
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.22,
+"at": [
+-8183.2,
+27271.8
+],
+"square": [
+-4,
+-14
+],
+"to_next_road": 193.2,
+"next_road": [
+-8173.8,
+27464.8
+],
+"leads_on_by": [
+"outside",
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.21,
+"at": [
+-17329.6,
+6270.6
+],
+"square": [
+-9,
+-4
+],
+"to_next_road": 16.5,
+"next_road": [
+-17325.3,
+6254.6
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.21,
+"at": [
+-17734.0,
+5635.6
+],
+"square": [
+-9,
+-3
+],
+"to_next_road": 17.0,
+"next_road": [
+-17717.1,
+5637.7
+],
+"leads_on_by": [
+"tunnel"
+],
+"on_foot": false
+},
+{
+"km": 0.2,
+"at": [
+-8934.6,
+13222.2
+],
+"square": [
+-5,
+-7
+],
+"to_next_road": 39.7,
+"next_road": [
+-8956.8,
+13255.2
+],
+"leads_on_by": [],
+"on_foot": false
+}
+],
+"squares": [
+{
+"square": [
+-5,
+6
+],
+"km": 0.04,
+"on_foot": false,
+"with_tunnels": false
+},
+{
+"square": [
+-4,
+9
+],
+"km": 1.95,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+-4,
+10
+],
+"km": 3.44,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+-3,
+10
+],
+"km": 0.05,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+2,
+2
+],
+"km": 0.06,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+5,
+-7
+],
+"km": 7.1,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+11,
+7
+],
+"km": 0.48,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+11,
+8
+],
+"km": 2.54,
+"on_foot": true,
+"with_tunnels": true
+},
+{
+"square": [
+12,
+8
+],
+"km": 2.78,
+"on_foot": true,
+"with_tunnels": true
+}
+],
+"without_road": [
+[
+-12,
+-10
+],
+[
+-5,
+7
+],
+[
+-4,
+4
+],
+[
+-4,
+7
+],
+[
+-4,
+8
+],
+[
+-3,
+9
+],
+[
+0,
+5
+],
+[
+0,
+7
+],
+[
+0,
+8
+],
+[
+0,
+9
+],
+[
+1,
+3
+],
+[
+1,
+4
+],
+[
+1,
+5
+],
+[
+1,
+6
+],
+[
+1,
+7
+],
+[
+1,
+8
+],
+[
+1,
+9
+],
+[
+2,
+3
+],
+[
+2,
+4
+],
+[
+2,
+5
+],
+[
+2,
+6
+],
+[
+2,
+7
+],
+[
+2,
+8
+],
+[
+2,
+9
+],
+[
+3,
+2
+],
+[
+3,
+3
+],
+[
+3,
+4
+],
+[
+3,
+5
+],
+[
+3,
+6
+],
+[
+3,
+7
+],
+[
+3,
+8
+],
+[
+3,
+9
+],
+[
+3,
+10
+],
+[
+4,
+1
+],
+[
+4,
+2
+],
+[
+4,
+3
+],
+[
+4,
+4
+],
+[
+4,
+5
+],
+[
+4,
+6
+],
+[
+4,
+7
+],
+[
+4,
+8
+],
+[
+4,
+9
+],
+[
+4,
+10
+],
+[
+4,
+11
+],
+[
+5,
+2
+],
+[
+5,
+3
+],
+[
+5,
+4
+],
+[
+5,
+6
+],
+[
+5,
+7
+],
+[
+5,
+8
+],
+[
+5,
+9
+],
+[
+5,
+10
+],
+[
+5,
+11
+],
+[
+5,
+12
+],
+[
+5,
+13
+],
+[
+5,
+14
+],
+[
+6,
+6
+],
+[
+6,
+7
+],
+[
+6,
+8
+],
+[
+6,
+9
+],
+[
+6,
+10
+],
+[
+6,
+11
+],
+[
+6,
+12
+],
+[
+6,
+13
+],
+[
+6,
+14
+],
+[
+7,
+-5
+],
+[
+7,
+-4
+],
+[
+7,
+-3
+],
+[
+7,
+-2
+],
+[
+7,
+2
+],
+[
+7,
+8
+],
+[
+7,
+9
+],
+[
+7,
+10
+],
+[
+7,
+11
+],
+[
+7,
+12
+],
+[
+7,
+13
+],
+[
+8,
+-4
+],
+[
+8,
+-2
+],
+[
+8,
+7
+],
+[
+8,
+8
+],
+[
+8,
+9
+],
+[
+8,
+10
+],
+[
+8,
+11
+],
+[
+8,
+12
+],
+[
+8,
+13
+],
+[
+9,
+3
+],
+[
+9,
+6
+],
+[
+9,
+7
+],
+[
+9,
+8
+],
+[
+9,
+9
+],
+[
+9,
+10
+],
+[
+9,
+11
+],
+[
+9,
+12
+],
+[
+10,
+2
+],
+[
+10,
+3
+],
+[
+10,
+4
+],
+[
+10,
+5
+],
+[
+10,
+6
+],
+[
+10,
+7
+],
+[
+10,
+8
+],
+[
+10,
+9
+],
+[
+10,
+10
+],
+[
+11,
+4
+],
+[
+11,
+5
+],
+[
+11,
+6
+],
+[
+11,
+9
+],
+[
+11,
+10
+],
+[
+12,
+5
+],
+[
+12,
+6
+],
+[
+12,
+7
+],
+[
+12,
+9
+],
+[
+13,
+5
+],
+[
+13,
+6
+]
+]
+}

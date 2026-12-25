@@ -1,0 +1,580 @@
+diff --git a/godot/project.godot b/godot/project.godot
+index 11698ea..51c28d7 100644
+--- a/godot/project.godot
++++ b/godot/project.godot
+@@ -30,6 +30,10 @@ limits/global_shader_variables/buffer_size=262144
+ 
+ [shader_globals]
+ 
++winter={
++"type": "float",
++"value": 0.0
++}
+ viewer={
+ "type": "vec3",
+ "value": Vector3(0, 0, 0)
+diff --git a/godot/scripts/daylight.gd b/godot/scripts/daylight.gd
+index 614a4cd..a55f3a4 100644
+--- a/godot/scripts/daylight.gd
++++ b/godot/scripts/daylight.gd
+@@ -384,6 +384,7 @@ func update() -> void:
+ 	var white := _vector(fill) * 1.2 + open * 0.12
+ 	RenderingServer.global_shader_parameter_set("skylight", white.lerp(Vector3.ONE * white.dot(Vector3(0.21, 0.72, 0.07)), 0.55))  # a camera takes the light of a room for nearly white
+ 	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))
++	RenderingServer.global_shader_parameter_set("winter", (0.5 + 0.5 * cos((month - (1 if latitude >= 0.0 else 7)) / 6.0 * PI)) * smoothstep(14.0, 24.0, absf(latitude)))  # near the equator there is none
+ 	if is_inside_tree():
+ 		get_tree().call_group("night", "set_night", dark)
+ 		get_tree().call_group("night", "set_month", posmod(month - (1 if latitude >= 0.0 else 7), 12), absf(latitude))
+diff --git a/godot/scripts/plant_library.gd b/godot/scripts/plant_library.gd
+index c7d77bb..dd48ecf 100644
+--- a/godot/scripts/plant_library.gd
++++ b/godot/scripts/plant_library.gd
+@@ -10,6 +10,7 @@ const LEVELS := 4  # close up, from about 15 m, from about 40 m, and one that on
+ const RISES := [0.0, 30.0, 62.0]
+ 
+ @export var kinds: Array = []
++@export var bare := -1  # picture of a twig in winter, the one of a bough follows
+ @export var meshes: Array[ArrayMesh] = []  # kind, variant, level
+ @export var frames: PackedVector3Array = []  # per look: side of the picture, height of its middle, usual height
+ @export var leaves: Texture2DArray
+@@ -56,6 +57,7 @@ func read_models() -> void:
+ 	var listing: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FOLDER + "plants.json"))
+ 	var data := FileAccess.get_file_as_bytes(FOLDER + "models.bin")
+ 	kinds = listing.kinds
++	bare = int(listing.get("bare", -1))
+ 	for kind: Dictionary in kinds:
+ 		for model: Dictionary in kind.models:
+ 			var n := int(model.corners)
+diff --git a/godot/scripts/region_world.gd b/godot/scripts/region_world.gd
+index 8a808d5..96d2cc1 100644
+--- a/godot/scripts/region_world.gd
++++ b/godot/scripts/region_world.gd
+@@ -11,6 +11,7 @@ const SOLID := 64.0
+ const SOLID_REACH := 70.0
+ const FAMOUS_LOAD := 1600.0
+ const WADE := 1.15
++const SEATS := 10  # more squares than are ever loaded
+ const EDGES := 1024  # pixels and metres of the map of edges around the player
+ 
+ var side: float
+@@ -26,7 +27,8 @@ var _mutex := Mutex.new()
+ var _jobs: Array[int] = []
+ var _town: ShaderMaterial
+ var _river: ShaderMaterial
+-var _spare: Array[Vector2i] = []  ## regions of the terrain that wait to be removed
++var _seats: Array = []  ## which square has the first, second, ... layer in the maps of the terrain, or null
++var _coming: Array = []  ## squares that have been read and wait for their seat: [key, what was read, maps that the card has]
+ var _solids := {}  # Vector3i(cell x, cell z, 0) -> StaticBody3D, or null while it is being made
+ var _famous: Array = []
+ var _last := Vector3.INF
+@@ -43,6 +45,7 @@ func build(source: ScenePackage) -> bool:
+ 		squares[Vector2i(int(entry.column), int(entry.row))] = entry
+ 	add_to_group("night")
+ 	_make_terrain(package.info.ground, float(about.spacing))
++	_make_seats(int(about.cells))
+ 	distance = Distance.new()
+ 	add_child(distance)
+ 	distance.build(package.folder, about)
+@@ -192,7 +195,10 @@ func _read_square(key: Vector2i) -> Dictionary:
+ 	if file.has("level"):
+ 		result.level = file.raw("level").to_float32_array()
+ 	if file.has("water.vertex"):
+-		result.water = file.sheet("water", {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"})
++		var lists := {Mesh.ARRAY_TEX_UV: "foam", Mesh.ARRAY_TEX_UV2: "flow"}
++		if file.has("water.tone"):
++			lists[Mesh.ARRAY_COLOR] = "tone"
++		result.water = file.sheet("water", lists)
+ 		result.course = Murmur.along(file.raw("water.vertex").to_vector3_array(), file.raw("water.flow").to_vector2_array(), Vector3((key.x + 0.5) * side, 0, (key.y + 0.5) * side))
+ 	result.curtain = Waterfalls.curtain(file)
+ 	if file.has("solid"):
+@@ -232,6 +238,7 @@ func follow(spot: Vector3, at_once := false) -> void:
+ 	if at_once:
+ 		_settle(spot)
+ 	_collect(1000 if at_once else 1)
++	_seat_next()
+ 	distance.follow(spot)
+ 	skyline.follow(Vector2(spot.x, spot.z), 100000 if at_once else 120)
+ 	if at_once or spot.distance_squared_to(_last) > 100.0:
+@@ -250,6 +257,7 @@ func follow(spot: Vector3, at_once := false) -> void:
+ 
+ ## Load everything around a place while the player waits.
+ func _settle(spot: Vector3) -> void:
++	_last = spot
+ 	for round in 3:  # squares first, then the buildings in them, then what they are made solid with
+ 		_plan(spot)
+ 		_plan_solid(spot, true)
+@@ -324,7 +332,6 @@ func _plan_solid(spot: Vector3, at_once: bool) -> void:
+ 
+ 
+ func _collect(limit: int) -> void:
+-	var lands: Array[Vector2i] = []
+ 	for i in limit:
+ 		_mutex.lock()
+ 		var next: Variant = _results.pop_front()
+@@ -332,11 +339,11 @@ func _collect(limit: int) -> void:
+ 		if next == null:
+ 			break
+ 		var key: Variant = next[0]
+-		_waiting.erase(key)
+ 		if key is Vector2i:
+-			_add_square(key, next[1])
+-			lands.append(key)
+-		elif key is Vector3i:
++			_coming.append([key, next[1], 0])
++			continue
++		_waiting.erase(key)
++		if key is Vector3i:
+ 			_add_solid(key, next[1])
+ 		elif key is String:
+ 			skyline.put(next[1])
+@@ -344,18 +351,80 @@ func _collect(limit: int) -> void:
+ 			_add_part(key[0], key[1], next[1])
+ 		else:
+ 			_add_famous(key[0], key[1], next[1])
+-	if not lands.is_empty():
+-		_clear_spare()
++	if limit > 1 and not _coming.is_empty():
++		for one: Array in _coming:
++			var seat := _seats.find(one[0])
++			if _away(one[0], Vector2(_last.x, _last.z)) > DROP:  # read for the place where the player was before
++				_waiting.erase(one[0])
++				if seat >= 0:
++					_seats[seat] = null
++				continue
++			if seat < 0:
++				seat = _seats.find(null)
++				_seats[seat] = one[0]
++			_sit(seat, one[1].land, one[0])
++			_add_square(one[0], one[1])
++		_coming.clear()
+ 		terrain.data.update_maps(Terrain3DRegion.TYPE_MAX, true, false)
+ 		_show_gaps()
+ 
+ 
++## The maps of all squares are the layers of three pictures. One layer more or less would send every square to the card again
++## and stop the game for a tenth of a second. So there are always as many, and a free one waits at the far end of the land.
++func _make_seats(cells: int) -> void:
++	for i in SEATS:
++		var land := Terrain3DRegion.new()
++		land.region_size = cells
++		land.vertex_spacing = terrain.vertex_spacing
++		land.location = _waiting_place(i)
++		land.set_maps([Image.create_empty(cells, cells, false, Image.FORMAT_RF), Image.create_empty(cells, cells, false, Image.FORMAT_RF), Image.create_empty(cells, cells, true, Image.FORMAT_RGBA8)])
++		terrain.data.add_region(land, false)
++		_seats.append(null)
++	terrain.data.update_maps(Terrain3DRegion.TYPE_MAX, true, false)
++
++
++static func _waiting_place(seat: int, near := Vector2i.ZERO) -> Vector2i:
++	return Vector2i(-16 if near.x >= 0 else 15, seat - 16 if near.y >= 0 else 15 - seat)
++
++
++func _sit(seat: int, land: Terrain3DRegion, place: Vector2i) -> void:
++	var all: Dictionary = terrain.data.get_regions_all()
++	var lands := all.values()  # their order is that of the layers, so it must not change
++	lands[seat] = land
++	land.location = place
++	all.clear()
++	for one: Terrain3DRegion in lands:
++		all[one.location] = one
++	terrain.data.region_locations = all.keys()
++
++
++## One map of a new square goes to the card per picture. It is moved to its place when all three are there.
++func _seat_next() -> void:
++	if _coming.is_empty():
++		return
++	var key: Vector2i = _coming[0][0]
++	var square: Dictionary = _coming[0][1]
++	var step: int = _coming[0][2]
++	if step == 0:
++		var free := _seats.find(null)
++		if free < 0:
++			return
++		_seats[free] = key
++		_sit(free, square.land, _waiting_place(free, key))
++	if step < 3:
++		square.land.edited = true
++		terrain.data.update_maps([Terrain3DRegion.TYPE_HEIGHT, Terrain3DRegion.TYPE_CONTROL, Terrain3DRegion.TYPE_COLOR][step], false, false)
++		square.land.edited = false
++		_coming[0][2] += 1
++		return
++	_coming.pop_front()
++	_sit(_seats.find(key), square.land, key)
++	_add_square(key, square)
++	_show_gaps()
++
++
+ func _add_square(key: Vector2i, square: Dictionary) -> void:
+-	if key in _spare:  # the same place again: the new one takes its seat
+-		terrain.data.remove_regionl(key, false)
+-		terrain.data.get_regions_all().erase(key)
+-		_spare.erase(key)
+-	terrain.data.add_region(square.land, false)
++	_waiting.erase(key)
+ 	var holder := Node3D.new()
+ 	add_child(holder)
+ 	square.holder = holder
+@@ -405,9 +474,9 @@ func _show_edges(flat: Vector2) -> void:
+ func _drop_square(key: Vector2i) -> void:
+ 	var square: Dictionary = _loaded[key]
+ 	_loaded.erase(key)
+-	square.erase("land")
+-	_spare.append(key)
+-	_clear_spare()
++	var seat := _seats.find(key)
++	_sit(seat, square.land, _waiting_place(seat, key))
++	_seats[seat] = null
+ 	for i: int in square.tiles:
+ 		trees.remove_tile(_tile(key, i))
+ 	for node: Variant in square.models:
+@@ -419,19 +488,6 @@ func _drop_square(key: Vector2i) -> void:
+ 	_show_gaps()
+ 
+ 
+-## Terrain3D cannot draw without any region, so the last one stays, hidden under the rings, until another one has come.
+-## It also keeps what was removed in its list, and trips over it once the maps are gone. So it is taken out there as well.
+-func _clear_spare() -> void:
+-	var gone := false
+-	while _spare.size() > (1 if _loaded.is_empty() else 0):
+-		var key: Vector2i = _spare.pop_front()
+-		terrain.data.remove_regionl(key, false)
+-		terrain.data.get_regions_all().erase(key)
+-		gone = true
+-	if gone:
+-		terrain.data.update_maps(Terrain3DRegion.TYPE_MAX, true, false)
+-
+-
+ ## The rings must not cover the loaded squares.
+ func _show_gaps() -> void:
+ 	var rows := PackedInt32Array()
+diff --git a/godot/scripts/scene_package.gd b/godot/scripts/scene_package.gd
+index 1fa294b..b656839 100644
+--- a/godot/scripts/scene_package.gd
++++ b/godot/scripts/scene_package.gd
+@@ -7,7 +7,7 @@ var info: Dictionary
+ 
+ 
+ static func scenes_dir() -> String:
+-	return ProjectSettings.globalize_path("res://").path_join("../data/scenes").simplify_path()
++	return OS.get_environment("SCENES") if OS.has_environment("SCENES") else ProjectSettings.globalize_path("res://").path_join("../data/scenes").simplify_path()  # COPY ONLY
+ 
+ 
+ static func list_names() -> PackedStringArray:
+diff --git a/godot/scripts/trees.gd b/godot/scripts/trees.gd
+index 70c5062..35cce25 100644
+--- a/godot/scripts/trees.gd
++++ b/godot/scripts/trees.gd
+@@ -5,6 +5,8 @@ extends Node3D
+ 
+ const TILE := 1024.0
+ const FAR_CELL := 256.0
++const MEAN := [Vector2(0, 27), Vector2(15, 27), Vector2(25, 22.5), Vector2(35, 15.5), Vector2(45, 11), Vector2(55, 7), Vector2(63, 4), Vector2(70, -7), Vector2(90, -18)]  # temperature of the year at the sea by latitude, as in planting.py
++const SWING := [Vector2(0, 1), Vector2(15, 3), Vector2(25, 6.5), Vector2(36, 11), Vector2(45, 11), Vector2(56, 13), Vector2(63, 6), Vector2(90, 15)]  # half of the way from winter to summer
+ const PLOTS := 1024  # more than looks and their models
+ const NEAR_CELL := 64.0
+ const TALLEST := 60.0
+@@ -37,6 +39,9 @@ var _solid_at := Vector3.INF
+ var _shapes: Array[RID] = []
+ var _around := {}  # plot * PLOTS + look * 4 + model -> MultiMeshInstance3D
+ var _sorted: Variant = null  # what the job found: the same keys -> places and the room they take
++var _month := Vector2(6, 0)  # after midwinter, latitude
++var _season := Vector3(0, 1, 0)  # how far leaves have turned, how many are left, how many are new
++var _autumn: PackedVector4Array = []  # by kind: colour against the green, 1 for those that fall
+ var _sorting := -1
+ var _centre := Vector3.INF
+ 
+@@ -45,6 +50,7 @@ func _ready() -> void:
+ 	_library = PlantLibrary.shared()
+ 	if _library == null:
+ 		push_warning("No plants. Run python -m worldgen plants")
++	add_to_group("night")  # hears of the month from daylight.gd
+ 
+ 
+ func _exit_tree() -> void:
+@@ -72,6 +78,10 @@ func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray, hig
+ 	var list := ImageTexture.create_from_image(Image.create_from_data(width, rows, false, Image.FORMAT_RGBA8, padded))
+ 	var material := ShaderMaterial.new()
+ 	material.shader = load("res://shaders/plant_far.gdshader")
++	if _tiles.is_empty():
++		_dress(corner.y)
++	material.set_shader_parameter("season", _season)
++	material.set_shader_parameter("autumn", _autumn)
+ 	material.set_shader_parameter("trees", list)
+ 	material.set_shader_parameter("pictures", _library.pictures)
+ 	material.set_shader_parameter("shapes", _library.shapes)
+@@ -184,6 +194,52 @@ func _make_materials() -> void:
+ 	_spans()
+ 
+ 
++## Which leaves have turned or fallen in this month. after_winter counts from January, in the south from July.
++func set_month(after_winter: int, latitude: float) -> void:
++	if _month != Vector2(after_winter, latitude) and _library != null:
++		_month = Vector2(after_winter, latitude)
++		if not _tiles.is_empty():
++			_dress(_tiles.values()[0].corner.y)
++			for tile: Dictionary in _tiles.values():
++				tile.material.set_shader_parameter("season", _season)
++				tile.material.set_shader_parameter("autumn", _autumn)
++
++
++## Works that out from the temperatures of the year. ground: metres above the sea.
++func _dress(ground: float) -> void:
++	var at := func(table: Array) -> float:
++		for i in range(1, table.size()):
++			if _month.y <= table[i].x:
++				return remap(_month.y, table[i - 1].x, table[i].x, table[i - 1].y, table[i].y)
++		return table[-1].y
++	var mean: float = at.call(MEAN) - 0.0055 * maxf(ground, 0.0)
++	var swing: float = at.call(SWING)
++	var now := mean - swing * cos((_month.x - 0.2) / 12.0 * TAU)
++	var bare := maxf(5.0, mean - 6.0)
++	if _month.x > 6.0:
++		var turn := maxf(minf(11.0, 0.72 * (mean + swing)), mean - 3.0)
++		_season = Vector3(1.0 - smoothstep(turn - 1.0, turn + 2.0, now), smoothstep(bare - 1.0, bare + 2.5, now), 0.0)
++	else:
++		var out := smoothstep(bare - 0.5, bare + 2.5, now)
++		_season = Vector3(0.0, out, 4.0 * out * (1.0 - out))
++	_autumn.resize(48)
++	_autumn.fill(Vector4(1, 1, 1, 0))
++	var pictures := PackedVector4Array()
++	pictures.resize(64)
++	pictures.fill(Vector4(1, 1, 1, 0))
++	for k in _library.kinds.size():
++		var turned: Variant = _library.kinds[k].get("autumn")
++		if turned != null and mean - swing < turned[3] and _library.bare >= 0:
++			_autumn[k] = Vector4(turned[0], turned[1], turned[2], 1)
++			for picture: float in _library.kinds[k].leaf:
++				pictures[int(picture)] = _autumn[k]
++	_make_materials()
++	for material in _materials:
++		material.set_shader_parameter("season", _season)
++		material.set_shader_parameter("autumn", pictures)
++		material.set_shader_parameter("bare", float(_library.bare))
++
++
+ static func _spans() -> void:
+ 	if not _materials.is_empty():
+ 		_materials[0].set_shader_parameter("span", Vector2(-100.0, close))
+@@ -369,7 +425,7 @@ func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
+ 	var tall := share * share * TALLEST
+ 	var hue := records[at + 9] / 255.0 - 0.5
+ 	# Darker and bluer than single leaves are: measured on photographs, a crown shades itself more than cards of leaves do.
+-	var tint := Vector3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
++	var tint := Vector3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.92 - hue * 0.28) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
+ 	var crowd := roundf(records[at + 11] / 255.0 * 31.0) + minf(tall / 64.0, 0.98)
+ 	var wide := (0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0) * (1.0 + 0.14 * records[at + 11] / 255.0)  # crowns of a wood meet
+ 	return [foot, look, tall / float(_library.kinds[look / 2].height), records[at + 8] / 256.0 * TAU, tint, crowd, wide]
+diff --git a/godot/shaders/lake.gdshader b/godot/shaders/lake.gdshader
+index 7cadd6b..a46ff2d 100644
+--- a/godot/shaders/lake.gdshader
++++ b/godot/shaders/lake.gdshader
+@@ -35,7 +35,7 @@ void fragment() {
+ 	shine = 1.0;
+ 	float dice = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+ 	vec3 body, glow, up;
+-	see_water(eye, deep, dice, SCREEN_UV, VIEW_MATRIX, PROJECTION_MATRIX, INV_PROJECTION_MATRIX, body, glow, up);
++	see_water(eye, deep, water_colour, murk, dice, SCREEN_UV, VIEW_MATRIX, PROJECTION_MATRIX, INV_PROJECTION_MATRIX, body, glow, up);
+ 	ALBEDO = body;
+ 	EMISSION = glow;
+ 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+diff --git a/godot/shaders/plant.gdshader b/godot/shaders/plant.gdshader
+index bb6c236..fad92fe 100644
+--- a/godot/shaders/plant.gdshader
++++ b/godot/shaders/plant.gdshader
+@@ -18,8 +18,14 @@ uniform float casts = 45.0;  // up to here it throws shadows
+ uniform vec2 soft = vec2(7.0);  // over this distance one model takes over from the other, at the near and at the far end
+ uniform bool fine = true;  // false for the simplest model, whose leaves are too small to be told apart
+ 
++uniform vec3 season = vec3(0.0, 1.0, 0.0);  // how far leaves have turned, how many are left, how many are new
++uniform vec4 autumn[64];  // by picture: their colour then against the green, 1 for those that fall
++uniform float bare = 43.0;  // picture of a twig in winter, the one of a bough follows
++const float IVY = 9.0;  // the picture of leaves that serves for it
++
+ varying vec2 gone;  // share that is not there yet, and share that is gone already
+ varying flat vec3 tint;
++varying flat float own;  // a number for each tree
+ varying flat float crowd;  // 0 for a tree that stands alone, 1 deep in a wood
+ varying float rise;  // height above the foot
+ varying float level;  // the same against the height of the tree
+@@ -49,6 +55,7 @@ void vertex() {
+ 	}
+ 	rise = VERTEX.y * length(MODEL_MATRIX[1].xyz);
+ 	tint = INSTANCE_CUSTOM.rgb;
++	own = hash(vec2(tint.r * 91.0, tint.g * 57.0));
+ 	crowd = floor(INSTANCE_CUSTOM.a) / 31.0;
+ 	tall = max(fract(INSTANCE_CUSTOM.a) * 64.0, 0.5);
+ 	level = rise / tall;
+@@ -94,6 +101,13 @@ void fragment() {
+ 	seen = min(seen, mix(1.0, 0.22 + 0.78 * smoothstep(0.3, 0.95, level), crowd));
+ 	seen = min(seen, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * (INV_VIEW_MATRIX * vec4(crown, 0.0)).xyz));  // in front of the crown
+ 	if (leafy) {
++		vec4 turned = autumn[int(layer)];
++		bool wood = false;
++		if (turned.a > 0.5) {  // not every tree of a kind on the same day, and twig by twig
++			turned.a = clamp(season.x * 1.5 - 0.25 + 0.8 * (own - 0.5), 0.0, 1.0) * min(season.x * 9.0, 1.0);
++			wood = hash(vec2(COLOR.b * 3.1, layer + 5.0)) > season.y + 1.4 * (own - 0.5) * season.y * (1.0 - season.y) * 2.0;
++			layer = wood ? bare + float(layer > 22.5) : layer;
++		}
+ 		// Where leaves are smaller than pixels, the picture only knows what share of a spot they cover. Each spot then decides by a dice
+ 		// whether it is leaf or gap, so that a twig stays a loose thing and does not turn into a plate.
+ 		// How small follows from the room a pixel takes on the picture and not from its longer side, or slanting twigs would be smeared to strokes.
+@@ -129,7 +143,8 @@ void fragment() {
+ 		}
+ 		// A crown is round, but nobody sees a leaf from behind its own edge: glancing leaves would shine like water.
+ 		NORMAL = normalize(face + VIEW * max(0.0, 0.45 - dot(face, VIEW)));
+-		ALBEDO = leaf.rgb * tint;
++		ALBEDO = leaf.rgb * (wood ? vec3(0.8) : tint * mix(mix(vec3(1.0), turned.rgb, turned.a), vec3(1.35, 1.2, 0.8), season.z * float(turned.r > 1.01)));
++		ALBEDO *= mix(0.92, 1.32, smoothstep(0.55, 1.0, COLOR.g));
+ 		if (!fine) {  // no shadows of single twigs any more: the gaps between the boughs are dark by themselves, as in plant_far.gdshader
+ 			ALBEDO *= mix(0.6, 1.25, smoothstep(0.2, 0.9, COLOR.g));
+ 		}
+@@ -137,7 +152,7 @@ void fragment() {
+ 		float young = hash(vec2(floor(COLOR.b * 255.0 + 0.5), tint.r * 91.0));
+ 		ALBEDO *= mix(vec3(1.0), vec3(1.55, 1.40, 1.15), smoothstep(0.90, 0.97, young) * smoothstep(0.4, 0.9, COLOR.g) * (fine ? 1.0 : 0.5));
+ 		// Light that passes through a leaf is as strong as what it throws back, and yellower. The engine multiplies it with ALBEDO.
+-		BACKLIGHT = vec3(0.85, 1.0, 0.42) * form.b;
++		BACKLIGHT = wood ? vec3(0.0) : vec3(0.85, 1.0, 0.42) * form.b;
+ 		ROUGHNESS = mix(0.76, 0.42, form.a) + 0.045 * min(small, 4.0);
+ 		SPECULAR = (fine ? 0.36 : 0.2) * seen * seen;  // leaves shine one by one, a whole bough does not
+ 	} else {
+@@ -150,6 +165,16 @@ void fragment() {
+ 		float moss = smoothstep(0.50, 0.72, patches + 0.35 * exp(-max(rise, 0.0) / 0.9) - 0.28 + 0.22 * crowd) * (1.0 - relief.b * 0.35);
+ 		wood = mix(wood, vec3(0.040, 0.058, 0.016) * (0.7 + 0.6 * relief.b), moss * 0.75);
+ 		wood = mix(wood, vec3(0.20, 0.21, 0.17), smoothstep(0.70, 0.86, noise(UV * 4.0 + 31.0)) * 0.16);
++		// Ivy climbs one trunk in four of a wood, some metres high and with a ragged edge. Palms, birches and dead firs stay bare.
++		float climb = fine && crowd > 0.3 && tall > 7.0 && layer < 8.0 && layer != 2.0 ? (own - 0.75) * 26.0 - rise : -1.0;
++		if (climb > 3.0 * noise(UV * vec2(4.0, 1.5) + own * 90.0) - 0.5) {
++			for (float i = 0.0; i < 3.0; i++) {  // three layers of leaves, each in the shadow of the next
++				vec4 leaf = textureGrad(leaves, vec3(fract(UV * 2.0 + own + vec2(0.37, 0.53) * i), IVY), ux * 2.0, uy * 2.0);
++				float there = smoothstep(0.3, 0.6, leaf.a);
++				wood = mix(wood * 0.7, leaf.rgb * vec3(0.85, 0.95, 0.80), there);
++				relief.b = mix(relief.b, 0.66 + 0.17 * i, there);
++			}
++		}
+ 		// In the shade of a wood trunks are dark with algae, and at the foot the earth takes half of the light.
+ 		wood *= mix(vec3(1.0), vec3(0.58, 0.64, 0.52), crowd);
+ 		ALBEDO = wood;
+diff --git a/godot/shaders/plant_far.gdshader b/godot/shaders/plant_far.gdshader
+index a5beb71..889fdd5 100644
+--- a/godot/shaders/plant_far.gdshader
++++ b/godot/shaders/plant_far.gdshader
+@@ -13,6 +13,8 @@ uniform sampler2D trees : filter_nearest, repeat_disable;  // three pixels per t
+ uniform sampler2DArray pictures : source_color, filter_linear_mipmap, repeat_disable;
+ uniform sampler2DArray shapes : filter_linear_mipmap, repeat_disable;
+ uniform vec3 frames[96];  // per look: side of the picture and height of its middle at usual height, usual height
++uniform vec3 season = vec3(0.0, 1.0, 0.0);  // as in plant.gdshader
++uniform vec4 autumn[48];  // by kind
+ uniform vec3 corner;  // of the tile, y is its lowest tree
+ uniform float from = 120.0;
+ uniform float until = 3000.0;
+@@ -32,6 +34,7 @@ varying flat float crowd;  // 0 for a tree that stands alone, 1 deep in a wood
+ varying flat float tall;
+ varying float rise;  // height above the foot
+ varying flat float off;
++varying flat vec4 autumnal;  // colour of autumn, and how much of the crown is bare
+ 
+ float hash(vec2 p) {
+ 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+@@ -88,8 +91,15 @@ void vertex() {
+ 				VERTEX -= sunward * min(crown * 0.7, 3.0);
+ 			}
+ 		}
++		autumnal = vec4(1.0, 1.0, 1.0, 0.0);
++		if (autumn[int(b.z) / 2].a > 0.5) {
++			float own = hash(vec2(float(c.x), float(c.y))) - 0.5;
++			autumnal.rgb = mix(vec3(1.0), autumn[int(b.z) / 2].rgb, clamp(season.x * 1.5 - 0.25 + 0.8 * own, 0.0, 1.0) * min(season.x * 9.0, 1.0));
++			autumnal.rgb = mix(autumnal.rgb, vec3(1.35, 1.2, 0.8), season.z);
++			autumnal.a = 1.0 - clamp(season.y + 2.8 * own * season.y * (1.0 - season.y), 0.0, 1.0);
++		}
+ 		float hue = float(c.y) / 255.0 - 0.5;
+-		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * exp2((float(c.z) / 255.0 - 0.5) * 1.3) * 0.7;
++		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.92 - hue * 0.28) * exp2((float(c.z) / 255.0 - 0.5) * 1.3) * 0.7;
+ 	}
+ 	MODELVIEW_MATRIX = VIEW_MATRIX;
+ 	MODELVIEW_NORMAL_MATRIX = mat3(VIEW_MATRIX);
+@@ -112,14 +122,14 @@ void fragment() {
+ 	vec2 spot = floor(uv * size / exp2(floor(level))) + look;
+ 	float dice = hash(spot);
+ 	float height = rise / max(tall, 0.5);
+-	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
++	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) * (1.0 - 0.45 * autumnal.a) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
+ 	ALPHA_SCISSOR_THRESHOLD = 0.5;
+ 	float shade = clamp(shape.a / max(seen.a, 0.05), 0.0, 1.0);
+ 	// Between the crowns of a wood it is dark. Where no shadows reach any more, neighbours stand in the way of a low sun as well.
+ 	shade = min(shade, mix(1.0, 0.1 + 0.9 * smoothstep(0.3, 0.95, height), crowd));
+ 	float lit = 0.92 - 0.42 * sunward.y / max(length(sunward.xz), 0.1);
+ 	lit = mix(1.0, 0.15 + 0.85 * smoothstep(lit - 0.15, lit + 0.2, height), crowd * smoothstep(400.0, 650.0, off));
+-	vec3 colour = seen.rgb / max(seen.a, 0.05) * tint;
++	vec3 colour = mix(seen.rgb / max(seen.a, 0.05) * tint * autumnal.rgb, vec3(0.082, 0.070, 0.060), autumnal.a);
+ 	// The picture only knows the mean of leaves in the light and in the shade, from afar the mean of whole twigs.
+ 	colour *= mix(0.62 + 0.76 * dice, 0.75 + 0.5 * dice, smoothstep(0.5, 3.0, level));
+ 	// Seen from afar a crown is a heap of bright boughs with dark gaps between them, and the sun does not reach into those either.
+@@ -129,7 +139,7 @@ void fragment() {
+ 	n = normalize(n + vec3(dice, hash(spot + 3.7), hash(spot + 9.1)) - 0.5);  // twigs point every way
+ 	AO = min(shade, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * n));
+ 	AO_LIGHT_AFFECT = 0.85;
+-	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55;
++	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55 * (1.0 - autumnal.a);
+ 	EMISSION = colour * (open_light * vec3(0.028, 0.035, 0.018) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
+ 	ROUGHNESS = 0.75;
+ 	SPECULAR = 0.25 * AO;
+diff --git a/godot/shaders/river.gdshader b/godot/shaders/river.gdshader
+index 8b4a821..8a68c62 100644
+--- a/godot/shaders/river.gdshader
++++ b/godot/shaders/river.gdshader
+@@ -1,14 +1,17 @@
+ shader_type spatial;
+ render_mode blend_mix, cull_disabled, shadows_disabled;
+ // Ponds, rivers and the sea of a region. UV.x: how white the water is, UV2: its speed along x and z in metres per second.
++// COLOR: what the satellite saw in a lake, see _tones() in worldgen/compose/water.py; white where that is not known.
+ 
+ #include "water.gdshaderinc"
+ 
+ varying vec2 flow;
++varying vec4 lake;
+ 
+ void vertex() {
+ 	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+ 	flow = UV2;
++	lake = COLOR;
+ }
+ 
+ // The skin of running water drifts along. Two copies take turns, so it never gets stretched.
+@@ -55,7 +58,10 @@ void fragment() {
+ 	unseen = lost;
+ 	float dice = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+ 	vec3 body, glow, up;
+-	see_water(eye, deep, dice, SCREEN_UV, VIEW_MATRIX, PROJECTION_MATRIX, INV_PROJECTION_MATRIX, body, glow, up);
++	float running = smoothstep(0.55, 0.95, lake.a);
++	vec3 tone = mix(lake.rgb * 0.25, water_colour, running);
++	float mud = mix((0.35 + 14.0 * dot(tone, vec3(0.2, 0.7, 0.1))) * mix(1.0, 3.0, min(lake.a * 2.0, 1.0)), murk, running);  // as in lakes.gd
++	see_water(eye, deep, tone, mud, dice, SCREEN_UV, VIEW_MATRIX, PROJECTION_MATRIX, INV_PROJECTION_MATRIX, body, glow, up);
+ 	ALBEDO = mix(body, vec3(0.78, 0.81, 0.83), foam);
+ 	EMISSION = glow * (1.0 - foam);
+ 	shine = 1.0 - foam;
+diff --git a/godot/shaders/water.gdshaderinc b/godot/shaders/water.gdshaderinc
+index 00988d5..e9b0979 100644
+--- a/godot/shaders/water.gdshaderinc
++++ b/godot/shaders/water.gdshaderinc
+@@ -161,7 +161,8 @@ vec3 _mirrored(vec3 from, vec3 ray, float spread, float dice, mat4 view, mat4 le
+ 
+ // Everything that the eye gets from one point of the water, without the light that comes back out of it (that is body, a colour to be lit).
+ // deep: metres of water below the point. sight: view, lens and unlens matrices. uv: place in the picture.
+-void see_water(vec3 eye, float deep, float dice, vec2 uv, mat4 view, mat4 lens, mat4 unlens, out vec3 body, out vec3 glow, out vec3 normal) {
++// tone: the colour of deep water as seen from space, linear. mud: how quickly the bed disappears, per metre.
++void see_water(vec3 eye, float deep, vec3 tone, float mud, float dice, vec2 uv, mat4 view, mat4 lens, mat4 unlens, out vec3 body, out vec3 glow, out vec3 normal) {
+ 	vec3 look = world - eye;
+ 	float away = length(look);
+ 	look /= away;
+@@ -186,8 +187,8 @@ void see_water(vec3 eye, float deep, float dice, vec2 uv, mat4 view, mat4 lens,
+ 		bent = uv;
+ 	}
+ 	float bend = sqrt(1.0 - (1.0 - look.y * look.y) / 1.77);
+-	vec3 hue = max(water_colour - 0.008, vec3(0.002));
+-	vec3 lose = murk * pow(vec3(max(hue.r, max(hue.g, hue.b))) / hue, vec3(0.4));
++	vec3 hue = max(tone - 0.008, vec3(0.002));
++	vec3 lose = mud * pow(vec3(max(hue.r, max(hue.g, hue.b))) / hue, vec3(0.4));
+ 	vec3 kept = exp(-lose * deep * (1.0 / bend + 1.0) * 0.5);
+ 	glow += textureLod(scene_light, bent, 0.0).rgb * kept * (1.0 - share);
+ 	body = hue * (1.0 - kept) * (1.0 - share);

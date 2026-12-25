@@ -1,0 +1,8 @@
+waited 203 s
+  ok   scene loads
+load time: 9239 ms, memory 709 MB, at most 857 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  綜合一館 dcdd: entered 198 of 198 rooms, stuck 0 times
+  ok   walked 3222 m through 1 houses, the highest storey reached on foot in 1, stuck in 0
+RESULT OK

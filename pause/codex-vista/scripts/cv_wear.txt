@@ -1,0 +1,51 @@
+def _wear(p, kind):
+    """A chair scraped the paint, a notice came down, or a surface conduit was added."""
+    look = p.storey.look(p.room)
+    if not p.hung or look.get("wall") in ("tiles", "brick") or kind in WET or kind in ("theatre", "auditorium", "parking"):
+        return
+    sheet, turn = p.storey.sheet, p.turn
+    paint = np.asarray(look.get("paint", p.storey.paint))
+    world = lambda v: p.u * v[0] + p.n * v[1]
+    remaining = min(10, 1 + int(p.shape.length / 13))
+    for k in turn.permutation(len(p.hung)):
+        a, u, n, length, taken = p.hung[k]
+        if length < 1.1:
+            continue
+        for s in np.arange(turn.uniform(0.48, 1.10), length - 0.46, 3.85):
+            choice = int(turn.integers(6))
+            tape = choice in (0, 1)
+            conduit = choice == 2 and kind in WORK | TEACH | DESKS | {"corridor"}
+            low, high = (1.22, 1.83) if tape else (0.09, 1.14) if conduit else (0.68, 0.97)
+            if any(z1 > low and z0 < high and min(x, y) < s + 0.45 and max(x, y) > s - 0.45 for x, y, z0, z1 in taken):
+                continue
+            o, along, front = p.o + world(a + u * s), world(u), world(n)
+            def mark(x, z, width, height, colour, tilt=0.0, depth=0.004):
+                def q(t, h):
+                    return (*(o + along * (x + t) + front * depth), z + h + t * tilt)
+                sheet.quad(q(width, 0), q(0, 0), q(0, height), q(width, height), colour, "paint")
+
+            if tape:
+                w = turn.uniform(0.23, 0.39)
+                bottom = turn.uniform(1.26, 1.38)
+                mark(-w / 2, bottom, w, 0.39, np.minimum(paint * 1.055, 0.9))
+                for side in (-1, 1):
+                    mark(side * w * 0.42 - 0.036, bottom + 0.38, 0.072, 0.018, paint * (0.88, 0.81, 0.68), side * 0.22, 0.008)
+                mark(-w * 0.48, bottom, 0.042, 0.01, paint * 0.69, -0.21, 0.008)
+            elif conduit:
+                frame = o, along, front
+                for x, width, z0, z1, depth in ((0, 0.024, 0.09, 0.98, 0.021), (0, 0.083, 0.98, 1.106, 0.042)):
+                    sheet.box((x - width / 2, 0, z0), (x + width / 2, depth, z1), (0.53, 0.51, 0.44), "gloss", frame=frame, sides="xXYzZ")
+                for z in (1.01, 1.06):
+                    for x in (-0.013, 0.009):
+                        mark(x, z, 0.005, 0.018, (0.045, 0.043, 0.041), depth=0.046)
+            elif look.get("band"):
+                continue
+            else:
+                height = turn.uniform(0.72, 0.91)
+                for _ in range(int(turn.integers(3, 7))):
+                    mark(turn.uniform(-0.42, 0.08), height + turn.uniform(-0.026, 0.026), turn.uniform(0.03, 0.29),
+                         turn.uniform(0.003, 0.012), paint * turn.uniform(0.51, 0.83), turn.uniform(-0.06, 0.06))
+            remaining -= 1
+            if not remaining:
+                return
+

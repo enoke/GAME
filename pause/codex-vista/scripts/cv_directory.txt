@@ -1,0 +1,101 @@
+# Enamel and brushed aluminium at the main doors. A directory is part of its
+# wall, since the lettering depends on the rooms that actually fit upstairs.
+_SIGN_COLOURS = {
+    "library": (0.055, 0.103, 0.138), "theatre": (0.24, 0.052, 0.039), "sports": (0.035, 0.118, 0.20),
+    "canteen": (0.12, 0.175, 0.068), "computing": (0.035, 0.124, 0.134), "teaching": (0.195, 0.10, 0.045),
+    "engineering": (0.075, 0.085, 0.105), "science": (0.098, 0.080, 0.15),
+}
+
+
+def _destinations(house):
+    """Prefer public rooms to service rooms, and real names to repeated room numbers."""
+    rows = []
+    for level in reversed(house.levels):
+        if level.roof:
+            continue
+        rooms = [r for r in level.rooms if r.label and r.kind not in ("corridor", "toilet", "stairs", "lift", "void", "plant", "storage")]
+        names = []
+        for room in sorted(rooms, key=lambda r: (r.group != "hall", r.kind in ("office", "graduate"), -r.shape.area)):
+            name = room.label.split()[0]
+            if name not in names and len("　".join([*names, name])) <= 12:
+                names.append(name)
+            if len(names) == 2:
+                break
+        if names:
+            rows.append((level.floor, "　".join(names)))
+    return rows
+
+
+def _inscription(sheet, frame, words, x, y, z, size, colour):
+    from ..lettering import outlines
+    from .fabric import _cut
+    o, u, n = frame
+    parts, width = outlines(words)
+    triangles = [_cut(part.simplify(0.009)) for part in parts]
+    if not triangles:
+        return
+    points = np.concatenate(triangles)
+    xy = o + n * y + u * (x + size * (width / 2 - points[:, :1]))
+    sheet.add(np.c_[xy, z + points[:, 1] * size], np.arange(len(points)).reshape(-1, 3), colour, "paint")
+
+
+def directory(p):
+    """Find a wall near the entrance, reserving the same space as a hung fitting."""
+    level, house = p.storey.level, p.storey.house
+    doors = [p._point(w.place) for w in level.ways if w.style == "entrance" and any(i >= 0 and level.rooms[i] is p.room for i in w.rooms)]
+    if not doors or p.high < 2.18:
+        return
+    if p.hung is None:
+        p.hung = p.walls()
+    spots = []
+    high = min(2.39, p.high - 0.08)
+    for k, (a, u, n, length, taken) in enumerate(p.hung):
+        if length < 1.20:
+            continue
+        for width in (2.36, 1.66, 1.04):
+            half = width / 2 + 0.07
+            s = np.arange(half, length - half, 0.16)
+            for s0, s1, low, top in taken:
+                if low < high + 0.04 and top > 0.76:
+                    s = s[(s + half <= min(s0, s1)) | (s - half >= max(s0, s1))]
+            if not len(s):
+                continue
+            for door in doors:
+                t = s[np.argmin(abs(s - (door - a) @ u))]
+                front = a + u * t
+                dist = np.linalg.norm(front - door)
+                if dist > 14 or (door - front) @ n < -0.6:
+                    continue
+                if not p.inside.contains(Point(front + n * 0.94)):
+                    continue
+                spots.append((abs(dist - 3.1) - 2.1 * width, k, t, width))
+    if not spots:
+        return
+    _, k, s, width = min(spots)
+    a, u, n, _, taken = p.hung[k]
+    w = width / 2
+    taken.append((s - w - 0.05, s + w + 0.05, 0.76, high + 0.04))
+    world = lambda v: p.u * v[0] + p.n * v[1]
+    frame = (p.o + world(a + u * s), world(u), world(n))
+    sheet, ink = p.storey.sheet, _SIGN_COLOURS.get(house.kind, (0.08, 0.11, 0.12))
+    def panel(x0, x1, y0, y1, z0, z1, colour, material="paint"):
+        sheet.box((x0, y0, z0), (x1, y1, z1), colour, material, frame=frame, sides="xXYzZ")
+
+    rows = _destinations(house)
+    title = house.spec["directory"]
+    size = min(0.30, (width - 0.14) / len(title))
+    lip = high - size - 0.14
+    pitch = min(0.157, (lip - 0.82) / max(len(rows), 1))
+    base = lip - pitch * len(rows)
+    panel(-w, w, 0.001, 0.039, base - 0.035, high, STEEL, "metal")
+    panel(-w + 0.014, w - 0.014, 0.039, 0.055, lip, high - 0.014, ink, "gloss")
+    _inscription(sheet, frame, title, 0, 0.058, lip + 0.06, size, (0.92, 0.87, 0.74))
+    for j, (floor, words) in enumerate(rows):
+        z = lip - (j + 1) * pitch
+        here = floor == level.floor
+        panel(-w + 0.014, w - 0.014, 0.039, 0.049, z, z + pitch - 0.004, (0.68, 0.53, 0.29) if here else (0.64, 0.635, 0.59))
+        panel(w * 0.66, w - 0.014, 0.049, 0.052, z, z + pitch - 0.004, ink)
+        height = min(pitch * 0.63, (width * 0.80 - 0.06) / len(words))
+        _inscription(sheet, frame, f"{floor}F", w * 0.83, 0.054, z + pitch * 0.2, min(pitch * 0.65, w * 0.14), WHITE)
+        _inscription(sheet, frame, words, -0.17 * w, 0.052, z + (pitch - height) / 2, height, DARK)
+

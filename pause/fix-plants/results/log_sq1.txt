@@ -1,0 +1,47 @@
+     4 s [1/5] data for 3 squares of 2.048 km
+      Copernicus_DSM_COG_10_N24_00_E120_00_DEM.tif: ready
+      Copernicus_DSM_COG_10_N24_00_E121_00_DEM.tif: ready
+      ESA_WorldCover_10m_2021_v200_N24E120_Map.tif: ready
+      ESA_WorldCover_10m_2021_v200_N24E120_S2RGBNI: ready
+      ESA_WorldCover_10m_2021_v200_N24E121_S2RGBNI: ready
+      canopy_132123033.tif: ready
+      canopy_132123122.tif: ready
+      canopy_132123211.tif: ready
+      canopy_132123300.tif: ready
+      內政部 DTM 20 m: ready
+     4 s [2/5] colours of the region
+      photos: 205 found, 90 looked at, 25 used
+   100 s [3/5] landmarks
+   362 s       ground under 6 landmarks
+   391 s       十八尖山公園, 22,375 triangles
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\root\worldgen\indoors\plan.py:1074: RuntimeWarning: invalid value encountered in divide
+  long, across = np.hypot(*(b - a)), (c - b) / np.hypot(*(c - b))
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+   835 s       國立清華大學, 923,968 triangles
+   835 s       國立陽明交通大學, 632,382 triangles
+   835 s       清交小徑, 12,682 triangles
+   835 s       靜心湖, 4,524 triangles
+   835 s       國家同步輻射研究中心, 4,102 triangles
+   835 s [4/5] 3 squares
+  1014 s       3 of 3 squares
+  1015 s [5/5] the view into the distance
+  1027 s ready: C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\scenes\新竹

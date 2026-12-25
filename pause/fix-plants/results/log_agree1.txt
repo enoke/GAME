@@ -1,0 +1,48 @@
+(-7, -7) 11 s ['0 raw', '0b bare', '1 rough', '2 water', '3 heads', '4 paths', '5 sites', '6 near', '7 wet', '7 level']
+(-6, -7) 10 s ['0 raw', '0b bare', '1 rough', '2 water', '3 heads', '4 paths', '5 sites', '6 near', '7 wet', '7 level']
+(-7, -6) 17 s ['0 raw', '0b bare', '1 rough', '2 water', '3 heads', '4 paths', '5 sites', '6 near', '7 wet', '7 level']
+(-6, -6) 11 s ['0 raw', '0b bare', '1 rough', '2 water', '3 heads', '4 paths', '5 sites', '6 near', '7 wet', '7 level']
+(-7, -7) | (-6, -7)
+  0 raw     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(14320.0))   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  0b bare   at border: mean 0.0000 above 5 cm 0.00% max 0.003 at (-12288.0, np.float64(12850.0))   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  1 rough   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(13156.0))   across the overlap 0.027 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.021
+  2 water   at border: mean 0.0000 above 5 cm 0.00% max 0.002 at (-12288.0, np.float64(12954.0))   across the overlap 0.033 0.002 0.003 0.003 0.002 0.000 0.000 0.000 0.000 0.000 0.000 0.021
+  3 heads   at border: mean 0.0000 above 5 cm 0.00% max 0.002 at (-12288.0, np.float64(12954.0))   across the overlap 0.033 0.002 0.003 0.003 0.002 0.000 0.000 0.000 0.000 0.000 0.000 0.023
+  4 paths   at border: mean 0.0001 above 5 cm 0.00% max 0.033 at (-12288.0, np.float64(13606.0))   across the overlap 0.057 0.021 0.021 0.005 0.002 0.000 0.000 0.000 0.002 0.014 0.011 0.033
+  5 sites   at border: mean 0.0001 above 5 cm 0.00% max 0.033 at (-12288.0, np.float64(13606.0))   across the overlap 0.057 0.021 0.021 0.005 0.002 0.000 0.000 0.000 0.002 0.014 0.011 0.033
+  6 near    at border: mean 0.0001 above 5 cm 0.00% max 0.033 at (-12288.0, np.float64(13606.0))   across the overlap 0.057 0.021 0.021 0.005 0.002 0.000 0.000 0.000 0.002 0.014 0.011 0.033
+  7 level   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(12984.0))   across the overlap 0.071 0.091 0.098 0.042 0.037 0.000 0.000 0.000 0.000 0.006 0.000 0.000
+  7 wet     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(14336.0))   across the overlap 0.002 0.003 0.003 0.001 0.001 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+(-7, -7) | (-7, -6)
+  0 raw     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14336.0), 12288.0)   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  0b bare   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14336.0), 12288.0)   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  1 rough   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.042 0.002 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.022
+  2 water   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.041 0.002 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.022
+  3 heads   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.041 0.002 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.023
+  4 paths   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.069 0.043 0.039 0.006 0.000 0.000 0.000 0.000 0.004 0.026 0.040 0.058
+  5 sites   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.069 0.043 0.039 0.006 0.000 0.000 0.000 0.000 0.004 0.026 0.040 0.058
+  6 near    at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14248.0), 12288.0)   across the overlap 0.069 0.043 0.039 0.006 0.000 0.000 0.000 0.000 0.004 0.026 0.040 0.058
+  7 level   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14336.0), 12288.0)   across the overlap 0.003 0.000 0.004 0.001 0.000 0.000 0.000 0.000 0.001 0.010 0.007 0.000
+  7 wet     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-14336.0), 12288.0)   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+(-6, -7) | (-6, -6)
+  0 raw     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-12288.0), 12288.0)   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  0b bare   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-12288.0), 12288.0)   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  1 rough   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.017 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.032
+  2 water   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.018 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.030
+  3 heads   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.018 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.030
+  4 paths   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.030 0.014 0.018 0.004 0.000 0.000 0.000 0.000 0.002 0.014 0.023 0.044
+  5 sites   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.030 0.014 0.018 0.004 0.000 0.000 0.000 0.000 0.002 0.014 0.023 0.044
+  6 near    at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-10602.0), 12288.0)   across the overlap 0.030 0.014 0.018 0.004 0.000 0.000 0.000 0.000 0.002 0.014 0.023 0.044
+  7 level   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-12288.0), 12288.0)   across the overlap 0.017 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.001 0.006 0.000 0.000
+  7 wet     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (np.float64(-12288.0), 12288.0)   across the overlap 0.001 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+(-7, -6) | (-6, -6)
+  0 raw     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(10630.0))   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  0b bare   at border: mean 0.0000 above 5 cm 0.00% max 0.001 at (-12288.0, np.float64(10614.0))   across the overlap 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.001
+  1 rough   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(11026.0))   across the overlap 0.039 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.026
+  2 water   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(11026.0))   across the overlap 0.038 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.025
+  3 heads   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(11026.0))   across the overlap 0.048 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.027
+  4 paths   at border: mean 0.0001 above 5 cm 0.02% max 0.056 at (-12288.0, np.float64(11630.0))   across the overlap 0.080 0.034 0.026 0.003 0.000 0.000 0.000 0.000 0.002 0.016 0.021 0.039
+  5 sites   at border: mean 0.0001 above 5 cm 0.02% max 0.056 at (-12288.0, np.float64(11630.0))   across the overlap 0.080 0.034 0.026 0.003 0.000 0.000 0.000 0.000 0.002 0.016 0.021 0.039
+  6 near    at border: mean 0.0001 above 5 cm 0.02% max 0.056 at (-12288.0, np.float64(11630.0))   across the overlap 0.080 0.034 0.026 0.003 0.000 0.000 0.000 0.000 0.002 0.016 0.021 0.039
+  7 level   at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(12288.0))   across the overlap 0.045 0.050 0.050 0.005 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000
+  7 wet     at border: mean 0.0000 above 5 cm 0.00% max 0.000 at (-12288.0, np.float64(12288.0))   across the overlap 0.001 0.001 0.001 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000 0.000

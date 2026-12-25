@@ -1,0 +1,1 @@
+cd "/c/Users/enoke/Desktop/Program/GAME"; timeout 60 tools/godot/Godot_v4.8-stable_win64_console.exe --headless --path godot --script "C:/Users/enoke/AppData/Local/Temp/claude/s/579422097956/scratchpad/ground/check.gd" -- "$@" 2>&1 | grep -E "^E |SHADER ERROR|uniforms|SCRIPT ERROR|Parse"

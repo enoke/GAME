@@ -1,0 +1,13 @@
+waited 55 s
+  ok   scene loads
+load time: 13368 ms, memory 693 MB, at most 840 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  教職員宿舍: stuck at (-2.8, 17.1) height -2.94 before (-2.8, 17.1) height 0.02
+  教職員宿舍: stuck at (0.1, 13.0) height -2.11 before (0.1, 13.0) height 0.02
+  教職員宿舍: stuck at (-0.1, -15.0) height 0.46 before (-0.0, -15.0) height 1.98
+  教職員宿舍: stuck at (0.6, -10.8) height 0.63 before (0.6, -11.3) height 0.00
+  教職員宿舍: stuck at (0.6, -10.8) height 0.63 before (0.6, -11.3) height 0.00
+  教職員宿舍: stuck at (-1.6, -8.1) height -0.30 before (-0.7, -8.1) height -0.30
+  FAIL walked 2184 m through 13 houses, the highest storey reached on foot in 9, stuck in 4
+RESULT 1 FAILED

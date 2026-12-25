@@ -1,0 +1,30 @@
+     3 s [1/5] data for 3 squares of 2.048 km
+      Copernicus_DSM_COG_10_N24_00_E120_00_DEM.tif: ready
+      Copernicus_DSM_COG_10_N24_00_E121_00_DEM.tif: ready
+      ESA_WorldCover_10m_2021_v200_N24E120_Map.tif: ready
+      ESA_WorldCover_10m_2021_v200_N24E120_S2RGBNI: ready
+      ESA_WorldCover_10m_2021_v200_N24E121_S2RGBNI: ready
+      canopy_132123033.tif: ready
+      canopy_132123122.tif: ready
+      canopy_132123211.tif: ready
+      canopy_132123300.tif: ready
+      內政部 DTM 20 m: ready
+   240 s [2/5] colours of the region
+   240 s [3/5] landmarks
+   284 s       ground under 1 landmarks
+   288 s       靜心湖, 4,524 triangles
+   288 s [4/5] 3 squares
+   413 s       3 of 3 squares
+   413 s [5/5] the view into the distance
+   423 s ready: C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\scenes\新竹
+3 squares, 2 borders of 2.048 km. Median, 95, 99 and 100 %:
+ground   bend at the border 0.016/0.156/0.697/1.516 m, inside 0.016/0.070/0.148/0.195 m; steps above 0.05 m that are not usual there: 15 places, 84 m, largest 0.844 m
+look     another material across the border 9.6%, inside 11.0%
+roads    96 edges meet, step 0.000/0.023/0.065/0.070 m, gap 0.000/0.000/0.000/0.000 m; 3 above the limit, 6 edges end without another
+rivers   8 meet, step 0.000/0.000/0.000/0.000 m; 0 above the limit, 0 end without another
+path     5 m meet, step 0.000/0.000/0.000/0.000 m; 7 m at one side only, 0 steps, 4 ends
+water    0 m meet, step none m; 0 m at one side only, 0 steps, 0 ends
+wet      7 cells of 8 m wet at both sides, 19 at one side only, inside 14
+bridges  13 cross a border, 4 with a step, 0 end there
+houses   113.0 within 10 m of a border, 100 at lines 256 m inside; 10 stand in one of the next square
+42 places in C:\Users\enoke\AppData\Local\Temp\claude\s\579422097956\scratchpad\onemap\made\regions\新竹\borders.json

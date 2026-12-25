@@ -1,0 +1,9 @@
+waited 0 s
+  ok   scene loads
+load time: 9601 ms, memory 689 MB, at most 837 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  實齋: stuck at (2.4, -30.4) height -6.88 before (1.8, -19.3) height -2.75
+  宏亮美術館: stuck at (-37.4, 18.3) height 2.30 before (7.3, 17.9) height -0.80
+  FAIL walked 2785 m through 15 houses, the highest storey reached on foot in 13, stuck in 2
+RESULT 1 FAILED

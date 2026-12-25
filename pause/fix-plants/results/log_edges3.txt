@@ -1,0 +1,9 @@
+(-4, 6)|(-4, 7): same ground seen by both within 0.0001 (half), 0.000 (99 %), 0.000 m at (-7942.0, -14336.0); above 5 cm on 0 m
+(-5, 6)|(-5, 7): same ground seen by both within 0.0001 (half), 0.000 (99 %), 0.000 m at (-9200.0, -14336.0); above 5 cm on 0 m
+(-2, 6)|(-2, 7): same ground seen by both within 0.0001 (half), 0.000 (99 %), 0.000 m at (-2164.0, -14336.0); above 5 cm on 0 m
+(-2, 8)|(-1, 8): same ground seen by both within 0.0001 (half), 0.000 (99 %), 0.003 m at (-2048.0, -17162.0); above 5 cm on 0 m
+(-3, 8)|(-3, 9): same ground seen by both within 0.0001 (half), 0.000 (99 %), 0.000 m at (-6078.0, -18432.0); above 5 cm on 0 m
+(-4, 9)|(-4, 10): same ground seen by both within 0.0002 (half), 0.000 (99 %), 0.000 m at (-8148.0, -20480.0); above 5 cm on 0 m
+(-8, -7)|(-8, -6): same ground seen by both within 0.0000 (half), 0.005 (99 %), 0.236 m at (-15638.0, 12288.0); above 5 cm on 4 m
+(-8, -6)|(-7, -6): same ground seen by both within 0.0000 (half), 0.001 (99 %), 0.034 m at (-14336.0, 11432.0); above 5 cm on 0 m
+100 s

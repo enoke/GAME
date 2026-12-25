@@ -1,0 +1,29 @@
+            if kind == "hall":
+                # Thin timber battens stop at the actual glazing, even on the angled bays.
+                face = lambda s, z, off: (*(o + x * s + y * off), z)
+                for level in p.storey.house.levels:
+                    rise = level.z - p.storey.level.z
+                    if not 0 < rise < p.high:
+                        continue
+                    for s0, s1, z0, z1 in holes(long, rise - 1.13, rise + 0.98, openings):
+                        if s1 - s0 < 0.04 or z1 - z0 < 0.02:
+                            continue
+                        sheet.box((s0, 0.002, z0), (s1, 0.044, z1), WALNUT, "timber", frame=(o, x, y), sides="xXYzZ")
+                        for j in range(19):
+                            foot = rise - 1.13 + 0.111 * j
+                            lo, hi = max(z0, foot), min(z1, foot + 0.104)
+                            if hi > lo:
+                                colour = (0.36, 0.215, 0.105) if j % 3 else (0.325, 0.19, 0.094)
+                                sheet.quad(face(s1, lo, 0.048), face(s0, lo, 0.048), face(s0, hi, 0.048), face(s1, hi, 0.048), colour, "timber")
+                for place, along, width, low, top, door, _ in p.room.holes:
+                    q = p._point(place)
+                    if door or abs((q - a) @ n) > 0.36:
+                        continue
+                    s = (q - a) @ u
+                    if not 0 < s < long:
+                        continue
+                    # Uprights only at the edges and middle of a fixed window.
+                    for mid in (s - width / 2, s, s + width / 2):
+                        sheet.box((mid - 0.022, -0.06, low), (mid + 0.022, 0.025, top), DARK, "metal", frame=(o, x, y), sides="xXyY")
+                    for z in (low, top - 0.04):
+                        sheet.box((s - width / 2, -0.05, z), (s + width / 2, 0.026, z + 0.04), DARK, "metal", frame=(o, x, y), sides="yYzZ")

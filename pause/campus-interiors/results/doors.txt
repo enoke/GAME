@@ -1,0 +1,36 @@
+house | key | campus | flood 0.25 m, banks barred (16:00) | flood 0.125 m, banks not barred (15:28) | walk in the game | reason
+高能光電實驗室 | 8d32 | nthu | shut | shut | not walked from the road yet | flight runs against the neighbour, walls on both sides
+捷英文物館 | ed92 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | da63 | nthu | shut | open | walked in and out from the road (c5) | its flight ends at the wall of bdc9
+教職員宿舍 | e1a0 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | f34f | nthu | open | shut | not walked from the road yet | edge of 14 to 25 cm at the foot of the stairs
+教職員宿舍 | bdc9 | nthu | shut | open | stopped or name shared with a house that stopped | the flight of da63 ends 0.9 m before its door
+教職員宿舍 | 816d | nthu | shut | shut | walked in and out from the road (c6) | edge of 14 to 25 cm at the foot of the stairs
+教職員宿舍 | 3031 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | bf46 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | b82b | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | a6ba | nthu | shut | shut | not walked from the road yet | edge of 14 to 25 cm at the foot of the stairs
+教職員宿舍 | 19fb | nthu | shut | - | stopped or name shared with a house that stopped | not looked at closer yet
+教職員宿舍 | 6991 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+倉庫 | 145e | nthu | shut | - | walked in and out from the road (c7) | not looked at closer yet
+倉庫 | 6354 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | b483 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | be65 | nthu | shut | - | not walked from the road yet | not looked at closer yet
+教職員宿舍 | 437e | nthu | shut | open | stopped or name shared with a house that stopped | not looked at closer yet
+教職員宿舍 | 8ee7 | nthu | open | shut | not walked from the road yet | edge of 14 to 25 cm at the foot of the stairs
+倉庫 | 581b | nthu | shut | shut | not walked from the road yet | flight runs against the neighbour
+教職員宿舍 | 4b80 | nthu | shut | open | stopped or name shared with a house that stopped | not looked at closer yet
+教職員宿舍 | b4cb | nthu | shut | open | stopped or name shared with a house that stopped | not looked at closer yet
+倉庫 | a17a | nthu | shut | shut | not walked from the road yet | flight lies between the walls of another flight
+辦公室 | 367c | nthu | shut | - | not walked from the road yet | not looked at closer yet
+倉庫 | 851e | nthu | shut | open | walked in and out from the road (g1) | not looked at closer yet
+倉庫 | 7fc7 | nthu | shut | shut | not walked from the road yet | flight runs against the neighbour
+交誼廳與自習室 | 8f71 | nycu | shut | shut | not walked from the road yet | door opens into the closed yard of 學生九舍 and 十舍
+人社三館 | 103f | nycu | shut | - | walked in and out from the road (n0) | not looked at closer yet
+宿舍附樓 | 4bfa | nycu | shut | shut | not walked from the road yet | closed yard
+宿舍附樓 | 7c30 | nycu | shut | shut | not walked from the road yet | closed yard
+實驗附樓 | 6d11 | nycu | shut | shut | not walked from the road yet | 14 m2 between two walls of 電子資訊大樓
+倉庫 | 8ac7 | nycu | shut | shut | not walked from the road yet | closed yard of 科學三館
+倉庫 | 87f9 | nycu | shut | - | not walked from the road yet | not looked at closer yet
+倉庫 | f9ef | nycu | shut | - | not walked from the road yet | not looked at closer yet
+282 other houses: open

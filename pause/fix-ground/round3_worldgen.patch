@@ -1,0 +1,948 @@
+--- a/worldgen/compose/bridges.py
++++ b/worldgen/compose/bridges.py
+@@ -58,6 +58,7 @@
+         self.type, self.layer = item["type"], _layer(item)
+         self.width = max(WIDTH.get(self.type, FOOT), road_width(item) + 1.0 if "lanes" in item["tags"] else 0.0)
+         self.length = float(len(self.line) - 1)
++        self.goes_on = False, False  # whether a way on the ground begins at its ends, see plan()
+ 
+     @property
+     def ends(self) -> tuple:
+@@ -145,12 +146,34 @@
+ def plan(features: list[dict], below, half: float, replaced=lambda item: False) -> list[tuple[Way, np.ndarray]]:
+     """All bridges of a region with the height of their decks, so that one which crosses several squares fits together."""
+     ways = [way for way in (Way(item, half) for item in features if is_bridge(item) and not replaced(item)) if way.length >= 3]
+-    return _profiles(ways, features, below) if ways else []
++    if not ways:
++        return []
++    ground = {_key(p) for item in features if item["kind"] == "highway" and item["shape"] == "line" and not is_bridge(item) for p in item["points"]}
++    for way in ways:
++        way.goes_on = tuple(end in ground for end in way.ends)
++    return _onto_each_other(_profiles(ways, features, below))
++
++
++def _onto_each_other(decks: list[tuple[Way, np.ndarray]]) -> list[tuple[Way, np.ndarray]]:
++    """A footbridge that ends on the deck of the road beside it ends at the height of that deck."""
++    size = np.cumsum([0, *(len(z) for _, z in decks)])
++    lines, heights = np.concatenate([way.line for way, _ in decks]), np.concatenate([z for _, z in decks])
++    owner, tree = np.repeat(np.arange(len(decks)), np.diff(size)), cKDTree(lines)
++    result = []
++    for i, (way, z) in enumerate(decks):
++        at, z = np.arange(len(z), dtype=float), z.copy()
++        for end, along in ((0, at), (-1, at[-1] - at)):
++            near = [k for k in tree.query_ball_point(way.line[end], 8.0) if decks[owner[k]][0].width > way.width and np.hypot(*(lines[k] - way.line[end])) < decks[owner[k]][0].width / 2]
++            if near:
++                off = heights[min(near, key=lambda k: np.hypot(*(lines[k] - way.line[end])))] - z[end]
++                z += off * np.exp(-along / 3) * (abs(off) < 0.6)
++        result.append((way, z))
++    return result
+ 
+ 
+ def clear(height: np.ndarray, grid: Grid, decks: list[tuple[Way, np.ndarray]], move=(0.0, 0.0)) -> np.ndarray:
+-    """Take away the ground that would come through a deck. At its two ends the deck lies on the ground, from there on it has some air below."""
+-    result = height.copy()
++    """Take away the ground that would come through a deck, and bring the way before its ends up to it."""
++    result, under = height.copy(), np.zeros(height.shape, bool)
+     for way, z in decks:
+         line = way.line - np.asarray(move, float)
+         near = np.nonzero(np.abs(line).max(1) < grid.half - way.width / 2 - 4)[0]
+@@ -164,6 +187,18 @@
+             row, col = (np.rint(v).astype(int) for v in grid.index(*(line[near] + side[near] * across).T))
+             low = height[row, col] - z[near] < 1.5  # else the way leads into a slope, and the map knows more than the heights
+             np.minimum.at(result, (row[low], col[low]), top[low])
++            under[row[t > 0], col[t > 0]] = True
++    for way, z in decks:
++        for (x, y), level, goes_on in zip(way.line[[0, -1]] - np.asarray(move, float), z[[0, -1]], way.goes_on):
++            if not goes_on or max(abs(x), abs(y)) > grid.half - 12:  # some end at the wall of a house
++                continue
++            gap, (row, col) = level - float(sample(result, grid, np.array([x]), np.array([y]))[0]), (int(round(float(v))) for v in grid.index(x, y))
++            if 0.03 < gap < 0.6:
++                part = np.s_[row - 4:row + 5, col - 4:col + 5]
++                away = np.hypot(*(v - w for v, w in zip(np.meshgrid(grid.x()[part[1]], grid.y()[part[0]]), (x, y))))
++                t = np.clip((8.0 - away) / 5.0, 0, 1)
++                raised = np.maximum(result[part], np.minimum(result[part] + gap * t * t * (3 - 2 * t), level))
++                result[part] = np.where(under[part], result[part], raised)
+     return result
+ 
+ 
+--- a/worldgen/compose/package.py
++++ b/worldgen/compose/package.py
+@@ -23,7 +23,7 @@
+ from ..materials import AERIAL, LAID, MATERIALS, MATES
+ from ..sources import canopy, elevation, geology, landcover, osm, photos, species
+ from ..sources.geocode import Place
+-from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, roads, skyline, street, terrain, town, walks, water
++from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, plots, report, roads, skyline, street, terrain, town, walks, water
+ 
+ FORMAT_VERSION = 1
+ SEA_FLOOR = -12.0
+@@ -132,6 +132,7 @@
+     if running:
+         wet |= running["wet"]
+     near = terrain.lay_paths(near, near_grid, found["map"], wet)
++    near = plots.level(near, near_grid, found["map"])
+     for landmark in famous:
+         if hasattr(landmark, "site"):
+             before = near
+--- a/worldgen/compose/terrain.py
++++ b/worldgen/compose/terrain.py
+@@ -3,10 +3,12 @@
+ from concurrent.futures import ThreadPoolExecutor
+ 
+ import numpy as np
++import shapely
+ from PIL import Image, ImageDraw
+ from scipy import ndimage
+ from scipy.spatial import cKDTree
+ from scipy.special import ndtri
++from shapely.geometry import Polygon
+ 
+ from ..geo import Grid
+ 
+@@ -283,11 +285,23 @@
+     return middle + fall[0] * row + fall[1] * col
+ 
+ 
++def _ramp(grid: Grid, rows: slice, cols: slice, ramp: list) -> np.ndarray:
++    """Heights between places on a line, see level_sites()."""
++    x, y = np.meshgrid(grid.x()[cols], grid.y()[rows])
++    places = np.array(ramp, float)
++    way = places[-1, :2] - places[0, :2]
++    way /= max(np.hypot(*way), 1e-9)
++    along = (places[:, :2] - places[0, :2]) @ way
++    return np.interp((x - places[0, 0]) * way[0] + (y - places[0, 1]) * way[1], along, places[:, 2])
++
++
+ def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:
+     """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order. "only": "cut" lowers it and never fills.
+ 
+     "even" instead of "height" lays a plane through what is there, which falls by that share of the steepness beyond 5 % only.
+-    "keep" are outlines of roads beside it, towards which the change dies out. A cut reaches its whole ring all the same, for a house stands there."""
++    "ramp" instead of it, [[x, y, z], ...] along a line, climbs evenly from each place to the next and is level before the first and behind the last.
++    "keep" are outlines of roads beside it, towards which the change dies out. A cut reaches its whole ring all the same, for a house stands there,
++    unless it has a "wall" as well, outlines again: only inside of them a cut goes before the roads and the width of one cell beside them."""
+     result = height.copy()
+     for site in sites:
+         spots = np.array([grid.index(x, y) for x, y in site["ring"]], float)
+@@ -311,7 +325,11 @@
+             if sheet.getbbox():
+                 free = np.clip(ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing / ROADSIDE, 0, 1)
+                 t = np.where(cut & (away == 0), t, t * free * free * (3 - 2 * free))
+-        change = (_plane(part, away == 0, grid, site["even"]) if "even" in site else site["height"]) - part
++                if site.get("wall"):
++                    x, y = np.meshgrid(grid.x()[c0:c1], grid.y()[r0:r1])
++                    roads, wall = (shapely.union_all([Polygon(ring).buffer(wide) for ring in site[k]]) for k, wide in (("keep", grid.spacing), ("wall", 0.0)))
++                    t[shapely.contains_xy(roads, x, y) & ~shapely.contains_xy(wall, x, y)] = 0
++        change = (_plane(part, away == 0, grid, site["even"]) if "even" in site else _ramp(grid, slice(r0, r1), slice(c0, c1), site["ramp"]) if "ramp" in site else site["height"]) - part
+         part += (np.minimum(change, 0) if cut else change) * t
+     return result.astype(np.float32)
+ 
+--- a/worldgen/compose/walks.py
++++ b/worldgen/compose/walks.py
+@@ -30,11 +30,16 @@
+ # How walk.gdshader draws a sheet. The first ones are the layers of LAID in materials.py, the others are painted.
+ SLABS, PAVERS, WAVES, PEBBLES, GRANITE, TURFSTONE, POURED, TAR, SETT = range(9)
+ TILED = 9
++TILE_SIDE = 0.1875  # metres of a small tile on a square
+ CARS, SCOOTERS, RUNNING, COURT, SOFT = range(10, 15)
+ WIDTH = {"footway": 2.0, "path": 1.4, "pedestrian": 4.5, "cycleway": 2.4, "steps": 2.2, "living_street": 3.4, "track": 3.0}
+-DOOR_FLOORS = ((PEBBLES, 0.32), (SLABS, 0.24), (PAVERS, 0.26), (GRANITE, 0.18))  # of a square before the houses of a school
++DOOR_FLOORS = ((PEBBLES, 0.26), (SLABS, 0.20), (PAVERS, 0.22), (GRANITE, 0.16), (TILED, 0.16))  # of a square before the houses of a school
+ TOWN_FLOORS = ((SLABS, 0.28), (PAVERS, 0.26), (WAVES, 0.12), (POURED, 0.16), (PEBBLES, 0.12), (GRANITE, 0.06))
+-PARK_FLOORS = ((TILED, 0.62), (PAVERS, 0.22), (PEBBLES, 0.16))  # of paths in parks and schools, where the map tells nothing closer
++PARK_FLOORS = ((TILED, 0.32), (POURED, 0.20), (PAVERS, 0.20), (PEBBLES, 0.12), (GRANITE, 0.16))  # of paths in parks and schools, where the map tells nothing closer
++# What photographs of a place show, by the name that the mark LAID gives it: how it is drawn, the number that picks its colour, and metres between its rows and their colour (1 red, 2 dark, 3 pale).
++LAID = "worldgen:laid"
++LOOKS = {"pink tiles": (TILED, 0.75, (5.625, 3.0)), "white tiles": (TILED, 0.25, (5.625, 2.0)), "white tiles, red rows": (TILED, 0.25, (1.5, 1.0)), "plates": (POURED, 0.6, (0.0, 0.0)), "pale slabs": (SLABS, 0.1, (0.0, 0.0)),
++         "red slabs": (SLABS, 0.7, (0.0, 0.0)), "dark slabs, pale rows": (SLABS, 0.9, (3.8, 3.0)), "slabs in grass": (GRANITE, 0.3, (0.0, 0.0)), "grey stones": (PAVERS, 0.1, (0.0, 0.0)), "washed, pale rows": (PEBBLES, 0.2, (6.0, 3.0))}
+ CAMPUS = {"university", "school", "college", "kindergarten", "hospital"}
+ # Metres across and along one court with the free space around it, and its number for the shader. What is not listed is played on grass.
+ COURTS = {"basketball": (19.0, 32.0, 1), "tennis": (18.0, 36.0, 2), "volleyball": (15.0, 24.0, 3), "badminton": (9.0, 17.0, 4), "multi": (19.0, 32.0, 1)}
+@@ -42,7 +47,8 @@
+ LANE = 1.22  # of a running track
+ BAY, DEEP = 2.5, 5.2  # one parked car
+ STALL, SHORT = 1.0, 2.0  # one scooter
+-RISE = 0.155  # of a step
++RISE, HIGH = 0.155, 0.175  # of a step, and where a flight is so steep that one could not set a foot down otherwise
++LIP = -1.0  # stands in place of the width of a strip for the edges of steps, see walk.gdshader
+ STAIR, TOO_STEEP = 0.62, 0.30  # metres that a flight climbs in one at most, and from which on a laid path gets steps
+ SKIRT = 0.15  # the edge reaches into the soil, so that no light falls through under it
+ TILE = 512.0
+@@ -245,12 +251,14 @@
+                 continue
+             bands = (0.0, 0.0)
+             if style == SETT and not cobbles:  # small tiles in a grid, and pale rows between larger fields
+-                style, bands = TILED, (5.0, 3.0)
++                style, seed, bands = LOOKS["pink tiles"]
+             if style in (SLABS, PAVERS, WAVES, PEBBLES, GRANITE) and shape.area > 900:
+                 style, seed = _square(shape, seed, seen, green, ground, houses)
+             corner, across, along, short, _ = _frame(shape)
+             if style not in (SETT, TAR, POURED, TILED) and 25 < shape.area <= 900 and campus.holds(shape.centroid):  # fields between bands of another stone
+                 style, bands = _floor(*spot, DOOR_FLOORS, 1.0), (short / max(1, round(short / 3.8)), 1.0 + int(2.99 * _dice(*spot, 5)))
++                bands = (round(bands[0] / TILE_SIDE) * TILE_SIDE, bands[1]) if style == TILED else bands
++            style, seed, bands = LOOKS.get(tags.get(LAID), (style, seed, bands))
+             if green is not None and shape.area > 600 and kind != "service" and not item.get("holes"):
+                 shape = _tidy(shape.difference(_beds(shape, green, ground)))
+             if put(Piece(style, shape, seed, 0.035, size=bands, frame=(corner, across, along))):
+@@ -272,14 +280,17 @@
+             points = _around(points, np.asarray(doors), ground)
+             whole = LineString(points)
+         x, y = whole.interpolate(0.5, normalized=True).coords[0]
+-        style, spot = _style(item, float(ground.at(lived, x, y)), x, y), _spot(item, x, y)
++        style, spot, green_joints = _style(item, float(ground.at(lived, x, y)), x, y), _spot(item, x, y), 0.8
+         if style is None:
+             continue
+         if style == SETT and not cobbles:
+             style = PAVERS
+         elif not cobbles and tags.get("surface", "") in ("", "paved", "paving_stones") and item["type"] != "steps" and parks.holds(Point(x, y)):
+-            style = _floor(*spot, PARK_FLOORS)
++            style, green_joints = _floor(*spot, PARK_FLOORS), 0.3
+         width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (1.0 if item["type"] == "steps" else 0.85 + 0.45 * _dice(*spot, 1))
++        seed = _dice(*spot, 2)
++        if style == GRANITE and item["type"] != "steps":  # in parks grass grows between the slabs, see walk.gdshader
++            seed = (int(seed * 10.99) + green_joints) / 11
+         free = own.cut(houses.cut(lanes.cut(whole.intersection(edge))))
+         ends = {tuple(np.round(points[0], 1)), tuple(np.round(points[-1], 1))}
+         for part in _parts(shapely.line_merge(free) if free.geom_type == "MultiLineString" else free, "LineString"):
+@@ -287,7 +298,7 @@
+             for dry in _dry(line, ground):
+                 for walk, steep in [(dry, True)] if item["type"] == "steps" else _climbs(dry, ground):
+                     shape = LineString(walk).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=1.5)
+-                    strips.append(Piece(style, shape, _dice(*spot, 2), 0.045, walk, float(width), steps=steep))
++                    strips.append(Piece(style, shape, seed, 0.045, walk, float(width), steps=steep))
+         result.done.add(id(item))
+ 
+     # Where paths meet, the wider one goes on and the others end at its edge, as they do at squares. If two sheets
+@@ -761,13 +772,13 @@
+     climb = float(level[-1] - level[0])
+     if not stepped(climb, length[-1]):
+         return _sheet(heap, piece, ground)
+-    count = max(2, round(climb / RISE))
++    count = max(2, round(climb / (RISE if climb < 0.58 * length[-1] else HIGH)))
+     rise = climb / count
+     starts = np.searchsorted(level, level[0] + rise * np.arange(count) + 1e-4)
+     starts = np.unique(np.concatenate([starts.clip(0, len(at) - 2)]))
+     tops = level[0] + rise * (np.searchsorted(level[0] + rise * np.arange(count), level[starts], side="right"))
+     stops = np.append(starts[1:], len(at) - 1)
+-    vertex, place, faces, run = [], [], [], 0.0
++    vertex, place, faces, run, lips = [], [], [], 0.0, []
+     before = level[0] - 0.1
+     for a, b, z in zip(starts, stops, tops + piece.lift):
+         deep = at[b] - at[a]
+@@ -781,7 +792,12 @@
+         run += deep
+         faces += [[k, k + 1, k + 3], [k, k + 3, k + 2], [k + 4, k + 5, k + 7], [k + 4, k + 7, k + 6]]
+         before = z
++        ahead = (q - p) / max(deep, 1e-6)
++        lips += [np.array([*(p + side - ahead * out), z + up]) for out, up in ((0.008, -0.045), (0.008, 0.004), (-0.05, 0.004)) for side in (u, -u)]
+     heap.add(np.concatenate(vertex), np.concatenate(place), np.array(faces), piece)
++    # The edge of every step is of paler concrete, else nobody would tell steps from a ramp when looking up.
++    k = np.arange(len(lips) // 6)[:, None, None] * 6
++    heap.add(np.array(lips), np.tile([[1.0, 1.0], [2.0, 1.0], [1.0, 1.05], [2.0, 1.05], [1.0, 1.1], [2.0, 1.1]], (len(k), 1)), k + [[0, 1, 3], [0, 3, 2], [2, 3, 5], [2, 5, 4]], Piece(POURED, piece.shape, piece.seed, piece.lift, line, LIP))
+     pick = np.unique(np.linspace(0, len(at) - 1, max(2, int(length[-1] / 0.7))).astype(int))
+     cheek = Piece(POURED, piece.shape, piece.seed, piece.lift, line, 0.0)
+     top = level[pick] + rise + 0.10
+--- /dev/null
++++ b/worldgen/compose/plots.py
+@@ -0,0 +1,98 @@
++"""Parking lots and courts are built level. The height model shows the hill they were dug into, houses and trees that the filter left, and the banks around them."""
++
++from __future__ import annotations
++
++import numpy as np
++import shapely
++from scipy import sparse
++from scipy.sparse.linalg import spsolve
++from shapely import STRtree
++from shapely.geometry import LineString, Polygon
++
++from ..geo import Grid
++from .ground import road_width
++from .roads import is_road
++from .terrain import level_sites
++
++FALLS = {"pitch": 0.01, "parking": 0.06, "motorcycle_parking": 0.06, "bicycle_parking": 0.06}  # how steep each of them may be
++ELSEWHERE = {"underground", "multi-storey", "rooftop", "street_side", "lane", "sheds", "carports"}  # not on the ground, or as high as the road
++APART, STEP = 6.0, 0.8  # courts closer together than this lie on one plane, unless the ground would have to change by more
++REACH = 25.0  # metres over which a lot bends from the height of a road at its edge to its own plane
++
++
++def _plane(x: np.ndarray, y: np.ndarray, z: np.ndarray, steepest: float) -> tuple[np.ndarray, float]:
++    """The plane on which most of the ground lies already, not steeper than allowed, and how far the rest is from it. A bank at the edge does not tilt it."""
++    frame, weight = np.column_stack([np.ones(len(x)), x, y]), np.ones(len(x))
++    for _ in range(12):
++        plane = np.linalg.lstsq(frame * weight[:, None], z * weight, rcond=None)[0]
++        weight = 1 / np.sqrt(np.maximum(np.abs(z - frame @ plane), 0.1))
++    steep = float(np.hypot(*plane[1:]))
++    if steep > steepest:
++        plane[1:] *= steepest / steep
++        plane[0] = np.median(z - frame[:, 1:] @ plane[1:])
++    return plane, float(np.abs(z - frame @ plane).max())
++
++
++def _bend(gap: np.ndarray, inside: np.ndarray, road: np.ndarray, spacing: float) -> np.ndarray:
++    """How far a lot leaves its plane to meet the roads at its edge: as they do there (gap), and less and less away from them."""
++    number = np.full(inside.shape, -1)
++    number[inside] = np.arange(inside.sum())
++    row, column = np.nonzero(inside)
++    own, left, right = np.full(len(row), (spacing / REACH) ** 2), np.zeros(len(row)), []
++    for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0)):
++        beside = row + dr, column + dc
++        next_, kerb = number[beside], road[beside]
++        own += (next_ >= 0) | kerb
++        left += np.where(kerb, gap[beside], 0.0)
++        right.append(np.column_stack([np.flatnonzero(next_ >= 0), next_[next_ >= 0]]))
++    pairs = np.vstack(right)
++    among = sparse.csr_matrix((np.ones(len(pairs)), pairs.T), (len(row), len(row)))
++    return spsolve((sparse.diags(own) - among).tocsc(), left)
++
++
++def level(height: np.ndarray, grid: Grid, features: list[dict]) -> np.ndarray:
++    """The ground with its parking lots and courts made level. The roads around them stay as they are, the lanes on them go along."""
++    areas = [f for f in features if f["shape"] == "area" and f["type"] in FALLS and len(f["points"]) > 3 and f["tags"].get("parking") not in ELSEWHERE]
++    outlines = [Polygon(np.asarray(f["points"], float)[:, :2]).buffer(0) for f in areas]
++    lanes = [LineString(np.asarray(f["points"], float)[:, :2]).buffer(road_width(f) / 2) for f in features if f["kind"] == "highway" and f["shape"] == "line" and is_road(f)]
++    roads, banks, lots = STRtree(lanes), [], []
++
++    def lay(shapes: list, steepest: float) -> bool:
++        whole = shapely.union_all(shapes)
++        x0, y0, x1, y1 = whole.bounds
++        (r0, c0), (r1, c1) = (np.floor(grid.index(*spot)).astype(int) for spot in ((x0, y1), (x1, y0)))
++        r0, c0, r1, c1 = max(r0 - 2, 0), max(c0 - 2, 0), min(r1 + 4, grid.size), min(c1 + 4, grid.size)
++        if r1 - r0 < 5 or c1 - c0 < 5:
++            return True
++        x, y = np.meshgrid(grid.x()[c0:c1], grid.y()[r0:r1])
++        inside = shapely.contains_xy(whole, x, y)
++        inside[[0, -1]] = inside[:, [0, -1]] = False
++        if inside.sum() < 8:
++            return True
++        z, cx, cy = height[r0:r1, c0:c1], x[inside].mean(), y[inside].mean()
++        plane, off = _plane(x[inside] - cx, y[inside] - cy, z[inside], steepest)
++        if len(shapes) > 1 and off > STEP:
++            return False
++        flat = plane[0] + plane[1] * (x - cx) + plane[2] * (y - cy)
++        around = whole.buffer(15.0)
++        near = [p for i in roads.query(around) for p in shapely.get_parts(lanes[i].intersection(around).difference(whole)) if p.geom_type == "Polygon" and p.area > 1.0]
++        kerb = shapely.contains_xy(shapely.union_all(near).buffer(grid.spacing / 2), x, y) & ~inside if near else np.zeros_like(inside)
++        lots.append((slice(r0, r1), slice(c0, c1), inside, flat[inside] + _bend(z - flat, inside, kerb, grid.spacing)))
++        steep, far = float(np.hypot(*plane[1:])), float(np.hypot(x1 - x0, y1 - y0)) + 10.0
++        way = plane[1:] / steep if steep > 1e-6 else np.array([1.0, 0.0])
++        ramp = [[cx + way[0] * s, cy + way[1] * s, plane[0] + steep * s] for s in (-far, far)]
++        banks.extend({"ring": np.asarray(shape.exterior.coords).tolist(), "ramp": ramp, "fade": float(np.clip(1.7 * off, 2.0, 8.0)), "keep": [np.asarray(p.exterior.coords).tolist() for p in near]} for shape in shapes)
++        return True
++
++    for steepest in sorted(set(FALLS.values())):
++        own = [p for f, o in zip(areas, outlines) if FALLS[f["type"]] == steepest for p in shapely.get_parts(o) if p.geom_type == "Polygon" and p.area > 30.0]
++        near = STRtree(own)
++        for group in shapely.get_parts(shapely.union_all([p.buffer(APART / 2) for p in own])):
++            members = [own[i] for i in near.query(group, predicate="contains")]
++            if not lay(members, steepest):
++                for shape in members:
++                    lay([shape], steepest)
++    result = level_sites(height, grid, banks)
++    for rows, columns, inside, heights in lots:  # last of all, for the bank of one may reach into the next
++        result[rows, columns][inside] = heights
++    return result
+--- a/worldgen/landmarks/nthu/__init__.py
++++ b/worldgen/landmarks/nthu/__init__.py
+@@ -95,9 +95,15 @@
+ def site(frame, ground, features) -> list[dict]:
+     m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
+     _houses(plain, features)
++    cuts = K.cuts(plain, features)
++    if K.lift(plain, features, {"劉炯朗館"}):
++        plain = K.Campus(frame, ground, far=True)
++        _houses(plain, features)
++        cuts = K.cuts(plain, features)
++    courts.aside(plain, features, cuts)
+     courts.lay(plain, features, "nthu")
+     known, exact = lake.site(m, features) + grounds.sites(m) + garden.sites(m), north.sites(plain) + south.sites(plain)
+-    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, K.cuts(plain, features)) + exact
++    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu") + exact
+ 
+ 
+ def trees(frame, features) -> list[dict]:
+--- a/worldgen/landmarks/nthu/courts.py
++++ b/worldgen/landmarks/nthu/courts.py
+@@ -9,10 +9,13 @@
+ import shapely
+ from shapely import STRtree
+ from shapely.geometry import LineString, Point, Polygon
+-from shapely.ops import substring
++from shapely.ops import nearest_points, substring
+ 
++from ...compose.bridges import is_bridge
+ from ...compose.ground import OWN, road_width
++from ...compose.plots import FALLS
+ from ...compose.roads import is_road
++from ...compose.walks import LAID
+ from . import kit as K
+ 
+ SMALL, LARGE = 60.0, 260.0  # square metres of a house up to which it gets a few slabs only, and from which on a square
+@@ -20,6 +23,15 @@
+ FAR = 60.0  # metres to a road or path from where on none is laid
+ BUSY = {"pitch", "track", "parking", "motorcycle_parking", "bicycle_parking", "water", "swimming_pool", "playground"}
+ DORMITORIES = {"dormitory", "house"}
++# What photographs of 2015 to 2024 show before some doors, see LOOKS in walks.py.
++FLOORS = {"nthu 化學館": "white tiles, red rows", "nthu 化工館": "white tiles, red rows", "nthu 工程四館": "pale slabs", "nthu 第二綜合大樓": "washed, pale rows", "nthu 第四綜合大樓": "washed, pale rows", "nthu 教育館": "grey stones",
++          "nthu 醫輔中心": "red slabs", "nthu 台積館": "plates", "nthu 蒙民偉樓": "plates", "nycu 工程三館": "plates", "nycu 工程四館": "plates", "nycu 管理一館": "dark slabs, pale rows", "nycu 行政大樓": "slabs in grass",
++          "nycu 中正堂": "plates"}
++CELL = 2.0  # metres between two heights of the ground
++ASIDE = "worldgen:aside"  # a way that has been moved away from a house
++RAMP = "worldgen:ramp"  # from where to where the ground below a square or flight climbs, see "ramp" in terrain.level_sites()
++FALL, STEEP = 0.10, 0.69  # how much a paved square may rise from one end to the other, and a flight of steps
++FLIGHT, LANDING = 4.4, 1.3  # metres that one climbs without a rest, and the length of the place for it
+ 
+ 
+ def _map(features: list[dict], m: K.Campus) -> tuple:
+@@ -41,22 +53,107 @@
+     return lines, paved, busy
+ 
+ 
++def aside(m: K.Campus, features: list[dict], cuts: list[dict]) -> None:
++    """Ways that pass close to a house whose floor lies far below them move away from it, by up to four metres.
++
++    The ground can go down only from one height to the next, so without room between the road and the wall the edge of the road would break away."""
++    deep = [(Polygon(cut["wall"][0]).buffer(-K.CLOSE), cut["height"] + K.CUT) for cut in cuts if "wall" in cut]
++    if not deep:
++        return
++    walls, moved = STRtree([p for p, _ in deep]), {}
++    spot = lambda p: tuple(np.round(p[:2], 2))
++    ways = [f for f in features if f["kind"] == "highway" and f["shape"] == "line" and len(f["points"]) > 1]
++    fixed = {spot(p) for f in ways if is_bridge(f) for p in f["points"]}
++    for f in ways:
++        half = (road_width(f) if is_road(f) else 2.0) / 2
++        room, line = half + CELL + K.BESIDE, LineString(np.asarray(f["points"], float)[:, :2])
++        near = [i for i in walls.query(line, predicate="dwithin", distance=room) if is_road(f) or deep[i][0].distance(line) > K.BESIDE + 0.4]  # a path that comes to the foot of the wall goes along down there
++        if ASIDE in f["tags"] or is_bridge(f) or f["tags"].get("tunnel", "no") != "no" or not near:
++            continue
++        p = np.asarray(f["points"], float)
++        along = np.r_[0, np.cumsum(np.hypot(*np.diff(p[:, :2], axis=0).T))]
++        more = [s for s in np.arange(3.0, along[-1] - 2, 3.0) if np.abs(along - s).min() > 1.5 and min(deep[i][0].distance(line.interpolate(s)) for i in near) < room + 6]  # so that it bends only there
++        s = np.sort(np.r_[along, more])
++        p = np.column_stack([np.interp(s, along, v) for v in p.T])
++        f["points"] = p.tolist()
++        for here, z in zip(p[:, :2], m.at(*m.campus(p[:, :2]).T)):
++            push = np.zeros(2)
++            for i in near:
++                lack, drop = room - deep[i][0].distance(Point(here)), np.clip((z - deep[i][1] - 0.6) / 0.8, 0, 1)
++                off = here - np.array(nearest_points(deep[i][0], Point(here))[0].coords[0])
++                push += off / max(np.hypot(*off), 0.3) * max(lack, 0.0) * drop
++            size = np.hypot(*push)
++            if size < 0.05 or spot(here) in fixed:
++                continue
++            push *= min(size, 4.0) / size
++            free = lambda q: min(deep[i][0].distance(Point(q)) for i in walls.query(Point(here).buffer(room + 4)))
++            share = next(v for v in (1.0, 0.75, 0.5, 0.25, 0.0) if not v or free(here + push * v) >= min(free(here), half + 0.8))  # not into the next house
++            if np.hypot(*push) * share > np.hypot(*(moved.get(spot(here), here) - here)):
++                moved[spot(here)] = here + push * share
++    for f in ways:
++        for p in f["points"]:
++            if spot(p) in moved:
++                p[:2] = moved[spot(p)].tolist()
++                f["tags"][ASIDE] = "yes"
++
++
+ def beside(features: list[dict], sites: list[dict]) -> list[dict]:
+-    """The same sites, which leave the roads around them as high as they are."""
+-    lanes = [LineString(np.asarray(f["points"], float)[:, :2]).buffer(road_width(f) / 2) for f in features if f["kind"] == "highway" and f["shape"] == "line" and is_road(f)]
+-    if not lanes:
+-        return sites
+-    tree, result = STRtree(lanes), []
++    """The same sites, which leave the roads around them as high as they are, and the parking lots and courts."""
++    plots = [Polygon(np.asarray(f["points"], float)[:, :2]).buffer(0) for f in features if f["shape"] == "area" and f["type"] in FALLS and len(f["points"]) > 3]
++    ways = [f for f in features if f["kind"] == "highway" and f["shape"] == "line" and (is_road(f) or ASIDE in f["tags"])]
++    lanes = [LineString(np.asarray(f["points"], float)[:, :2]).buffer((road_width(f) if is_road(f) else 2.0) / 2) for f in ways]
++    tree, level, result = STRtree(lanes), STRtree(plots), []
+     for site in sites:
+         around = Polygon(site["ring"]).buffer(site["fade"] + 5.0)
+-        near = [p for i in tree.query(around) for p in shapely.get_parts(lanes[i].intersection(around)) if p.geom_type == "Polygon" and p.area > 1.0]
++        path = around.difference(Polygon(site["ring"]).buffer(0.5))
++        near = [p for i in tree.query(around) for p in shapely.get_parts(lanes[i].intersection(around if is_road(ways[i]) else path)) if p.geom_type == "Polygon" and p.area > 1.0]
++        near += [p for i in level.query(around) for p in shapely.get_parts(plots[i].intersection(around)) if p.geom_type == "Polygon" and p.area > 1.0]
+         result.append(site | {"keep": [np.asarray(p.exterior.coords).tolist() for p in near]})
+     return result
+ 
+ 
+ def sites(features: list[dict], campus: str) -> list[dict]:
+     """What the squares ask of the ground: to be level enough to stand on. The floors of the houses go before, see cuts() in kit.py."""
+-    return beside(features, [{"ring": f["points"], "even": 0.25, "fade": 6.0} for f in features if f["shape"] == "area" and f["kind"] == "highway" and f["tags"].get(K.COURT, "").startswith(campus)])
++    return beside(features, [{"ring": f["points"], "even": 0.25, "fade": 6.0} for f in features if f["shape"] == "area" and f["kind"] == "highway" and f["tags"].get(K.COURT, "").startswith(campus) and RAMP not in f["tags"]])
++
++
++def ramps(features: list[dict], campus: str) -> list[dict]:
++    """The squares and flights before doors for which approach() found heights. They come after the floors of the houses, which would cut into the flights."""
++    result = []
++    for f in features:
++        if RAMP in f["tags"] and f["tags"].get(K.COURT, "").startswith(campus):
++            p = np.asarray(f["points"], float)[:, :2]
++            ring = p if f["shape"] == "area" else np.asarray(LineString(p).buffer(float(f["tags"]["width"]) / 2 + 0.6, cap_style="flat").exterior.coords)
++            result.append({"ring": ring.tolist(), **f["tags"][RAMP]})
++    return beside(features, result)
++
++
++def approach(ground, start: float, floor: float, deep: float, stop: float) -> list[tuple] | None:
++    """How one comes from a door to a road that lies higher or lower: [("floor" or "steps", from, height, to, height), ...] in metres before the door, or None.
++
++    ground gives the height of the land there. The square begins at start with the height floor and ends at deep, or nearer where steps need the room before stop."""
++    for end in [*np.arange(deep, start, -0.5), start]:
++        level = floor + float(np.clip(ground(end) - floor, -FALL * (end - start), FALL * (end - start)))
++        rest = ground(end) - level
++        square = [("floor", start, floor, end, level)]
++        if abs(rest) < 0.35:
++            return square
++        if abs(rest) > 2.5 and end > start + 2.0:  # nobody digs a deep yard into a slope
++            continue
++        for far in np.arange(end + 0.6, stop + 0.01, 0.2):
++            climb = ground(far) - level
++            count = max(1, int(np.ceil(abs(climb) / FLIGHT)))
++            long = (far - end - (count - 1) * LANDING) / count
++            if long > 0.3 and abs(climb) <= STEEP * long * count:
++                t, z = end, level
++                for k in range(count):
++                    if k:
++                        square.append(("floor", t, z, t + LANDING, z))
++                        t += LANDING
++                    square.append(("steps", t, z, t + long, z + climb / count))
++                    t, z = t + long, z + climb / count
++                return square
++    return None
+ 
+ 
+ def humps(m: K.Campus, features: list[dict], name: str, known: list[dict]) -> list[dict]:
+@@ -100,6 +197,18 @@
+     return bare
+ 
+ 
++def _clear(features: list[dict], corridor: Polygon, out: np.ndarray) -> None:
++    """Mapped paths along the same line give way to a flight of steps."""
++    for f in [f for f in features if f["kind"] == "highway" and f["shape"] == "line" and len(f["points"]) > 1 and K.COURT not in f["tags"] and not is_road(f) and not is_bridge(f)]:
++        line = LineString(np.asarray(f["points"], float)[:, :2])
++        inside = line.intersection(corridor)
++        if inside.length < 1.0 or not any(abs(np.subtract(p.coords[-1], p.coords[0]) @ out) > 0.8 * p.length for p in shapely.get_parts(inside) if p.length > 0.5):
++            continue
++        rest = [p for p in shapely.get_parts(line.difference(corridor)) if p.length > 1.0]
++        at = next(i for i, g in enumerate(features) if g is f)
++        features[at:at + 1] = [f | {"points": np.asarray(p.coords).tolist()} for p in rest]
++
++
+ def lay(m: K.Campus, features: list[dict], campus: str) -> None:
+     """A square before every main door, as wide as the house asks for, hedges at its sides, a way to the nearest road or path, and no trunk in front."""
+     features[:] = [f for f in features if not f["tags"].get(K.COURT, "").startswith(campus)]  # site() may run again, and the other campus has squares in the same map
+@@ -123,6 +232,16 @@
+             at = lambda s, t: front + side * s + out * t
+             rect = lambda s0, s1, t0, t1: Polygon([at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)])
+             rise = max(0.0, door.z - float(m.at(*at(0.0, 7.0))))
++
++            wide_bank = 1.7
++
++            def climb(shape: Polygon) -> dict:
++                """The heights below a square or a flight, and how wide the banks at its sides are. All of them know the whole way, for their banks overlap."""
++                t, z = np.array([legs[0][1:3], *[leg[3:] for leg in legs]], float).T
++                edge = np.asarray(shape.exterior.segmentize(2.0).coords)[:, :2]
++                off = m.at(*edge.T) - np.interp((edge - front) @ out, t, z)
++                return {"ramp": [[*m.scene(at(0.0, a)).tolist(), float(b)] for a, b in zip(t, z)], "fade": round(float(np.clip(wide_bank * np.abs(off).max(), 3.0, 9.0)), 1)}
++
+             steps = (4.6 if door.width > 3.2 else 3.4) + 0.34 * np.ceil(rise / 0.16)  # porch and stairs, see entrance()
+             if size > LARGE:
+                 half, deep = float(np.clip(door.width / 2 + 2.4 + size / 1500.0, 4.0, 10.0)), float(np.clip(6.0 + size / 160.0, 8.0, 14.0))
+@@ -134,13 +253,36 @@
+             path = LineString([at(0.0, deep), at(0.0, deep + 7.0)])
+             if (roads := lanes(path)) and path.intersects(kerb := shapely.union_all(roads)):  # a last strip of grass before the road is paved too
+                 deep += path.intersection(kerb).distance(Point(at(0.0, deep))) + 0.5
++            # How far it is to the first road or path across, and whether that lies much higher or lower.
++            axis, stop, kerb = LineString([at(0.0, 0.3), at(0.0, 34.0)]), 34.0, False
++            for shape, room in [(lines[i][0], lines[i][1] / 2 + 0.1 if lines[i][1] else 1.0) for i in ways.query(axis, predicate="intersects")] + [(w, 1.0) for w in found(walls, axis) if w.distance(Point(front)) > 1.0]:
++                cross = axis.intersection(shape)
++                near = min(shapely.get_parts(cross), key=lambda p: p.distance(Point(front)))
++                if room == 1.0 and near.geom_type == "Point" and shape.geom_type == "LineString":
++                    s = shape.project(near)
++                    ahead = np.subtract(shape.interpolate(s + 0.5).coords[0], shape.interpolate(max(s - 0.5, 0.0)).coords[0])
++                    if abs(ahead @ out) > 0.8 * np.hypot(*ahead):
++                        continue  # a path that comes to the door itself
++                if (far := near.distance(Point(front)) - room) < stop:
++                    stop, kerb = far, room != 1.0
++            porch, base = 4.6 if door.width > 3.2 else 3.4, door.z - K.CUT
++            land = lambda t: float(m.at(*at(0.0, t)))
++            start = porch if land(porch) >= base else steps
++            level = min(base, land(start))
++            legs = approach(land, start, level, max(min(deep, stop), start), stop)
++            if legs and len(legs) > 1:
++                deep = legs[0][3]
++            elif not legs and not kerb:  # a path close by comes down to the door
++                legs, wide_bank = [("floor", start, level, deep, level)], 6.0
+             whole = rect(-half, half, -0.1, deep)
+             old = shapely.union_all(found(floors, whole))
+             known = old.intersection(whole).area > 0.45 * whole.area and old.distance(Point(at(0.0, 1.5))) < 0.5  # a builder or the map has a square here
+             square = None if known else _part(whole.difference(shapely.union_all([old, *found(walls, whole), *lanes(whole)])), at(0.0, min(deep, steps) / 2), 6.0 if size > SMALL else 2.0)
+             surface = "paving_stones" if house.kind in DORMITORIES or size < LARGE else "concrete:plates" if house.kind in ("engineering", "lab", "sports") else "paving_stones"
+             if square is not None:
+-                add("highway", "pedestrian", "area", square.exterior.coords, house.name, area="yes", surface=surface)
++                look = {LAID: FLOORS[f"{campus} {house.name}"]} if f"{campus} {house.name}" in FLOORS else {}
++                look |= {RAMP: climb(square)} if legs else {}
++                add("highway", "pedestrian", "area", square.exterior.coords, house.name, area="yes", surface=surface, **look)
+                 if size > LARGE:
+                     for s in (-half - 0.7, half + 0.7):
+                         rest = LineString([at(s, 1.0), at(s, deep - 1.5)]).difference(shapely.union_all([g.buffer(0.7) for g in (old, *found(walls, whole.buffer(3)), *lanes(whole), *[line.buffer(1.4) for line in found(ways, whole.buffer(3))])]))
+@@ -150,6 +292,14 @@
+             # From the end of the square to the closest road or path that nothing stands before.
+             here = Point(at(0.0, deep - 0.5)) if square is None or square.distance(Point(at(0.0, deep - 0.5))) < 0.1 else square.representative_point()
+             ground = square if square is not None else whole
++            if square is not None and legs and len(legs) > 1:
++                wide = min(2 * half, door.width + 1.0, 6.0)
++                _clear(features, Polygon(m.scene(np.asarray(rect(-wide / 2 - 0.8, wide / 2 + 0.8, 0.0, legs[-1][3] + 0.5).exterior.coords))), np.subtract(*m.scene([out, 0 * out])))
++                for kind, *leg in legs[1:]:
++                    strip = LineString([at(0.0, leg[0]), at(0.0, leg[2])])
++                    add("highway", "steps" if kind == "steps" else "footway", "line", strip.coords, house.name, surface="concrete", width=f"{wide:.1f}", **{RAMP: climb(strip.buffer(wide / 2, cap_style="flat"))})
++                here = Point(at(0.0, legs[-1][3]))
++                ground = here.buffer(wide / 2)
+             if not any(line.distance(ground) < wide / 2 + 0.6 for line, wide in (lines[i] for i in ways.query(ground.buffer(12.0)))):
+                 near = sorted(ways.query(here.buffer(FAR)), key=lambda i: lines[i][0].distance(here))[:12]
+                 for i in near:
+--- a/worldgen/landmarks/nthu/kit.py
++++ b/worldgen/landmarks/nthu/kit.py
+@@ -38,10 +38,13 @@
+ 
+ 
+ CUT = 0.3  # how far the ground stays below a floor
++BESIDE = 2.6  # metres around a house in which it does
++CLOSE = 2.1  # nearer than that it has to, for the ground knows a height every 2 m only, and between them it would come through the wall
+ FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
+ COURT = "worldgen:court"  # marks the squares before main doors, see courts.py
+ BASE = "worldgen:base"  # tells the height of the ground floor of a house, see cuts()
+ DOOR = "worldgen:door"  # tells the house whose door way_in() put here, see cuts()
++LIFTED = "worldgen:lifted"  # metres by which lift() has moved the floor
+ 
+ 
+ def _whole(shape) -> list[Polygon]:
+@@ -652,9 +655,10 @@
+         low = min(v.base for v in house.volumes)
+         bare = [(v.shape, v.base) for v in house.volumes if v.base < low + 1.0 and not any(shape.buffer(0.5).contains(v.shape) for shape, _ in house.grounds)]  # what the builder set down without asking for the ground
+         for shape, base in (*house.grounds, *bare):
+-            ring = Polygon(shape.exterior).buffer(2.6, join_style="mitre").simplify(0.5)
++            ring = Polygon(shape.exterior).buffer(BESIDE, join_style="mitre").simplify(0.5)
+             rise = max(0.0, float(m.at(*np.asarray(ring.exterior.coords)[:, :2].T).max()) - base)
+-            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut"})
++            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut",
++                           "wall": [m.scene(np.asarray(Polygon(shape.exterior).buffer(CLOSE).exterior.coords)[:, :2]).tolist()]})
+         for door in house.doors:
+             base = min((b for _, b in house.grounds), key=lambda b: abs(b - door.z), default=door.z)
+             out, side = outward(door.heading), rightward(door.heading) * (door.width / 2 + 1.2)
+@@ -663,6 +667,32 @@
+     return result
+ 
+ 
++def lift(m: Campus, features: list[dict], fixed=()) -> bool:
++    """A house on a slope is entered where its floor meets the ground: when earth stands higher than the floor before the main door, the floor goes up to it,
++    by half a storey at most, and the other side gets a higher base. Changes what cuts() has written into the map; the houses have to be built again then.
++    fixed are names of houses whose surroundings are shaped by their builders."""
++    settled_, moved = [f for f in features if BASE in f["tags"]], False
++    if not settled_:
++        return False
++    outlines = STRtree([m.shape(f) for f in settled_])
++    for house in m.houses:
++        door = next((d for d in house.doors if d.main and not d.roof), None)
++        levels = [b for _, b in house.grounds]
++        if house.name in fixed or door is None or not levels or max(levels) - min(levels) > 0.1 or abs(door.z - levels[0]) > 0.4 or min(v.base for v in house.volumes) < levels[0] - 0.1:
++            continue
++        ahead = np.array([door.place + outward(door.heading) * t for t in (2.5, 3.5, 4.5, 5.5)])
++        more = float(np.clip(np.median(m.at(*ahead.T)) + 0.1 - levels[0], 0.0, 1.6))
++        if more < 0.35:
++            continue
++        for shape, _ in house.grounds:
++            for i in outlines.query(shape, predicate="intersects"):
++                own = outlines.geometries[i]
++                if own.intersection(shape).area > 0.7 * max(own.area, shape.area) and LIFTED not in settled_[i]["tags"]:
++                    settled_[i]["tags"] |= {BASE: round(settled_[i]["tags"][BASE] + more, 3), LIFTED: round(more, 2)}
++                    moved = True
++    return moved
++
++
+ def rooms(m: Campus, shape: Polygon, base: float, storeys: int, sh: float) -> None:
+     """Tell of storeys whose walls block() did not raise."""
+     if m.open is not None:
+--- a/worldgen/landmarks/nycu/__init__.py
++++ b/worldgen/landmarks/nycu/__init__.py
+@@ -95,10 +95,16 @@
+ def site(frame, ground, features) -> list[dict]:
+     plain = K.Campus(frame, ground, far=True)
+     _houses(plain, features)
++    cuts = K.cuts(plain, features)
++    if K.lift(plain, features, {"浩然圖書資訊中心", "人社一館", "人社二舘", "固態電子系統大樓", "學生活動中心"}):
++        plain = K.Campus(frame, ground, far=True)
++        _houses(plain, features)
++        cuts = K.cuts(plain, features)
++    courts.aside(plain, features, cuts)
+     courts.lay(plain, features, "nycu")
+     levels = [place for f in features if f["kind"] == "building" and replaces(f) and MODELS.get(f["tags"].get("name")) is library.build for place in library.site(plain, whole(plain.shape(f))[0])]
+     known, exact = grounds.site(features, ground) + waters.site(plain, features, PONDS), [{**place, "ring": plain.scene(place["ring"]).tolist()} for place in levels]
+-    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nycu") + courts.beside(features, K.cuts(plain, features)) + exact
++    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nycu") + courts.beside(features, cuts) + courts.ramps(features, "nycu") + exact
+ 
+ 
+ def _houses(m: K.Campus, features: list[dict]) -> None:
+--- a/worldgen/landmarks/nycu/grounds.py
++++ b/worldgen/landmarks/nycu/grounds.py
+@@ -24,7 +24,7 @@
+          [(331.5, -418.0), (343.9, -418.0), (346.0, -419.2), (346.9, -421.2), (346.9, -426.1), (331.5, -426.1)],
+          [(314.9, -433.8), (342.6, -433.8), (342.6, -457.2), (314.9, -457.2)], [(317.5, -402.3), (327.4, -402.3), (327.4, -410.8), (317.5, -410.8)]]
+ RAISED = 0.06
+-FLOOR = "worldgen:floor"
++FLOOR, LAWN = "worldgen:floor", "worldgen:lawn"  # grass that is called a floor is painted as asphalt
+ 
+ 
+ def fields(features: list[dict]) -> dict[str, Polygon]:
+@@ -33,12 +33,12 @@
+ 
+ def pave(features: list[dict]) -> None:
+     """The map paints every pitch as grass. A hard floor under the coloured ones keeps tufts from growing through them."""
+-    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場", PLAZA}]  # a map that was paved before
++    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場"} and LAWN not in f["tags"]]  # a map that was paved before
+     for f in [f for f in P.on_campus(features) if f["tags"].get("name") == PLAZA and f["kind"] == "highway" and f["shape"] == "area"]:
+         shift = np.subtract(P.area(f).bounds[:2], CORNER)
+         lawns = [(np.array([*ring, ring[0]]) + shift).tolist() for ring in LAWNS]
+         f["holes"] = lawns
+-        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {FLOOR: PLAZA}} for ring in lawns]
++        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {LAWN: PLAZA}} for ring in lawns]
+     for name, shape in fields(features).items():
+         if name in COURTS:
+             features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in shape.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: name}})
+--- a/worldgen/materials.py
++++ b/worldgen/materials.py
+@@ -57,7 +57,7 @@
+     Material("gravel", "rock_ground_02", "礫石", 3.0, (0.115, 0.110, 0.102), relief=0.03, gaps=0.7, mate="cobbles", share=0.4, damp=0.45),
+     Material("sand", "coast_sand_04", "沙", 3.9, (0.300, 0.240, 0.160), variety=0.35, relief=0.01, gaps=0.3, damp=0.3),
+     Material("path", "rocky_trail", "步道", 2.2, (0.160, 0.145, 0.120), relief=0.02, gaps=0.6, mate="soil", share=0.3, damp=0.1),
+-    Material("soil", "dirt_floor", "泥土", 2.07, (0.095, 0.072, 0.048), relief=0.02, gaps=0.5, damp=0.3),
++    Material("soil", "dirt_floor", "泥土", 2.07, (0.126, 0.095, 0.063), relief=0.02, gaps=0.5, damp=0.3),
+     Material("snow", "snow_02", "雪", 5.0, (0.800, 0.830, 0.870), relief=0.02, gaps=0.1),
+     Material("forest", "forest_leaves_03", "林地", 2.3, (0.100, 0.083, 0.055), relief=0.03, gaps=0.8, mate="litter", share=0.5),
+     Material("asphalt", "asphalt_pit_lane", "柏油", 2.0, (0.075, 0.075, 0.078), variety=0.2, relief=0.003, gaps=0.2),
+--- a/tests/test_bridges.py
++++ b/tests/test_bridges.py
+@@ -83,3 +83,17 @@
+         assert abs(a - b) < 0.05
+     left, right = decks[0][1][-1], decks[1][1][0]
+     assert abs(left - right) < 0.1
++
++
++def test_the_way_comes_up_to_the_end_of_a_bridge():
++    """Where the ground lies a little below the end of a deck, it rises to it, but not where the bridge ends at a wall. A footbridge that ends on the road beside it ends at the height of that deck."""
++    dip = (10 - 0.3 * (np.hypot(X - 8, Y) < 5) - 3.0 * (np.abs(X) < 5)).astype(np.float32)
++    bridge, onward = way((-8, 0), (8, 0)), way((8, 0), (40, 0), bridge="no")
++    for features, rises in (([bridge], False), ([bridge, onward], True)):
++        decks = bridges.plan(features, lambda x, y: np.full(np.shape(x), 10.0), GRID.half)
++        done = bridges.clear(dip, GRID, decks)
++        assert (sample(done, GRID, np.array([8.5, 9.0]), np.zeros(2)).min() > 9.9) == rises and done.max() <= 10.001
++        assert np.array_equal(done[np.abs(X) > 18], dip[np.abs(X) > 18])
++    lean = lambda x, y: 10 + 0.05 * np.asarray(y, float)
++    (_, road), (_, foot) = bridges.plan([way((-20, 0), (20, 0), kind="service", lanes="2"), way((-20, 9), (20, 3), kind="footway")], lean, GRID.half)
++    assert abs(foot[-1] - road[-1]) < 0.02 and abs(foot[0] - lean(-20, 9)) < 0.05
+--- a/tests/test_landmark_nthu.py
++++ b/tests/test_landmark_nthu.py
+@@ -151,6 +151,76 @@
+         assert after(*spots.T).max() < floor
+ 
+ 
++def test_a_road_above_a_deep_house_does_not_break_away():
++    """The floor lies 5 m below the road, 3 m of ground between the two: the road moves aside, its whole width keeps its height, and no earth gets into the rooms."""
++    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 4) / 8, 0, 1) + 0.0 * np.asarray(x, float)
++    features = [item("highway", "service", [(-60, 25), (-30, 25), (100, 25)], "line"), item("highway", "footway", [(-30, 25), (-30, -30)], "line"), item("highway", "footway", [(-60, 21.6), (100, 21.6)], "line")]
++    grid, m, shape = Grid(256, 2.0), K.Campus(FRAME, bank, far=True), Polygon(rect(0, 0, 40, 20))
++    shift = m.scene(np.zeros((1, 2)))[0]
++    for f in features:
++        f["points"] = (np.asarray(f["points"], float) + shift).tolist()
++    with m.house("館", shape):
++        base, _ = K.block(m, shape, 3, base=GROUND)
++    cuts = K.cuts(m, features)
++    courts.aside(m, features, cuts)
++    road, path, foot = (np.asarray(f["points"]) - shift for f in features[:3])
++    assert road[0, 1] == road[-1, 1] == 25 and road[(road[:, 0] > 0) & (road[:, 0] < 40), 1].min() > 26 and np.hypot(*np.diff(road, axis=0).T).max() < 60
++    assert np.array_equal(path, [[-30, 25], [-30, -30]]) and np.all(foot[:, 1] == 21.6), "what leads past and what lies at the foot of the wall stays"
++    x, y = np.meshgrid(grid.x(), grid.y())
++    near = terrain.level_sites(np.asarray(bank(x - shift[0], y - shift[1]), np.float32), grid, courts.beside(features, cuts))
++    along = np.arange(2, 38, 0.5)
++    edges = np.array([terrain.sample(near, grid, along + shift[0], np.interp(along, *road.T) + side + shift[1]) for side in (-2.2, 0, 2.2)])
++    assert edges.min() > GROUND + 4.9
++    rooms = np.stack(np.meshgrid(np.arange(0.2, 40, 0.8), np.arange(0.2, 20, 0.8)), -1).reshape(-1, 2) + shift
++    assert terrain.sample(near, grid, *rooms.T).max() < base
++    courts.aside(m, features, cuts)
++    assert np.array_equal(np.asarray(features[0]["points"]) - shift, road), "refresh() comes by here again"
++
++
++def test_a_door_below_a_slope_is_reached_by_a_level_square_and_steps():
++    """The land climbs 5 m from the house to the road before its main door. The floor goes up as far as it may, paving lies nearly level, and steps climb the rest."""
++    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 14) / 16, 0, 1) + 0.0 * np.asarray(x, float)
++    grid, shape = Grid(256, 2.0), Polygon(rect(0, 0, 40, 20))
++    shift = K.Campus(FRAME, bank, far=True).scene(np.zeros((1, 2)))[0]
++    land = lambda x, y: bank(np.asarray(x) - shift[0], np.asarray(y) - shift[1])
++    features = [item("highway", "residential", (np.array([(-60, 40), (100, 40)]) + shift).tolist(), "line"), item("highway", "footway", (np.array([(20, 21), (20, 40)]) + shift).tolist(), "line")]
++
++    def raise_house():
++        m = K.Campus(FRAME, land, far=True)
++        m.learn_ways(features)
++        with m.house("館", shape):
++            base = K.level(m, shape)
++            K.block(m, shape, 3, base=base)
++            K.entrance(m, shape, 20, 20, base)
++        return m, base
++
++    m, first = raise_house()
++    K.cuts(m, features)
++    assert K.lift(m, features)
++    m, floor = raise_house()
++    assert first + 0.35 < floor <= first + 1.61
++    assert not K.lift(m, features), "a floor goes up once"
++    cuts = K.cuts(m, features)
++    courts.lay(m, features, "nthu")
++    courts.lay(m, features, "nthu")
++    x, y = np.meshgrid(grid.x(), grid.y())
++    near = terrain.level_sites(np.asarray(land(x, y), np.float32), grid, courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu"))
++    after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
++    squares = [f for f in features if f["type"] == "pedestrian"]
++    flights = [f for f in features if f["type"] == "steps"]
++    assert len(squares) == 1 and flights
++    inner = Polygon(np.asarray(squares[0]["points"])).buffer(-2.6)
++    spots = np.array([p for p in np.stack(np.meshgrid(np.arange(-20, 60), np.arange(24, 40)), -1).reshape(-1, 2) + shift if inner.contains(Point(p))])
++    assert np.hypot(*[(after(*(spots + d).T) - after(*(spots - d).T)) / 2 for d in np.eye(2)]).max() < 0.13
++    way = np.arange(20.5, 39.5, 0.25)
++    level = after(20 + shift[0], way + shift[1])
++    assert level[0] < floor and abs(level[-1] - GROUND - 5) < 0.1 and np.abs(np.diff(level) / 0.25).max() < 0.75
++    ends = np.array([f["points"][k] for f in flights for k in (0, -1)]) - shift
++    assert after(*(ends[np.argmax(ends[:, 1])] + shift)) == pytest.approx(land(*(ends[np.argmax(ends[:, 1])] + shift)), abs=0.35)
++    path = next(f for f in features if f["type"] == "footway" and K.COURT not in f["tags"]) if any(f["type"] == "footway" and K.COURT not in f["tags"] for f in features) else None
++    assert path is None or np.asarray(path["points"])[:, 1].min() - shift[1] > ends[:, 1].max(), "the mapped path gives way to the steps"
++
++
+ def test_foundations_reach_below_a_slope():
+     for name, spec in list(buildings.TABLE.items())[:12]:
+         m = K.Campus(FRAME, slope)
+--- a/tests/test_landmark_nycu.py
++++ b/tests/test_landmark_nycu.py
+@@ -6,7 +6,8 @@
+ import pytest
+ from shapely.geometry import Polygon
+ 
+-from worldgen.geo import LocalFrame
++from worldgen.compose import ground, walks
++from worldgen.geo import Grid, LocalFrame
+ from worldgen.landmarks import TREES, nycu
+ from worldgen.landmarks.nthu import buildings
+ from worldgen.landmarks.nthu import kit as K
+@@ -176,6 +177,19 @@
+     assert len(greens) >= 6  # several fields fit on 100 by 50 metres
+ 
+ 
++def test_the_lawns_before_the_library_are_grass_and_no_hard_floor():
++    features = [item("amenity", "university", rect(-500, -500, 1000, 1000), name=P.UNIVERSITY), item("highway", "pedestrian", rect(-60, -60, 70, 100), name=grounds.PLAZA, surface="sett")]
++    for _ in range(2):  # again changes nothing
++        grounds.pave(features)
++    lawns = [f for f in features if (f["kind"], f["type"]) == ("landuse", "grass")]
++    size = 128
++    laid = walks.plan(features, np.zeros((size, size), np.float32), Grid(size, 2.0), np.zeros((size, size), bool), np.ones((size, size)), cobbles=False)
++    middle = Polygon(lawns[0]["points"]).representative_point()
++    assert len(lawns) == 4 and not laid.floors
++    assert laid.pieces[0].style == walks.TILED and not any(p.shape.contains(middle) for p in laid.pieces)
++    assert "floor" not in ground._draw(features, Grid(size, 2.0), laid.done)
++
++
+ def test_teaching_blocks_have_the_storeys_of_the_map():
+     m = campus(level)
+     assert blocks.builder("科學三館")(m, Polygon(rect(0, 0, 60, 40)), level) - FLOOR == pytest.approx(9 * blocks.STOREY)
+--- a/tests/test_walks.py
++++ b/tests/test_walks.py
+@@ -7,6 +7,7 @@
+ 
+ from worldgen.compose import ground, package, roads, street, terrain, walks
+ from worldgen.geo import Grid, LocalFrame
++from worldgen.landmarks.nthu import courts
+ from worldgen.region import files
+ from worldgen.sources import landcover as lc, osm
+ 
+@@ -232,11 +233,19 @@
+     assert not any(p.steps for p in lay([path], across(np.clip(x, 0, 0.45))).pieces)
+ 
+ 
+-def test_paths_in_a_park_have_square_tiles():
++def test_a_floor_known_from_photographs_is_laid_as_they_show_it():
++    school = area("amenity", "university", -100, -100, 100, 100)
++    court = area("highway", "pedestrian", -8, -8, 8, 8, surface="paving_stones", **{walks.LAID: "white tiles, red rows"})
++    found = walks.plan([school, court], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32), cobbles=False).pieces[0]
++    assert (found.style, found.seed, found.size) == walks.LOOKS["white tiles, red rows"]
++    assert set(courts.FLOORS.values()) <= set(walks.LOOKS)
++
++
++def test_paths_in_a_park_have_a_floor_of_their_own():
+     park = area("leisure", "park", -100, -100, 100, 100)
+     paths = [way("footway", [[-60, y], [60, y]], **tags) for y, tags in ((-300, {}), (0, {}), (30, {"surface": "asphalt"}))]
+     kinds = {walks._floor(170.0 * k, 0.0, walks.PARK_FLOORS) for k in range(40)}
+-    assert kinds == {walks.TILED, walks.PAVERS, walks.PEBBLES}
++    assert kinds == {style for style, _ in walks.PARK_FLOORS}
+     found = {round(float(p.shape.centroid.y)): p.style for p in walks.plan([park, *paths], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32), cobbles=False).pieces}
+     assert found[0] in kinds and found[30] == walks.TAR
+     abroad = walks.plan([park, paths[1]], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32)).pieces
+--- /dev/null
++++ b/tests/test_plots.py
+@@ -0,0 +1,62 @@
++"""Parking lots and courts on ground that is neither level nor smooth."""
++
++import numpy as np
++
++from worldgen.compose import plots
++from worldgen.compose.terrain import sample
++from worldgen.geo import Grid
++
++GRID = Grid(128, 2.0)
++
++
++def area(type_, ring, **tags):
++    return {"kind": "leisure" if type_ == "pitch" else "amenity", "type": type_, "shape": "area", "points": [*ring, ring[0]], "holes": [], "tags": tags}
++
++
++def box(x0, y0, x1, y1):
++    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
++
++
++def land(slope=0.05):
++    """A slope with humps, and a bank of 3 m that reaches into the east of the places."""
++    x, y = np.meshgrid(GRID.x(), GRID.y())
++    return (50 + slope * x + 0.5 * np.sin(x / 4.0) * np.sin(y / 5.0) + 3.0 / (1 + np.exp(-(x - 38.0)))).astype(np.float32)
++
++
++def spread(height, x0, y0, x1, y1):
++    x, y = (v.ravel() for v in np.meshgrid(np.arange(x0 + 2, x1 - 1, 1.0), np.arange(y0 + 2, y1 - 1, 1.0)))
++    z = sample(height, GRID, x, y)
++    frame = np.column_stack([np.ones(len(x)), x, y])
++    plane = np.linalg.lstsq(frame, z, rcond=None)[0]
++    return np.abs(z - frame @ plane).max(), np.hypot(*plane[1:]), np.median(z)
++
++
++def test_courts_are_level_and_lots_fall_with_the_land():
++    height = land()
++    court, lot = (0.0, 10.0, 40.0, 40.0), (0.0, -40.0, 40.0, -10.0)
++    result = plots.level(height, GRID, [area("pitch", box(*court)), area("parking", box(*lot)), area("parking", box(-60, -60, -30, -30), parking="underground")])
++    off, fall, middle = spread(result, *court)
++    assert off < 0.05 and fall < 0.011 and abs(middle - 51.0) < 0.5  # the bank does not lift it
++    off, fall, _ = spread(result, *lot)
++    assert off < 0.05 and 0.03 < fall < 0.061
++    assert np.array_equal(result[:, :20], height[:, :20])  # what lies under the ground changes nothing above
++    steep = np.hypot(*np.gradient(result, GRID.spacing))
++    assert steep.max() < 1.6  # the bank beside them is no wall
++
++
++def test_a_lot_meets_the_road_at_its_edge():
++    height = land()
++    road = {"kind": "highway", "type": "residential", "shape": "line", "points": [[-60.0, -2.0], [60.0, -2.0]], "holes": [], "tags": {"width": "7"}}
++    result = plots.level(height, GRID, [road, area("parking", box(0.0, -40.0, 30.0, -5.0))])
++    x = np.arange(4.0, 27.0, 1.0)
++    for y in (-2.0, 0.0):
++        assert np.allclose(sample(result, GRID, x, np.full(len(x), y)), sample(height, GRID, x, np.full(len(x), y)), atol=0.02)
++    step = np.abs(sample(result, GRID, x, np.full(len(x), -7.0)) - sample(result, GRID, x, np.full(len(x), -5.0)))
++    assert step.max() < 0.25
++
++
++def test_courts_side_by_side_share_a_plane():
++    result = plots.level(land(0.02), GRID, [area("pitch", box(-30, 0, -14, 30)), area("pitch", box(-11, 0, 5, 30))])
++    off, fall, _ = spread(result, -30, 0, -14, 30)
++    left, right = (sample(result, GRID, np.array([x]), np.array([15.0]))[0] for x in (-16.0, -9.0))
++    assert off < 0.05 and abs(left - right) < 0.1

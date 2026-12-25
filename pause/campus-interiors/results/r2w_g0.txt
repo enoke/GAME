@@ -1,0 +1,21 @@
+waited 48 s
+  ok   scene loads
+load time: 13141 ms, memory 691 MB, at most 840 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== indoors
+  資電館: stuck at (-2.2, -16.6) height -0.10 before (-1.1, -16.6) height -0.01
+  資電館: stuck at (-1.1, -11.8) height -0.10 before (-1.1, -12.1) height 0.06
+  體育館: stuck at (0.2, 28.5) height 1.78 before (0.2, 28.5) height -0.39
+  體育館: stuck at (0.1, 27.8) height -0.60 before (0.1, 27.0) height -0.37
+  體育館: stuck at (0.3, 27.8) height -0.60 before (0.1, 26.0) height 0.02
+  實齋: stuck at (4.1, -26.7) height -5.24 before (3.7, -26.8) height -5.37
+  實齋: stuck at (4.0, -29.0) height -5.77 before (4.0, -29.0) height -6.96
+  實齋交誼廳: stuck at (-3.8, 16.5) height -0.23 before (-2.6, 12.4) height 0.02
+  實齋交誼廳: stuck at (-4.3, 16.7) height -0.23 before (-3.8, 17.0) height 0.43
+  實齋交誼廳: stuck at (-4.3, 16.8) height -0.20 before (-5.0, 20.9) height 5.37
+  學生十三舍: stuck at (-13.9, 23.4) height -0.12 before (-13.9, 22.5) height 0.02
+  學生活動中心: stuck at (38.7, 14.8) height -1.14 before (41.7, 14.8) height -1.31
+  學生活動中心: stuck at (72.9, -0.0) height -0.86 before (72.1, -0.2) height -0.45
+  學生活動中心: stuck at (71.7, -0.0) height -0.24 before (71.1, -1.2) height 0.02
+  FAIL walked 2305 m through 8 houses, the highest storey reached on foot in 2, stuck in 6
+RESULT 1 FAILED

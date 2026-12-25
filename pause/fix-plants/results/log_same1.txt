@@ -1,0 +1,79 @@
+square -7 -6 middle at 1995.9 -221.3
+square -7 -7 middle at 1993.6 1826.7
+square -8 -6 middle at -52.1 -223.5
+square -8 -7 middle at -54.4 1824.5
+== nthu: 154 ha of 154
+  ground: median -0.002 m, 95 % within 0.47, 99 % 1.15, most 6.58; above 5 cm 40.7%, above 25 cm 9.8%
+    1600 m2 at [-539, 101] by -0.97
+    1600 m2 at [-219, 19] by -0.97
+    1600 m2 at [-580, 141] by -1.61
+    1600 m2 at [-660, 341] by -1.18
+    1600 m2 at [-660, 301] by -1.47
+    1596 m2 at [-579, 101] by -0.97
+    1572 m2 at [-500, 101] by -0.97
+    1476 m2 at [-660, 379] by -1.13
+    1448 m2 at [-621, 300] by -0.97
+    1384 m2 at [-140, -302] by -2.07
+    1320 m2 at [-499, 140] by +0.66
+    1260 m2 at [-143, 501] by -0.67
+  same strongest material on 80.1%
+    lawn     own [0.073, 0.093, 0.045] region [0.072, 0.089, 0.046] on 38%
+    asphalt  own [0.075, 0.077, 0.076] region [0.075, 0.077, 0.076] on 15%
+    forest   own [0.095, 0.082, 0.053] region [0.098, 0.083, 0.054] on 12%
+    paving   own [0.118, 0.114, 0.106] region [0.118, 0.114, 0.106] on 9%
+    grass    own [0.065, 0.085, 0.037] region [0.058, 0.077, 0.038] on 3%
+    soil     own [0.097, 0.078, 0.057] region [0.146, 0.121, 0.076] on 2%
+  trees above 4 m: 12263 and 12400, 9% at the same place, of these same kind 42%; low plants 5367 and 5483, 35%
+    {'acacia': (2347, 2641), 'bamboo': (907, 621), 'broadleaf': (2328, 2089), 'laurel': (986, 1213), 'clipped': (158, 237), 'camphor': (1226, 1298), 'royal_palm': (90, 145), 'alstonia': (489, 454)}
+  walk: 131688 and 131456 m2; by style {3: (5941, 6605), 6: (29759, 29351), 4: (1687, 1307), 1: (7775, 7585), 9: (25384, 25479), 0: (8747, 8702)}
+  road: 161027 and 161041 m2; by style {}
+== nycu: 121 ha of 121
+  ground: median +0.002 m, 95 % within 0.32, 99 % 0.72, most 3.94; above 5 cm 37.7%, above 25 cm 7.1%
+    1600 m2 at [581, -220] by -0.39
+    1600 m2 at [541, -260] by -0.39
+    1600 m2 at [379, -460] by +0.32
+    1596 m2 at [379, -420] by +0.31
+    1492 m2 at [620, -219] by -0.37
+    1400 m2 at [579, -260] by -0.38
+    1384 m2 at [-140, -302] by -2.07
+    1256 m2 at [415, -420] by +0.31
+    1236 m2 at [540, -296] by -0.39
+    1224 m2 at [583, -184] by -0.34
+    1220 m2 at [-181, -339] by -0.83
+    1180 m2 at [-138, -782] by +0.75
+  same strongest material on 82.6%
+    lawn     own [0.073, 0.093, 0.045] region [0.071, 0.089, 0.046] on 32%
+    paving   own [0.118, 0.114, 0.106] region [0.118, 0.114, 0.106] on 24%
+    asphalt  own [0.077, 0.077, 0.079] region [0.077, 0.077, 0.078] on 19%
+    forest   own [0.097, 0.083, 0.054] region [0.098, 0.084, 0.054] on 4%
+    soil     own [0.097, 0.078, 0.057] region [0.146, 0.121, 0.076] on 1%
+    moss     own [0.086, 0.103, 0.05] region [0.097, 0.108, 0.063] on 1%
+  trees above 4 m: 6340 and 6429, 9% at the same place, of these same kind 45%; low plants 2393 and 2406, 41%
+    {'clipped': (217, 358), 'alstonia': (311, 439), 'camphor': (734, 607), 'bamboo': (221, 131), 'laurel': (284, 365), 'cherry': (869, 802), 'broadleaf': (1166, 1105), 'banyan': (860, 898)}
+  walk: 119193 and 118769 m2; by style {3: (4890, 5659), 0: (9177, 8674), 10: (41909, 41549), 1: (6859, 6574), 4: (3333, 3459), 9: (18898, 18804)}
+  road: 146290 and 146121 m2; by style {3: (50787, 50612)}
+== path: 20 ha of 20
+  ground: median +0.000 m, 95 % within 0.34, 99 % 0.67, most 2.95; above 5 cm 43.9%, above 25 cm 7.6%
+    1124 m2 at [21, 137] by -0.46
+    908 m2 at [101, 145] by -0.41
+    892 m2 at [61, 144] by +0.56
+    756 m2 at [23, 108] by -0.43
+    728 m2 at [-57, 131] by +0.43
+    716 m2 at [-16, 137] by -0.29
+    604 m2 at [219, 133] by -0.38
+    536 m2 at [299, 63] by -0.47
+    528 m2 at [304, 24] by +0.31
+    472 m2 at [180, 135] by -0.30
+    460 m2 at [336, -22] by -0.34
+    396 m2 at [269, 99] by -0.33
+  same strongest material on 83.5%
+    lawn     own [0.073, 0.093, 0.045] region [0.073, 0.088, 0.047] on 40%
+    forest   own [0.096, 0.083, 0.053] region [0.099, 0.085, 0.055] on 17%
+    asphalt  own [0.075, 0.076, 0.076] region [0.075, 0.076, 0.076] on 11%
+    soil     own [0.097, 0.078, 0.057] region [0.146, 0.121, 0.076] on 5%
+    grass    own [0.066, 0.085, 0.037] region [0.058, 0.077, 0.038] on 5%
+    paving   own [0.118, 0.114, 0.106] region [0.118, 0.114, 0.106] on 3%
+  trees above 4 m: 1919 and 1901, 7% at the same place, of these same kind 32%; low plants 1231 and 1175, 36%
+    {'bamboo': (290, 82), 'acacia': (320, 515), 'broadleaf': (363, 236), 'banyan': (210, 246), 'alstonia': (45, 69), 'bush': (142, 159), 'camphor': (190, 202), 'bald_cypress': (3, 14)}
+  walk: 19594 and 19626 m2; by style {1: (1394, 928), 4: (314, 591), 3: (1218, 1441)}
+  road: 14397 and 14397 m2; by style {}

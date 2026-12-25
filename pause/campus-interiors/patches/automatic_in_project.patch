@@ -1,0 +1,14 @@
+diff --git a/godot/scripts/automatic.gd b/godot/scripts/automatic.gd
+index 431dd25..e8395ad 100644
+--- a/godot/scripts/automatic.gd
++++ b/godot/scripts/automatic.gd
+@@ -255,6 +255,9 @@ func _indoors() -> void:
+ 			var here := float(number + tour.size() - steps.size())  # which step of the way, for ways without --back
+ 			var goal: Vector3 = house.place * Vector3(step[0], step[2], -step[1])
+ 			if here in route.jumps:
++				main.world.follow(goal + Vector3.UP * Player.EYE, true)
++				for wait in 2:
++					await get_tree().physics_frame  # until the floor of the other storey carries
+ 				player.position = goal + Vector3.UP * 0.05
+ 				player.velocity = Vector3.ZERO
+ 			var budget := int(480.0 / 6.0 * (Vector2(goal.x - player.position.x, goal.z - player.position.z).length() / 2.4 + 1.6))

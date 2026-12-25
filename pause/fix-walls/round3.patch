@@ -1,0 +1,1915 @@
+--- a/godot/scripts/models.gd
++++ b/godot/scripts/models.gd
+@@ -116,6 +116,8 @@
+ 		if node.name.begins_with("lotus"):
+ 			_seasonal.append(node)
+ 			node.visible = node.name.begins_with("lotus_dry") == _winter
++		if node.name.begins_with("ramp"):  # carries the feet over steps, for the eye the steps are there
++			node.visible = false
+ 		var box := node.mesh.get_aabb()
+ 		var entry := {"node": node, "until": until, "from": from, "middle": box.get_center()}
+ 		for kind: String in SEEN:
+--- a/godot/shaders/surface.gdshader
++++ b/godot/shaders/surface.gdshader
+@@ -159,10 +159,11 @@
+ 		colour *= (1.0 + (whim - 0.5) * 0.08 * clear) * (0.955 + 0.09 * hash(floor(box) + floor(tint.gb * 500.0)));
+ 		colour *= 1.0 - 0.07 * step(0.985, hash(floor(at / vec2(5.0, 7.0)) + 63.0));
+ 		// Cement is darker than pale tiles and paler than dark ones.
+-		vec3 cement = vec3(0.20, 0.19, 0.175) * mix(1.25, 0.65, smoothstep(0.10, 0.30, colour.g)) * (courses ? 0.6 : 1.0);
+-		colour = mix(colour, mix(cement, colour, 0.25), joint * 0.8);
++		vec3 cement = vec3(0.20, 0.19, 0.175) * mix(1.25, 0.65, smoothstep(0.10, 0.30, colour.g)) * (courses ? 0.4 : 1.0);  // slabs hang before a dark gap
++		colour = mix(colour, mix(cement, colour, courses ? 0.05 : 0.25), joint * (courses ? 0.95 : 0.8));
+ 		n = normalize(n + (t * (hash(number + 5.0) - 0.5) + b * (hash(number + 9.0) - 0.5)) * 0.03 * clear);
+ 		rough = mix(mix(0.40, 0.30 + 0.16 * whim, clear), 0.85, joint);
++		rough = mix(rough, 0.85, smoothstep(0.6, 0.9, out_there.y));  // feet and dust take the gloss from floors
+ 		specular = 0.5;
+ 	}
+ 	vec2 spot = UV + tint.rg * 131.0;  // walls of different colour do not wear the same stains
+@@ -188,7 +189,7 @@
+ 		light += behind;
+ 		// Panes are never quite flat, and no two stand exactly alike.
+ 		vec2 sheet = floor(UV / vec2(1.4, 1.65));
+-		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 1.3) - 0.5) + b * (noise(UV * 1.1 + 40.0) - 0.5)) * 0.016);
++		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 0.8) - 0.5) + b * (noise(UV * 0.7 + 40.0) - 0.5)) * 0.006);
+ 		colour = vec3(0.012);
+ 		rough = 0.04;
+ 	} else if ((windows == 1 || windows == 2) && UV.y > 0.0 && upright && known) {
+@@ -248,12 +249,13 @@
+ 		n = normalize(mix(n, wavy, gap));
+ 	} else if (windows == 3 && known) {
+ 		// Aluminium windows: a frame with sashes that slide past each other, most with a row of fixed lights above them, some with another below.
+-		// The numbers on the corners count cells, the screen tells how large they really are. Every forty rows stand for another way to divide them, from the 160th on with green glass, see _sashes() in kit.py.
++		// The numbers on the corners count cells, the screen tells how large they really are. Every forty rows stand for another way to divide them, from the 160th on with green glass, from the 320th on with lamps that burn by day, see _sashes() in kit.py.
+ 		vec2 real = clamp(vec2(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / abs(turn), vec2(0.1), vec2(4.0));
+ 		vec2 size = BAY * real, cell = floor(UV / BAY), at = (fract(UV / BAY) - 0.5) * size, half_size = size * 0.5, pixel = max(width * real, vec2(0.001));
+-		vec3 dye = cell.y >= 160.0 ? vec3(0.40, 0.82, 0.76) : vec3(1.0);
++		float warm = step(320.0, cell.y);  // a restaurant: bright behind every pane, and nothing before it
++		vec3 dye = cell.y >= 160.0 && warm < 0.5 ? vec3(0.40, 0.82, 0.76) : vec3(1.0);
+ 		float style = mod(floor(cell.y / 40.0), 4.0), number = hash(cell + floor(tint.rg * 400.0)), second = fract(number * 7.13), third = fract(number * 31.7);
+-		float shown = step(2.6, size.y);  // glass from floor to ceiling is a front one looks into: no screen, no curtain
++		float shown = max(warm, step(2.6, size.y));  // glass from floor to ceiling is a front one looks into: no screen, no curtain
+ 		float over = style == 2.0 || size.y < 1.5 ? 9.0 : half_size.y - clamp(0.28 * size.y, 0.40, 0.75), under = style == 1.0 && size.y > 1.7 ? 0.24 * size.y - half_size.y : -9.0;
+ 		float count = clamp(floor(size.x / (style == 1.0 || style == 3.0 ? 0.68 : 1.05) + 0.5), 1.0, 5.0), wide = size.x / count;
+ 		float which = clamp(floor((at.x + half_size.x) / wide), 0.0, count - 1.0), beside = wide * 0.5 - abs(at.x + half_size.x - (which + 0.5) * wide);
+@@ -278,6 +280,12 @@
+ 		vec2 chamber = vec2(size.x + 0.5, 3.3);
+ 		vec4 view = room(vec2(at.x + chamber.x * 0.5, clamp(at.y + half_size.y + max(2.9 - size.y, 0.0) * 0.75, 0.0, 3.29)) + cell * chamber, into, chamber, 11.0 + floor(tint.b * 300.0));
+ 		view.rgb = mix(view.rgb, vec3(0.03), smoothstep(0.1, 0.6, max(pixel.x, pixel.y))) * dye;
++		if (warm > 0.5) {  // tubes in rows below the ceiling, and what they light
++			vec2 slope = into.xy / max(into.z, 0.06);
++			float deep = max(half_size.y + 0.25 - at.y, 0.0) / max(slope.y, 0.001), blur = 0.05 + pixel.y * 2.0 / max(slope.y, 0.05);
++			float tube = strip(fract(deep / 2.6) * 2.6 - 1.3, 0.07, min(blur, 0.5)) * step(0.3, fract((at.x + slope.x * deep) / 1.9 + cell.x * 0.37)) * step(deep, 8.0);
++			view = vec4(view.rgb * vec3(2.7, 1.75, 0.95) + vec3(0.95, 0.62, 0.30) * tube, 1.0);
++		}
+ 		cloth.rgb *= dye;
+ 		float seen = (1.0 - frame) * (1.0 - paper) * (1.0 - board);
+ 		pane = seen * (1.0 - away);
+@@ -290,10 +298,10 @@
+ 		filled = mix(filled, vec3(0.34, 0.35, 0.33) * (0.85 + 0.3 * third), paper);
+ 		filled = mix(filled, vec3(0.40, 0.40, 0.38) * (0.70 + 0.30 * step(0.4, fract(at.y * 15.0))), board);
+ 		colour = mix(filled, colour * lower, frame) * (1.0 - 0.45 * seal);
+-		float working = 1.0 + 1.6 * step(0.70, fract(number * 17.3));  // lamps that burn by day
++		float working = 1.0 + 1.6 * step(0.70, fract(number * 17.3)) * (1.0 - warm);  // lamps that burn by day
+ 		light += (view.rgb * vec3(0.90, 1.0, 0.95) * let_in * working * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * seen * (1.0 - 0.45 * net);
+ 		rough = mix(rough, 0.05, pane);
+-		n = normalize(plain + (t * (hash(leaf + 3.0) - 0.5) + b * (hash(leaf + 9.0) - 0.5)) * 0.034 * pane + (t * (noise(UV * 1.9) - 0.5) + b * (noise(UV * 1.7 + 40.0) - 0.5)) * 0.010 * pane);
++		n = normalize(plain + (t * (hash(leaf + 3.0) - 0.5) + b * (hash(leaf + 9.0) - 0.5)) * 0.034 * pane + (t * (noise(UV * 0.9) - 0.5) + b * (noise(UV * 0.8 + 40.0) - 0.5)) * 0.004 * pane);
+ 		pane *= 1.0 - 0.6 * net;
+ 	} else if (windows == 4 && known) {
+ 		// Glass doors, every cell a leaf, counted from the middle of the door. Behind them lies a hall that is never dark.
+--- a/tests/test_landmark_nthu.py
++++ b/tests/test_landmark_nthu.py
+@@ -70,6 +70,13 @@
+     assert "building:levels" not in small[2]["tags"]  # belongs to another school
+ 
+ 
++def test_a_part_that_touches_a_modelled_house_belongs_to_it(small):
++    small += [item("building:part", "yes", rect(-364, 110, 20, 20), height="80"), item("building:part", "yes", rect(-340, 110, 20, 20), height="80")]
++    nthu.amend(small)
++    touching, apart = [f for f in small if f["kind"] == "building:part"]
++    assert nthu.replaces(touching) and not nthu.replaces(apart)  # else it is drawn as a tower beside the house
++
++
+ def test_amend_twice_changes_nothing(small):
+     nthu.amend(small)
+     again = copy.deepcopy(small)
+@@ -130,6 +137,50 @@
+     assert heights[-1] == pytest.approx(z, abs=0.1)
+ 
+ 
++@pytest.mark.parametrize("gap", [12.0, 7.0, 5.0, 3.0])
++def test_steps_before_a_door_leave_a_way_to_the_next_house(gap):
++    """The door lies twelve steps above the ground and looks at the wall of a neighbour."""
++    house, other = Polygon(rect(-20, 0, 40, 30)), Polygon(rect(-20, -gap - 20, 40, 20))
++    m = K.Campus(FRAME, level)
++    m.learn_ways([item("building", "yes", s.exterior.coords) for s in (house, other)])
++    for name, shape in (("甲館", house), ("乙館", other)):
++        with m.house(name, shape):
++            K.block(m, shape, 2, base=GROUND + 1.9)
++            if shape is house:
++                p, way, z = K.entrance(m, shape, 0.0, 0.0, GROUND + 1.9)
++    walk = Walk(level, m)
++    free = [y for y in np.arange(-gap + 0.05, 0.0, 0.05) if walk.floor(p[0], y, GROUND + 3) < GROUND + 0.1]
++    assert len(free) * 0.05 > min(1.4, gap - 1.9)
++    lane = -gap + 0.7
++    routes = [[(16, lane), (0, lane), (0, -0.6)]] + [[(16 * s, lane), (13 * s, lane), (13 * s, -0.7), (0, -0.7)] for s in (-1, 1)]
++    reached = []
++    for route in routes:
++        heights, walls = walk.along(m.scene(route))
++        reached.append(walls == [] and np.abs(np.diff(heights)).max() < STEP and heights[-1] == pytest.approx(z, abs=0.1))
++    assert reached[0] == (gap > 6.0) and any(reached)
++
++
++def test_no_door_opens_into_a_closed_yard_or_onto_the_steps_of_another_house():
++    """The road is nearest behind the yard, and the ground is highest there."""
++    low, around = Polygon(rect(0, 0, 30, 10)), Polygon([(-8, 0), (0, 0), (0, 30), (30, 30), (30, 0), (38, 0), (38, 38), (-8, 38), (-8, 0)])
++    ways = item("highway", "service", [(-60, 44), (90, 44)], "line")
++
++    def door_of(ground, *others):
++        m = K.Campus(FRAME, ground)
++        m.learn_ways([ways, *(item("building", "yes", s.exterior.coords) for s in (low, *others))])
++        with m.house("館", low):
++            K.block(m, low, 2, base=GROUND)
++        return m, m.houses[0].doors[0].place
++
++    assert door_of(level)[1][1] == pytest.approx(10, abs=0.2)
++    m, place = door_of(level, around)
++    assert place[1] == pytest.approx(0, abs=0.2)
++    second = Polygon(rect(0, -14, 30, 10))  # its long side looks at the door of the first
++    with m.house("館二", second):
++        K.block(m, second, 2, base=GROUND)
++    assert m.houses[1].doors[0].place[1] == pytest.approx(-14, abs=0.2)
++
++
+ def test_a_house_keeps_its_floor_when_the_ground_of_its_neighbour_is_cut():
+     def raise_both(m, features):
+         m.learn_ways(features)
+@@ -151,6 +202,76 @@
+         assert after(*spots.T).max() < floor
+ 
+ 
++def test_a_road_above_a_deep_house_does_not_break_away():
++    """The floor lies 5 m below the road, 3 m of ground between the two: the road moves aside, its whole width keeps its height, and no earth gets into the rooms."""
++    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 4) / 8, 0, 1) + 0.0 * np.asarray(x, float)
++    features = [item("highway", "service", [(-60, 25), (-30, 25), (100, 25)], "line"), item("highway", "footway", [(-30, 25), (-30, -30)], "line"), item("highway", "footway", [(-60, 21.6), (100, 21.6)], "line")]
++    grid, m, shape = Grid(256, 2.0), K.Campus(FRAME, bank, far=True), Polygon(rect(0, 0, 40, 20))
++    shift = m.scene(np.zeros((1, 2)))[0]
++    for f in features:
++        f["points"] = (np.asarray(f["points"], float) + shift).tolist()
++    with m.house("館", shape):
++        base, _ = K.block(m, shape, 3, base=GROUND)
++    cuts = K.cuts(m, features)
++    courts.aside(m, features, cuts)
++    road, path, foot = (np.asarray(f["points"]) - shift for f in features[:3])
++    assert road[0, 1] == road[-1, 1] == 25 and road[(road[:, 0] > 0) & (road[:, 0] < 40), 1].min() > 26 and np.hypot(*np.diff(road, axis=0).T).max() < 60
++    assert np.array_equal(path, [[-30, 25], [-30, -30]]) and np.all(foot[:, 1] == 21.6), "what leads past and what lies at the foot of the wall stays"
++    x, y = np.meshgrid(grid.x(), grid.y())
++    near = terrain.level_sites(np.asarray(bank(x - shift[0], y - shift[1]), np.float32), grid, courts.beside(features, cuts))
++    along = np.arange(2, 38, 0.5)
++    edges = np.array([terrain.sample(near, grid, along + shift[0], np.interp(along, *road.T) + side + shift[1]) for side in (-2.2, 0, 2.2)])
++    assert edges.min() > GROUND + 4.9
++    rooms = np.stack(np.meshgrid(np.arange(0.2, 40, 0.8), np.arange(0.2, 20, 0.8)), -1).reshape(-1, 2) + shift
++    assert terrain.sample(near, grid, *rooms.T).max() < base
++    courts.aside(m, features, cuts)
++    assert np.array_equal(np.asarray(features[0]["points"]) - shift, road), "refresh() comes by here again"
++
++
++def test_a_door_below_a_slope_is_reached_by_a_level_square_and_steps():
++    """The land climbs 5 m from the house to the road before its main door. The floor goes up as far as it may, paving lies nearly level, and steps climb the rest."""
++    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 14) / 16, 0, 1) + 0.0 * np.asarray(x, float)
++    grid, shape = Grid(256, 2.0), Polygon(rect(0, 0, 40, 20))
++    shift = K.Campus(FRAME, bank, far=True).scene(np.zeros((1, 2)))[0]
++    land = lambda x, y: bank(np.asarray(x) - shift[0], np.asarray(y) - shift[1])
++    features = [item("highway", "residential", (np.array([(-60, 40), (100, 40)]) + shift).tolist(), "line"), item("highway", "footway", (np.array([(20, 21), (20, 40)]) + shift).tolist(), "line")]
++
++    def raise_house():
++        m = K.Campus(FRAME, land, far=True)
++        m.learn_ways(features)
++        with m.house("館", shape):
++            base = K.level(m, shape)
++            K.block(m, shape, 3, base=base)
++            K.entrance(m, shape, 20, 20, base)
++        return m, base
++
++    m, first = raise_house()
++    K.cuts(m, features)
++    assert K.lift(m, features)
++    m, floor = raise_house()
++    assert first + 0.35 < floor <= first + 1.61
++    assert not K.lift(m, features), "a floor goes up once"
++    cuts = K.cuts(m, features)
++    courts.lay(m, features, "nthu")
++    courts.lay(m, features, "nthu")
++    x, y = np.meshgrid(grid.x(), grid.y())
++    near = terrain.level_sites(np.asarray(land(x, y), np.float32), grid, courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu"))
++    after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
++    squares = [f for f in features if f["type"] == "pedestrian"]
++    flights = [f for f in features if f["type"] == "steps"]
++    assert len(squares) == 1 and flights
++    inner = Polygon(np.asarray(squares[0]["points"])).buffer(-2.6)
++    spots = np.array([p for p in np.stack(np.meshgrid(np.arange(-20, 60), np.arange(24, 40)), -1).reshape(-1, 2) + shift if inner.contains(Point(p))])
++    assert np.hypot(*[(after(*(spots + d).T) - after(*(spots - d).T)) / 2 for d in np.eye(2)]).max() < 0.13
++    way = np.arange(20.5, 39.5, 0.25)
++    level = after(20 + shift[0], way + shift[1])
++    assert level[0] < floor and abs(level[-1] - GROUND - 5) < 0.1 and np.abs(np.diff(level) / 0.25).max() < 0.75
++    ends = np.array([f["points"][k] for f in flights for k in (0, -1)]) - shift
++    assert after(*(ends[np.argmax(ends[:, 1])] + shift)) == pytest.approx(land(*(ends[np.argmax(ends[:, 1])] + shift)), abs=0.35)
++    path = next(f for f in features if f["type"] == "footway" and K.COURT not in f["tags"]) if any(f["type"] == "footway" and K.COURT not in f["tags"] for f in features) else None
++    assert path is None or np.asarray(path["points"])[:, 1].min() - shift[1] > ends[:, 1].max(), "the mapped path gives way to the steps"
++
++
+ def test_foundations_reach_below_a_slope():
+     for name, spec in list(buildings.TABLE.items())[:12]:
+         m = K.Campus(FRAME, slope)
+--- a/tests/test_landmark_nycu.py
++++ b/tests/test_landmark_nycu.py
+@@ -4,13 +4,14 @@
+ 
+ import numpy as np
+ import pytest
+-from shapely.geometry import Polygon
++from shapely.geometry import Point, Polygon
+ 
+-from worldgen.geo import LocalFrame
++from worldgen.compose import ground, walks
++from worldgen.geo import Grid, LocalFrame
+ from worldgen.landmarks import TREES, nycu
+ from worldgen.landmarks.nthu import buildings
+ from worldgen.landmarks.nthu import kit as K
+-from worldgen.landmarks.nycu import blocks, gates, grounds, library, office, rooms, sports
++from worldgen.landmarks.nycu import blocks, gates, grounds, humanities, library, office, rooms, sports
+ from worldgen.landmarks.nycu import parts as P
+ from worldgen.mesh import Mesh
+ 
+@@ -85,6 +86,19 @@
+     assert named(world, "科學三館")[0]["tags"]["building:levels"] == "9"  # what the map knows stays
+ 
+ 
++def test_the_roof_before_the_library_is_not_raised_as_a_shed():
++    m, kept = campus(level), []
++    ring = library.canopy(m, Polygon(rect(0, 0, 54, 105))).buffer(-1.5)
++    survey = {"houses": [{"ring": list(ring.exterior.coords), "height": 5.0, "walls": "R"}, {"ring": rect(300, 0, 8, 6), "height": 5.0, "walls": "R"}]}
++    with pytest.MonkeyPatch.context() as patch:
++        patch.setattr(buildings, "surveyed", lambda folder: survey)
++        patch.setattr(buildings, "raise_block", lambda m, shape, *rest: kept.append(shape.centroid.x))
++        features = [item("building", "university", rect(0, 0, 54, 105), name="浩然圖書資訊中心")]
++        features[0]["tags"][nycu.OWN] = "nycu"
++        nycu._houses(m, features)
++    assert kept == [304.0]
++
++
+ def test_library_has_eight_storeys_over_the_map_outline():
+     shape, m = Polygon(rect(0, 0, 54, 105)), campus(level)
+     top = library.build(m, shape, level)
+@@ -176,6 +190,42 @@
+     assert len(greens) >= 6  # several fields fit on 100 by 50 metres
+ 
+ 
++def test_the_lawns_before_the_library_are_grass_and_no_hard_floor():
++    features = [item("amenity", "university", rect(-500, -500, 1000, 1000), name=P.UNIVERSITY), item("highway", "pedestrian", rect(-60, -60, 70, 100), name=grounds.PLAZA, surface="sett")]
++    for _ in range(2):  # again changes nothing
++        grounds.pave(features)
++    lawns = [f for f in features if (f["kind"], f["type"]) == ("landuse", "grass")]
++    size = 128
++    laid = walks.plan(features, np.zeros((size, size), np.float32), Grid(size, 2.0), np.zeros((size, size), bool), np.ones((size, size)), cobbles=False)
++    middle = Polygon(lawns[0]["points"]).representative_point()
++    assert len(lawns) == 4 and not laid.floors
++    assert laid.pieces[0].style == walks.TILED and not any(p.shape.contains(middle) for p in laid.pieces)
++    assert "floor" not in ground._draw(features, Grid(size, 2.0), laid.done)
++
++
+ def test_teaching_blocks_have_the_storeys_of_the_map():
+     m = campus(level)
+     assert blocks.builder("科學三館")(m, Polygon(rect(0, 0, 60, 40)), level) - FLOOR == pytest.approx(9 * blocks.STOREY)
++
++
++def test_third_storey_of_the_humanities_reaches_over_its_door():
++    m, shape = campus(level), Polygon(K._outlines()["人社一館"][0])
++    with m.house("人社一館", shape):
++        humanities.build(m, shape, level)
++    house = m.houses[0]
++    door = house.doors[0]
++    before = Point(door.place + K.outward(door.heading) * 1.5)
++    assert [v.base - door.z for v in house.volumes if v.shape.contains(before)] == [pytest.approx(2 * humanities.SH)]
++    assert humanities.COURT.contains(before) and shape.buffer(0.1).contains(humanities.GROUND)
++
++
++def test_stairs_lead_from_the_square_of_the_second_house_of_humanities_to_its_door_and_to_the_garden():
++    m, shape = campus(level), Polygon(K._outlines()["人社二舘"][0])
++    square, foot = humanities.second_site(m, shape)
++    with m.house("人社二館", shape):
++        humanities.second(m, shape, level)
++    door = m.houses[0].doors[0]
++    assert door.z - square["height"] == pytest.approx(humanities.STEPS * humanities.RISER + 0.06)
++    assert humanities.PAVED.contains(Point(door.place + K.outward(door.heading) * 1.5)) and humanities.PLAZA.intersection(shape).area < 0.1
++    assert 15 * 0.16 < square["height"] - foot["height"] < 17 * 0.16
++    assert not Polygon(square["ring"]).intersects(Polygon(foot["ring"]))
+--- a/tests/test_slopes.py
++++ b/tests/test_slopes.py
+@@ -0,0 +1,35 @@
++"""Beams over the banks behind houses that stand in a hill."""
++
++import numpy as np
++from shapely.geometry import box
++
++from worldgen.geo import LocalFrame
++from worldgen.landmarks.nthu import kit as K, slopes
++
++
++def _campus(ground, *shapes):
++    m = K.Campus(LocalFrame(24.7905, 120.9945), ground)
++    for k, shape in enumerate(shapes):
++        with m.house(f"house {k}", shape):
++            K.block(m, shape, 2, 3.5, base=0.0)
++    m.groups.clear()
++    return m
++
++
++def _bank(x, y):
++    """Level around the house, and a bank of six metres to the north of it."""
++    return np.clip((np.asarray(y, float) - 23.0) * 1.2, 0.0, 6.0)
++
++
++def test_beams_lie_on_the_steep_bank_only():
++    m = _campus(_bank, box(-15.0, 0.0, 15.0, 20.0))
++    assert 20 < slopes.lay(m, []) < 60
++    low, high = m.bounds()
++    assert low[1] > 20.0 and high[1] < 31.0 and high[2] < 6.5
++
++
++def test_no_beams_on_a_gentle_slope_nor_for_the_far_view():
++    m = _campus(lambda x, y: 0.4 * np.asarray(y, float), box(-15.0, 0.0, 15.0, 20.0))
++    assert slopes.lay(m, []) == 0
++    m.far = True
++    assert slopes.lay(m, []) == 0
+--- a/worldgen/landmarks/nthu/__init__.py
++++ b/worldgen/landmarks/nthu/__init__.py
+@@ -11,7 +11,7 @@
+ 
+ from ...indoors import shell
+ from ...mesh import Mesh
+-from . import buildings, courts, garden, gate, grounds, lake, north, planting, roofs, rooms, south, stops
++from . import buildings, courts, garden, gate, grounds, lake, north, planting, roofs, rooms, slopes, south, stops
+ from . import kit as K
+ 
+ NAME = "國立清華大學"
+@@ -81,7 +81,7 @@
+             if buildings.PLAIN in tags:
+                 modelled.append(p)
+             continue
+-        if any(q.contains(p.representative_point()) for q in modelled):
++        if any(q.contains(p.representative_point()) or f["kind"] == "building:part" and q.intersects(p) for q in modelled):  # the map's tower of 人文社會館 stands beside the house
+             tags[OWN] = "nthu"  # a part of a building that is modelled
+         elif f["kind"] == "building" and f["type"] != "roof" and p.area >= SMALL and tags.get("amenity") not in ("bicycle_parking", "shelter") and np.hypot(*(np.array(p.centroid.coords[0]) - shift - OPEN_AIR)) > 9:
+             high = buildings.height_of(FOLDER, np.array(p.centroid.coords[0]) - shift)
+@@ -95,9 +95,15 @@
+ def site(frame, ground, features) -> list[dict]:
+     m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
+     _houses(plain, features)
++    cuts = K.cuts(plain, features)
++    if K.lift(plain, features, {"劉炯朗館"}):
++        plain = K.Campus(frame, ground, far=True)
++        _houses(plain, features)
++        cuts = K.cuts(plain, features)
++    courts.aside(plain, features, cuts)
+     courts.lay(plain, features, "nthu")
+     known, exact = lake.site(m, features) + grounds.sites(m) + garden.sites(m), north.sites(plain) + south.sites(plain)
+-    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, K.cuts(plain, features)) + exact
++    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu") + exact
+ 
+ 
+ def trees(frame, features) -> list[dict]:
+@@ -137,6 +143,7 @@
+ def build(frame, ground, features) -> Mesh:
+     m = K.Campus(frame, ground)
+     _houses(m, features)
++    slopes.lay(m, features)
+     lake.build(m, features)
+     gate.build(m, features)
+     garden.build(m)
+--- a/worldgen/landmarks/nthu/buildings.py
++++ b/worldgen/landmarks/nthu/buildings.py
+@@ -14,7 +14,7 @@
+ import numpy as np
+ import shapely
+ from shapely import STRtree, union_all
+-from shapely.geometry import Polygon
++from shapely.geometry import Point, Polygon
+ 
+ from ...compose.buildings import number
+ from . import kit as K
+@@ -40,7 +40,7 @@
+     "醫輔中心": dict(storeys=2, sh=3.6, look=dict(wall=(0.45, 0.27, 0.215), surface="tiles", band=K.WHITE, pier_colour=(0.45, 0.27, 0.215), bay=4.6, pier=2.9, sill=1.0, head=0.7, depth=0.25, units=0.21), door=(12, 622), wide=3.0, deep=2.2,
+                  porch=dict(gable=1.1, sign="", colour=K.PALE, surface="concrete", stone=None)),
+     "加速器館": dict(storeys=2, sh=4.2, look=dict(RIBBON, bay=6.0, split=2, pier=2.2, sill=1.6, units=0.12), roof=SHEET, door=(-212, -190)),
+-    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-262, -206)),
++    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-277, -215)),
+     "生醫工程與環境科學館": dict(storeys=4, sh=3.7, look=dict(RIBBON, surface="mosaic", bay=4.4, split=2, pier=0.9, units=0.15), door=(-325, -132)),
+     "同位素館": dict(storeys=2, sh=4.2, look=dict(GRID, surface="mosaic", bay=4.4, pier=2.0, sill=2.0, head=0.6), door=(-233, -160), wide=8.0, deep=4.0, letters=("原科中心同位素館", 0.42)),
+     "社團辦公室": dict(storeys=2, sh=3.0, look=dict(RIBBON, wall=OLD_WHITE, bay=4.2, split=2, pier=0.8, units=0.17), door=(-3, 300)),
+@@ -68,7 +68,7 @@
+     "華齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-33, 122), wide=3.4),
+     "善齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-80, 170), wide=3.0),
+     "明齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-100, 244), wide=3.4),
+-    "平齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4),
++    "平齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4, bridge=(-152.42, 223.0)),
+     "雅齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-262, 220), wide=4.0),
+     "靜齋": dict(storeys=4, counted=True, sunk=2.3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 236), wide=4.0),
+     "慧齋": dict(storeys=2, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 150), wide=4.0),
+@@ -246,4 +246,10 @@
+         words, size = spec.get("letters", (name, 0.0))
+         if size:
+             K.write(m, words, (*(place + 0.08 * K.outward(heading) + 0.62 * spec.get("wide", 4.0) * K.rightward(heading)), z + 5.6), heading, size, surface="gold", colour=K.GOLD, font="kai", vertical=True)
++    if "yard" in spec and m.open is not None:  # a back door into a yard that the house closes all round
++        if not m.open.doors:
++            K.way_in(m, m.open)
++        K.entrance(m, K.whole(shape.intersection(Point(spec["yard"]).buffer(9.0)))[0], *spec["yard"], base, spec["sh"], 2.4, 1.8, 2.6, wall, surface, posts_=False, stone=None, wing=0.6, guide=False)
++    if "bridge" in spec:  # from the road on the slope a footbridge leads to the storey above
++        K.door(m, *spec["bridge"], K.compass(*K.front(shape, 270, near=spec["bridge"])), 1.4, base + spec["sh"], 2.1)
+     return base, top
+--- a/worldgen/landmarks/nthu/kit.py
++++ b/worldgen/landmarks/nthu/kit.py
+@@ -13,7 +13,7 @@
+ from pathlib import Path
+ 
+ import numpy as np
+-from shapely import STRtree, constrained_delaunay_triangles, union_all
++from shapely import STRtree, constrained_delaunay_triangles, get_coordinates, union_all
+ from shapely.geometry import LineString, Point, Polygon, box
+ from shapely.geometry.polygon import orient
+ 
+@@ -38,10 +38,13 @@
+ 
+ 
+ CUT = 0.3  # how far the ground stays below a floor
++BESIDE = 2.6  # metres around a house in which it does
++CLOSE = 2.1  # nearer than that it has to, for the ground knows a height every 2 m only, and between them it would come through the wall
+ FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
+ COURT = "worldgen:court"  # marks the squares before main doors, see courts.py
+ BASE = "worldgen:base"  # tells the height of the ground floor of a house, see cuts()
+ DOOR = "worldgen:door"  # tells the house whose door way_in() put here, see cuts()
++LIFTED = "worldgen:lifted"  # metres by which lift() has moved the floor
+ 
+ 
+ def _whole(shape) -> list[Polygon]:
+@@ -115,6 +118,8 @@
+         self.built: STRtree | None = None  # outlines of all houses, so that no door opens into a wall
+         self.known: tuple | None = None  # outlines of houses whose floors are settled, and their heights
+         self.chosen: dict[str, np.ndarray] = {}  # doors that way_in() found, by the key of the house
++        self.flights: list[Polygon] = []  # steps before doors: nobody walks through the walls beside them
++        self._yards: tuple | None = None
+ 
+     @contextmanager
+     def house(self, name: str, shape: Polygon, kind: str = "teaching", **spec):
+@@ -146,6 +151,14 @@
+         self.known = (STRtree([self.shape(f) for f in settled]), [f["tags"][BASE] for f in settled])
+         self.chosen = {f["tags"][DOOR]: self.points(f)[0] for f in features if DOOR in f["tags"]}
+ 
++    def yards(self) -> list[Polygon]:
++        """Yards that houses close all round and no path leads into."""
++        if self._yards is None or self._yards[0] is not self.built:
++            walls = union_all([q.buffer(0.4) for q in self.built.geometries]) if self.built is not None else Polygon()
++            holes = [Polygon(h) for q in getattr(walls, "geoms", [walls]) for h in q.interiors]
++            self._yards = self.built, [h for h in holes if self.ways is None or not len(self.ways.query(h, predicate="intersects"))]
++        return self._yards[1]
++
+     def stands(self, features: list[dict]) -> list[Polygon]:
+         """Rows of bicycles below their roofs: no door shall open into them either."""
+         return [self.shape(f) for f in features if f["type"] == "bicycle_parking" and f["shape"] == "area" and len(f["points"]) > 3]
+@@ -388,7 +401,7 @@
+ def _sashes(m: Mesh, a, u, n, depth: float, frame, rows, panes: int, division: int | None = None) -> None:
+     """The windows of a wall that starts at a and runs along u, n is its outside: (low, high, [(from, to), ...]) for every storey. A wide window has more than one pair of sashes.
+ 
+-    division tells the shader how they are divided, else every house has its own: 0 fixed lights above wide sashes, 1 above and below narrow ones, 2 wide sashes alone, 3 fixed lights above narrow ones; 4 to 7 are the same with green glass.
++    division tells the shader how they are divided, else every house has its own: 0 fixed lights above wide sashes, 1 above and below narrow ones, 2 wide sashes alone, 3 fixed lights above narrow ones; 4 to 7 are the same with green glass, 8 to 11 without curtains before a room that is lit by day.
+     """
+     first = int(abs(a[0]) * 7 + abs(a[1]) * 13) % 80  # walls beside each other shall not have the same curtains
+     if division is None:
+@@ -652,9 +665,10 @@
+         low = min(v.base for v in house.volumes)
+         bare = [(v.shape, v.base) for v in house.volumes if v.base < low + 1.0 and not any(shape.buffer(0.5).contains(v.shape) for shape, _ in house.grounds)]  # what the builder set down without asking for the ground
+         for shape, base in (*house.grounds, *bare):
+-            ring = Polygon(shape.exterior).buffer(2.6, join_style="mitre").simplify(0.5)
++            ring = Polygon(shape.exterior).buffer(BESIDE, join_style="mitre").simplify(0.5)
+             rise = max(0.0, float(m.at(*np.asarray(ring.exterior.coords)[:, :2].T).max()) - base)
+-            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut"})
++            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut",
++                           "wall": [m.scene(np.asarray(Polygon(shape.exterior).buffer(CLOSE).exterior.coords)[:, :2]).tolist()]})
+         for door in house.doors:
+             base = min((b for _, b in house.grounds), key=lambda b: abs(b - door.z), default=door.z)
+             out, side = outward(door.heading), rightward(door.heading) * (door.width / 2 + 1.2)
+@@ -663,6 +677,32 @@
+     return result
+ 
+ 
++def lift(m: Campus, features: list[dict], fixed=()) -> bool:
++    """A house on a slope is entered where its floor meets the ground: when earth stands higher than the floor before the main door, the floor goes up to it,
++    by half a storey at most, and the other side gets a higher base. Changes what cuts() has written into the map; the houses have to be built again then.
++    fixed are names of houses whose surroundings are shaped by their builders."""
++    settled_, moved = [f for f in features if BASE in f["tags"]], False
++    if not settled_:
++        return False
++    outlines = STRtree([m.shape(f) for f in settled_])
++    for house in m.houses:
++        door = next((d for d in house.doors if d.main and not d.roof), None)
++        levels = [b for _, b in house.grounds]
++        if house.name in fixed or door is None or not levels or max(levels) - min(levels) > 0.1 or abs(door.z - levels[0]) > 0.4 or min(v.base for v in house.volumes) < levels[0] - 0.1:
++            continue
++        ahead = np.array([door.place + outward(door.heading) * t for t in (2.5, 3.5, 4.5, 5.5)])
++        more = float(np.clip(np.median(m.at(*ahead.T)) + 0.1 - levels[0], 0.0, 1.6))
++        if more < 0.35:
++            continue
++        for shape, _ in house.grounds:
++            for i in outlines.query(shape, predicate="intersects"):
++                own = outlines.geometries[i]
++                if own.intersection(shape).area > 0.7 * max(own.area, shape.area) and LIFTED not in settled_[i]["tags"]:
++                    settled_[i]["tags"] |= {BASE: round(settled_[i]["tags"][BASE] + more, 3), LIFTED: round(more, 2)}
++                    moved = True
++    return moved
++
++
+ def rooms(m: Campus, shape: Polygon, base: float, storeys: int, sh: float) -> None:
+     """Tell of storeys whose walls block() did not raise."""
+     if m.open is not None:
+@@ -692,10 +732,14 @@
+         out = outward(compass(a, b))
+         ahead = p + out * 3.0
+         score = min(long, 30.0) - 6.0 * abs(m.at(*ahead) - volume.base)
+-        lane = LineString([p + out * 1.0, p + out * 3.2]).buffer(0.8)
++        lane = LineString([p + out * 1.0, p + out * (1.7 + LANE)]).buffer(0.8)
+         near = [m.built.geometries[i] for i in m.built.query(lane, predicate="intersects")] if m.built is not None else []
++        near += [q for q in m.flights if q.intersects(lane)]
+         near += [v.shape for other in m.houses if other is not house for v in other.volumes if v.base < volume.base + 2.5 and v.shape.intersects(lane)]
+         shut = any(v.shape.contains(Point(ahead)) for v in house.volumes if v.base < volume.base + 2.2) or any(q.intersection(volume.shape).area < 0.8 * min(q.area, volume.shape.area) for q in near)
++        shut = shut or any(yard.contains(Point(ahead)) for yard in m.yards())
++        if _room_before(m, p, out, 1.9) < 1.2 + TREAD * _steps(m, p, out, 1.2, volume.base, 1.9) + LANE:
++            score -= 12.0  # its steps would have to turn to the side
+         if m.ways is not None:
+             score -= 0.6 * min(40.0, m.ways.query_nearest(Point(ahead), return_distance=True, all_matches=False)[1][0])
+         if old is not None:
+@@ -828,7 +872,17 @@
+     first = m.open is not None and not m.open.doors
+     leaf = min(high - 0.4, 2.7)
+     door(m, *(p + out * 0.02), heading, width, z, leaf, frame)
+-    long = stairs(m, *p, heading, width + wing, z + 0.02, "concrete", step, landing=reach)
++    room = _room_before(m, p, out, width + wing) - LANE
++    fall = lambda landing: landing + TREAD * _steps(m, p, out, landing, z + 0.02, width + wing)
++    if fall(reach) > room:  # the next house stands so near that the steps would end at its wall
++        reach = max(1.2, min(reach, room - TREAD * _steps(m, p, out, 1.2, z + 0.02, width + wing)))
++        deep = min(deep, reach)
++    if fall(reach) > room + 0.3:
++        reach, posts_ = float(np.clip(room, 1.2, 1.8)), False  # posts would stand in the way
++        deep = min(deep, reach)
++        long = _side_stairs(m, p, heading, width + wing, z + 0.02, reach, step)
++    else:
++        long = stairs(m, *p, heading, width + wing, z + 0.02, "concrete", step, landing=reach)
+     if m.far:
+         slab(m, rect(*(p + out * deep / 2), width + wing, deep, heading + 180), z + high, z + high + fascia, surface, colour)
+         return p, heading, z
+@@ -960,25 +1014,66 @@
+             m.quad((*(p + u * left), z + 0.35), (*(p + u * right), z + 0.35), (*(q + u * right), z + 0.35 + 0.16 * deep), (*(q + u * left), z + 0.35 + 0.16 * deep), "glass", SOLAR, solid=False)
+ 
+ 
+-def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = 0.34, landing: float = 1.4, cheeks: bool | tuple = True) -> float:
++LANE, TREAD = 1.5, 0.34  # metres that stay free between the foot of outdoor steps and the next house, and of one step
++
++
++def _room_before(m: Campus, p, out, width: float, far: float = 14.0) -> float:
++    """Metres before a wall until the next house, another wing of this one, or the steps before another door."""
++    if m.built is None:
++        return far
++    lane = LineString([p + out * 0.6, p + out * far]).buffer(width / 2 - 0.1, cap_style="flat")
++    parts = [m.built.geometries[i].intersection(lane) for i in m.built.query(lane, predicate="intersects")] + [q.intersection(lane) for q in m.flights if q.intersects(lane)]
++    starts = [float(((get_coordinates(q) - p) @ out).min()) for q in parts if q.area > 0.05]
++    return min((s for s in starts if s > 0.7), default=far)  # what begins at the door is a porch that the map shows
++
++
++def _steps(m: Campus, p, out, landing: float, top: float, width: float, tread: float = TREAD) -> int:
++    """How many steps lead down to the ground from a landing before a wall, on its lower side where the ground falls along the wall."""
++    count, feet = 0, p + np.array([out[1], -out[0]]) * width * np.array([[-0.45], [0.0], [0.45]])
++    while count < 60 and top - 0.16 * count > float(np.min(m.at(*(feet + out * (landing + tread * count)).T))) + 0.05:
++        count += 1
++    return count
++
++
++def _side_stairs(m: Campus, p, heading: float, width: float, top: float, deep: float, colour) -> float:
++    """A landing before a door, and steps that lead down from it along the wall, where the next house stands too near. Returns how far the landing reaches."""
++    out, side = outward(heading), rightward(heading)
++    way = lambda s: p + out * (deep / 2 + 0.05) + side * s * width / 2
++    free = {s: _room_before(m, way(s), side * s, deep) for s in (-1, 1)}
++    fall = {s: TREAD * _steps(m, way(s), side * s, 0.05, top, deep) for s in (-1, 1)}
++    s = min((-1, 1), key=lambda s: (free[s] - LANE < fall[s], fall[s]))
++    low = min(m.at(*(p + out * deep + side * t * width / 2)) for t in (-1, 1)) - 0.6
++    slab(m, rect(*(p + out * deep / 2), width, deep, heading + 180), low, top, "concrete", colour)
++    line = np.array([p - side * s * (width / 2 + 0.15), p - side * s * (width / 2 + 0.15) + out * (deep + 0.15), p + side * s * width / 2 + out * (deep + 0.15)])
++    wall_along(m, line, low, np.full(3, top + (0.95 if fall[s] > 2.5 * TREAD else 0.25)), 0.3, "concrete", colour)
++    stairs(m, *way(s), heading - 90 * s, deep - 0.1, top, "concrete", colour, landing=0.05)
++    m.flights.append(Polygon(rect(*(p + out * (deep / 2 + 0.15)), width + 0.6, deep + 0.3, heading + 180)))
++    return deep
++
++
++def ramp(m: Mesh, begin, end, low: float, high: float, sunk: float, width: float) -> None:
++    """What carries the feet from the edge of a floor down over steps. It goes on for one step more, into the ground."""
++    wall_along(m, np.array([begin, end]), low, np.array([high - 0.01, sunk - 0.01]), width - 0.02, "ramp", CONCRETE)
++
++
++def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = TREAD, landing: float = 1.4, cheeks: bool | tuple = True) -> float:
+     """Steps down from the front of a door at (x, y), facing heading as a compass direction, until they reach the ground. Returns their length. cheeks are the walls beside them, with a surface and colour of their own if two words name them.
+ 
+-    The player glides over slopes but hangs on edges, so a ramp hidden inside the steps carries the feet.
++    The player glides over slopes but hangs on edges, so an unseen ramp over the edges of the steps carries the feet.
+     """
+     c, out, side = np.array([x, y], float), outward(heading), rightward(heading)
++    count = _steps(m, c, out, landing, top, width, tread)
++    deep = landing + tread * count
++    m.flights.append(Polygon(rect(*(c + out * (deep / 2 + 0.05)), width + 0.6, deep, heading + 180)))
+     if m.far:
+         return landing
+-    count = 0
+-    while count < 60 and top - 0.16 * count > m.at(*(c + out * (landing + tread * count))) + 0.08:
+-        count += 1
+-    deep = landing + tread * count
+     line = np.array([c, c + out * landing, c + out * (deep + 0.02)])
+     low = min(top - 0.16 * count, m.at(*line[-1])) - 0.6
+     slab(m, rect(*(c + out * landing / 2), width, landing, heading + 180), low, top, surface, colour)
+     if count:
+         for k in range(count):
+             slab(m, rect(*(c + out * (landing + tread * (k + 0.5))), width, tread, heading + 180), low, top - 0.16 * (k + 1), surface, colour, solid=False)
+-        wall_along(m, line[1:], low, np.array([top - 0.01, top - 0.16 * count - 0.17]), width - 0.02, surface, colour)
++        ramp(m, line[1], c + out * (deep + tread), low, top, top - 0.16 * (count + 1), width)
+     if cheeks:
+         for s in (-1, 1):
+             wall_along(m, line + side * s * (width / 2 + 0.15), low, np.array([top + 0.25, top + 0.25, top - 0.16 * count + 0.25]), 0.3, *(cheeks if isinstance(cheeks, tuple) else (surface, colour)))
+--- a/worldgen/landmarks/nthu/lake.py
++++ b/worldgen/landmarks/nthu/lake.py
+@@ -98,9 +98,10 @@
+ def _walk_railing(m: K.Campus, line: np.ndarray, z: np.ndarray, inward: float) -> None:
+     """Cream posts, three wires and a brown handrail that leans over the way."""
+     side = K.sideways(line)
+-    K.tube(m, np.c_[line + side * inward * 0.12, z + 1.08], 0.045, "wood", HANDRAIL, sides=6, solid=True)
++    at = np.unique(np.r_[np.arange(0, len(line), 2), len(line) - 1])  # bars are straight from post to post
++    K.tube(m, np.c_[line + side * inward * 0.12, z + 1.08][at], 0.045, "wood", HANDRAIL, sides=6, solid=True)
+     for h in (0.3, 0.55, 0.8):
+-        K.tube(m, np.c_[line, z + h], 0.012, "painted_metal", K.STEEL, sides=3)
++        K.tube(m, np.c_[line, z + h][at], 0.012, "painted_metal", K.STEEL, sides=3)
+     template = Mesh()
+     template.box((0, 0, -0.25), (0.05, 0.12, 1.33), "painted_metal", CREAM_STEEL, solid=False)
+     at = np.arange(0, len(line), 2)
+@@ -332,7 +333,7 @@
+             m.stamp(K.bollard_lamp(), [(*p, m.at(*p) - 0.05) for p in spots])
+ 
+ 
+-def pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
++def pond(m: K.Campus, shape: Polygon, water: float, name, features=()) -> None:
+     K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
+     if name in LOTUS:
+         _lotus(m, shape, water)
+@@ -341,6 +342,9 @@
+     edge = K.along(np.asarray(shape.buffer(0.6).exterior.coords), 1.6)
+     turn = np.random.default_rng(len(edge))
+     spots, headings = np.c_[edge + turn.uniform(-0.25, 0.25, edge.shape), np.full(len(edge), water)], turn.uniform(0, 360, len(edge))
++    roads = Roads(features)  # over the bridges between two ponds
++    free = np.array([not roads.cover(m.scene(p[:2])) for p in spots])
++    spots, headings = spots[free], headings[free]
+     for k in range(5):
+         m.stamp(_boulder(k), spots[k::5], headings[k::5], 0.75 + 0.13 * k)
+ 
+@@ -488,7 +492,7 @@
+ def build(m: K.Campus, features: list[dict]) -> None:
+     small = {name: water for _, water, _, name in ponds(m, features)}
+     for shape, _, _, name in ponds(m, features):
+-        pond(m, shape, surface(m, shape), name)
++        pond(m, shape, surface(m, shape), name, features)
+     red = _find(m, features, RED)
+     if red and "昆明湖" in small:
+         shape = next(s for s, _, _, n in ponds(m, features) if n == "昆明湖")
+--- a/worldgen/landmarks/nthu/north.py
++++ b/worldgen/landmarks/nthu/north.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import numpy as np
++from shapely import contains_xy
+ from shapely.affinity import scale, translate
+ from shapely.geometry import LineString, Point, Polygon, box
+ from shapely.ops import nearest_points, unary_union
+@@ -441,6 +442,7 @@
+ 
+ 
+ def floors(add) -> None:
++    add(BRICKS)
+     add(COMPUTING_TERRACE.union(box(-213.5, 484.0, -209.2, 508.6)).union(box(-209.3, COMPUTING_AXIS - 4.2, -199.5, COMPUTING_AXIS + 4.2)))
+ 
+ 
+@@ -485,8 +487,7 @@
+     for a, b in ((y0 - 4.2, y0 - 0.8), (y0 + 0.8, y0 + 4.2)):
+         x, z = -212.3, top
+         for count in (4, 5):
+-            line = np.array([(x, (a + b) / 2), (x + count * tread, (a + b) / 2)])
+-            K.wall_along(m, line, foot - 0.6, np.array([z - 0.01, z - rise * (count + 1)]), b - a - 0.02, "squares", tile)  # carries the feet
++            K.ramp(m, (x, (a + b) / 2), (x + (count + 1) * tread, (a + b) / 2), foot - 0.6, z, z - rise * (count + 1), b - a)
+             for _ in range(count):
+                 z -= rise
+                 K.slab(m, box(x, a, x + tread, b), foot - 0.6, z, "squares", tile, solid=False)
+@@ -725,6 +726,9 @@
+         for z in levels:
+             m.beam((x0, y, z), (x0 + 3.0, y, z), 0.12, 0.12, "painted_metal", blue, solid=False)
+     m.beam((x0 + 3.0, y0, levels[-1] + 0.2), (x0 + 3.0, ys[4], levels[-1] + 0.2), 0.14, 0.18, "painted_metal", orange, solid=False)
++    for k, (start, end) in enumerate(((north - 11.5, north + 4.0), (north - 8.0, north + 4.8), (north - 8.0, north + 5.4))):  # terraces of concrete at the foot of the northern blades
++        front = east + 2.3 + 1.2 * k
++        K.slab(m, box(east + 0.4, start, front, end), float(m.at(front, (start + end) / 2)) - 1.0, base - 0.3 - 0.42 * k, "concrete", (0.29, 0.27, 0.225))
+     if not m.far:  # the sign of the house: two orange posts with a yellow plate on a block of concrete
+         x, y = -238.6, 340.4
+         z = m.at(x, y)
+@@ -737,19 +741,25 @@
+     _brick_square(m)
+ 
+ 
++BRICKS = box(-236.9, 338.7, -205.9, 372.7)  # the square before 蒙民偉樓
++
++
+ def _brick_square(m: K.Campus) -> None:
+     """The square before 蒙民偉樓: worn red bricks with moss in the joints of the fields, and in the middle a ring around a yellow figure with wings."""
+-    field, middle = box(-232.3, 340.5, -208.0, 365.5), np.array([-220.0, 351.0])
+-    moss = unary_union([box(x - 0.2, 340.5, x + 0.2, 365.5) for x in (-226.6, -213.4)] + [box(-232.3, y - 0.2, -208.0, y + 0.2) for y in (344.4, 357.6)])
+-    ring = Point(middle).buffer(7.2).difference(Point(middle).buffer(6.5)).difference(box(-214.6, 349.0, -212.0, 353.0)).difference(moss)
++    middle, (west, south, east, north) = np.array([-220.0, 351.0]), BRICKS.bounds
++    moss = unary_union([box(x - 0.2, south, x + 0.2, north) for x in (-229.4, -211.6)] + [box(west, y - 0.2, east, y + 0.2) for y in (342.2, 359.8)])
++    ring = Point(middle).buffer(7.2).difference(Point(middle).buffer(6.5)).difference(box(-214.6, 349.0, -212.0, 353.0))
+     # Seen from the east: v towards the house, u to the right.
+-    figure = [[(-2.3, -3.6), (2.3, -3.6), (1.7, -1.8), (-1.7, -1.8)], [(-1.7, -0.7), (1.7, -0.7), (1.7, -0.2), (-1.7, -0.2)], [(-1.5, 1.0), (1.5, 1.0), (1.5, 1.5), (-1.5, 1.5)]]
+-    figure += [[(u - 0.25, -1.8), (u + 0.25, -1.8), (u + 0.25, 2.2), (u - 0.25, 2.2)] for u in (-1.1, 0.0, 1.1)]
+-    figure += [[(k * 1.0, v + 1.05), (k * 5.9, v), (k * 5.9, v - 0.6), (k * 1.0, v + 0.3)] for k in (-1, 1) for v in (0.7, -0.6)]
+-    figure = unary_union([Polygon(middle + np.array([(-v, u) for u, v in part])) for part in figure])
+-    K.carpet(m, field.difference(unary_union([moss, ring, figure])), 0.05, "brick", (0.255, 0.088, 0.058))
+-    for part, colour in ((moss, (0.075, 0.088, 0.036)), (ring, (0.115, 0.112, 0.110)), (figure, (0.44, 0.21, 0.045))):
+-        K.carpet(m, part, 0.05, "brick", colour)
++    figure = [[(-1.6, -4.4), (1.6, -4.4), (2.7, -2.4), (2.7, -2.0), (1.6, -1.4), (-1.6, -1.4), (-2.7, -2.0), (-2.7, -2.4)], [(-0.9, 1.5), (0.9, 1.5), (0.9, 2.2), (-0.9, 2.2)]]
++    figure += [[(k * 1.5, v + 0.7), (k * long, v), (k * long, v - 0.6), (k * 1.5, v + 0.1)] for k in (-1, 1) for v, long in ((0.8, 6.0), (-0.3, 5.2))]
++    figure += [[(-1.6, v), (1.6, v), (1.6, v + 0.3), (-1.6, v + 0.3)] for v in (0.1, 0.7, 1.3)] + [[(u - 0.25, -1.6), (u + 0.25, -1.6), (u + 0.25, 1.6), (u - 0.25, 1.6)] for u in (-1.35, -0.45, 0.45, 1.35)]
++    figure = unary_union([Polygon(part) for part in figure])
++    us, vs = np.meshgrid(np.arange(-6.1, 6.2, 0.2), np.arange(-4.5, 2.4, 0.2))  # laid of whole stones, so its edges are steps
++    stones = contains_xy(figure, us, vs)
++    figure = unary_union([box(middle[0] - v - 0.1, middle[1] + u - 0.1, middle[0] - v + 0.1, middle[1] + u + 0.1) for u, v in zip(us[stones], vs[stones])])
++    K.carpet(m, BRICKS.difference(unary_union([moss, ring, figure])), 0.05, "brick", (0.255, 0.088, 0.058))
++    for part, surface, colour in ((moss, "brick", (0.075, 0.088, 0.036)), (ring, "brick", (0.115, 0.112, 0.110)), (figure, "squares", (0.50, 0.245, 0.010))):
++        K.carpet(m, part, 0.05, surface, colour)
+ 
+ 
+ def alumni_gym(m: K.Campus, shape: Polygon) -> None:
+--- a/worldgen/landmarks/nthu/outlines.json
++++ b/worldgen/landmarks/nthu/outlines.json
+@@ -4,4 +4,6 @@
+  "固態電子系統大樓":[[[595.0,-501.3],[616.5,-454.5],[626.4,-459.0],[629.0,-455.4],[643.0,-461.1],[670.8,-473.8],[668.8,-478.4],[677.9,-482.5],[674.2,-490.6],[661.9,-517.3],[666.1,-519.3],[660.7,-531.2]]],
+  "人社三館":[[[522.3,-489.5],[545.5,-489.6],[545.6,-487.8],[560.8,-488.2],[560.2,-527.4],[545.3,-527.0],[529.5,-526.9],[522.6,-528.5],[523.1,-515.2],[524.8,-515.2],[524.9,-505.7],[522.0,-505.6]],[[528.8,-506.2],[544.1,-506.4],[543.9,-515.2],[528.7,-515.0]]],
+  "化工館":[[[74.9,631.6],[67.5,621.7],[60.0,627.3],[53.3,618.4],[50.1,620.8],[45.3,614.4],[42.2,616.8],[43.7,618.9],[33.4,626.7],[31.7,624.4],[20.6,632.8],[22.2,634.9],[15.6,639.9],[25.0,652.4],[23.1,653.8],[32.5,666.3],[30.7,667.7],[36.1,674.9],[74.2,646.1],[67.5,637.2]],[[38.1,643.7],[53.5,632.1],[60.8,641.8],[45.4,653.4]]],
+- "人文社會館":[[[-522.2,5.8],[-510.4,-5.4],[-504.8,-11.7],[-495.4,-20.1],[-489.3,-26.4],[-499.2,-36.9],[-495.6,-41.4],[-493.4,-43.3],[-488.3,-38.0],[-463.9,-61.5],[-481.0,-79.0],[-505.2,-55.9],[-500.0,-50.3],[-503.0,-47.5],[-499.8,-43.9],[-504.4,-34.0],[-512.2,-42.0],[-520.8,-51.1],[-531.6,-41.5],[-541.2,-51.4],[-558.5,-69.2],[-563.7,-74.9],[-536.5,-101.0],[-534.6,-99.3],[-520.4,-112.2],[-537.7,-129.4],[-541.4,-134.3],[-548.4,-141.6],[-555.8,-134.6],[-597.2,-95.3],[-590.6,-88.4],[-602.0,-77.6],[-556.1,-29.8]],[[-578.8,-90.4],[-552.8,-115.1],[-543.6,-104.8],[-568.9,-80.0]]]}
++ "人文社會館":[[[-522.2,5.8],[-510.4,-5.4],[-504.8,-11.7],[-495.4,-20.1],[-489.3,-26.4],[-499.2,-36.9],[-495.6,-41.4],[-493.4,-43.3],[-488.3,-38.0],[-463.9,-61.5],[-481.0,-79.0],[-505.2,-55.9],[-500.0,-50.3],[-503.0,-47.5],[-499.8,-43.9],[-504.4,-34.0],[-512.2,-42.0],[-520.8,-51.1],[-531.6,-41.5],[-541.2,-51.4],[-558.5,-69.2],[-563.7,-74.9],[-536.5,-101.0],[-534.6,-99.3],[-520.4,-112.2],[-537.7,-129.4],[-541.4,-134.3],[-548.4,-141.6],[-555.8,-134.6],[-597.2,-95.3],[-590.6,-88.4],[-602.0,-77.6],[-556.1,-29.8]],[[-578.8,-90.4],[-552.8,-115.1],[-543.6,-104.8],[-568.9,-80.0]]],
++ "人社一館":[[[392.4,-328.3],[417.0,-328.3],[417.0,-334.8],[422.7,-334.8],[422.7,-343.5],[431.2,-343.5],[431.2,-329.2],[438.6,-329.2],[438.6,-330.2],[453.0,-330.2],[453.0,-347.6],[446.3,-347.6],[446.3,-353.6],[440.4,-353.6],[440.4,-358.8],[392.2,-358.8]]],
++ "人社二舘":[[[568.2,-354.8],[568.2,-366.2],[561.5,-366.2],[561.5,-380.3],[537.0,-380.3],[537.0,-383.4],[535.6,-383.4],[533.5,-381.0],[531.3,-383.6],[531.3,-384.2],[526.8,-387.0],[526.8,-395.2],[537.0,-395.2],[537.0,-398.0],[565.2,-398.0],[565.2,-403.4],[576.5,-403.4],[576.5,-400.8],[582.6,-400.8],[585.6,-398.0],[585.6,-391.0],[590.0,-391.0],[590.0,-376.3],[581.0,-376.3],[581.0,-366.2],[589.0,-366.2],[589.0,-354.8]]]}
+--- a/worldgen/landmarks/nthu/slopes.py
++++ b/worldgen/landmarks/nthu/slopes.py
+@@ -0,0 +1,78 @@
++"""Beams of concrete over the steep banks behind houses that stand in a hill, as everywhere on Taiwanese campuses: without them rain would carry the bank away."""
++
++from __future__ import annotations
++
++from itertools import groupby
++
++import numpy as np
++from shapely import STRtree, shortest_line, unary_union
++from shapely.geometry import Point
++
++from . import kit as K
++from .stops import Roads
++
++NEAR, FAR = 2.6, 14.0  # metres from the wall of a house where a bank may lie, see cuts() in kit.py
++STEEP, HIGH = 0.78, 3.0  # what counts as steep (38 degrees), and metres of height from which on a bank gets beams
++APART, UP = 2.6, 2.0  # metres between the beams, along the house and up the bank
++LEAST = 5  # beams side by side
++GREY = (0.27, 0.262, 0.245)
++
++
++def lay(m: K.Campus, features: list[dict]) -> int:
++    """Beams up the bank and along it, over all banks of the houses that were built. Returns the metres of house that have some."""
++    if m.far:
++        return 0
++    shapes = [unary_union([v.shape for v in house.volumes]).buffer(0) for house in m.houses if house.volumes]
++    tree, roads, count = STRtree(shapes), Roads(features), 0
++    outs = np.arange(NEAR, FAR + 0.1, 0.5)
++    for number, shape in enumerate(shapes):
++        around = [shapes[i] for i in tree.query(shape.buffer(FAR + 2.0)) if i != number]
++        for part in getattr(shape, "geoms", [shape]):
++            ring = part.buffer(6.0).exterior  # in the middle of the bank, and round at the corners, so that the beams fan out there
++            rays = []
++            for s in np.linspace(0.0, ring.length, max(int(ring.length / APART), 3) + 1):
++                foot, spot = np.asarray(shortest_line(part, ring.interpolate(s)).coords)
++                rays.append(_bank(m, foot, (spot - foot) / max(np.hypot(*(spot - foot)), 1e-6), outs, part, around, roads))
++            for _, run in groupby(range(len(rays)), key=lambda i: rays[i] is None):
++                if len(run := list(run)) < LEAST:  # a beam or two alone would look lost
++                    rays = [None if i in run else ray for i, ray in enumerate(rays)]
++            count += sum(ray is not None for ray in rays[1:]) * APART
++            for ray, after in zip(rays[:-1], rays[1:]):
++                if ray is not None:
++                    _beam(m, ray)
++                if ray is not None and after is not None:
++                    _across(m, ray, after)
++    return round(count)
++
++
++def _bank(m: K.Campus, foot: np.ndarray, way: np.ndarray, outs: np.ndarray, part, around: list, roads: Roads) -> np.ndarray | None:
++    """The steep piece of a line that leads away from the house, as points with their height."""
++    line = foot + way * outs[:, None]
++    z = m.at(*line.T)
++    steep = np.abs(np.gradient(z, outs)) > STEEP
++    if not steep.any():
++        return None
++    first, last = np.flatnonzero(steep)[[0, -1]]
++    first, last = max(first - 1, 0), min(last + 1, len(outs) - 1)
++    if abs(z[last] - z[first]) < HIGH or steep[first:last + 1].mean() < 0.6:
++        return None
++    ends = [Point(line[i]) for i in (first, (first + last) // 2, last)]
++    if any(part.distance(p) < outs[i] - 0.4 for p, i in zip(ends, (first, (first + last) // 2, last))) or any(q.distance(p) < 1.0 for q in around for p in ends) or any(roads.cover(m.scene(np.array(p.coords[0]))) for p in ends):
++        return None  # in a corner another wall is closer, and nothing lies on roads
++    pick = np.unique(np.r_[np.arange(first, last, 3), last])
++    return np.c_[line[pick], z[pick]]
++
++
++def _beam(m: K.Campus, points: np.ndarray, wide: float = 0.34, proud: float = 0.20) -> None:
++    K.wall_along(m, points[:, :2], points[:, 2] - 0.4, points[:, 2] + proud, wide, "concrete", GREY)
++
++
++def _across(m: K.Campus, a: np.ndarray, b: np.ndarray) -> None:
++    """Beams at the same heights from one line to the next, and one along the foot and the head of the bank."""
++    a, b = (p if p[-1, 2] > p[0, 2] else p[::-1] for p in (a, b))
++    low, high = max(a[0, 2], b[0, 2]), min(a[-1, 2], b[-1, 2])
++    at = lambda p, z: np.array([np.interp(z, p[:, 2], p[:, k]) for k in (0, 1)] + [z])
++    rows = [(at(a, z), at(b, z)) for z in np.arange(np.ceil(low / UP) * UP, high - 0.5, UP) if z > low + 0.5]
++    for p, q in [(a[0], b[0]), *rows, (a[-1], b[-1])]:
++        if np.hypot(*(p - q)[:2]) < 2.2 * APART:
++            _beam(m, np.array([p, q]))
+--- a/worldgen/landmarks/nycu/__init__.py
++++ b/worldgen/landmarks/nycu/__init__.py
+@@ -12,10 +12,10 @@
+ from ...indoors import shell
+ from ...indoors.house import whole
+ from ...mesh import Mesh
+-from ..nthu import buildings, courts, roofs, stops
++from ..nthu import buildings, courts, roofs, slopes, stops
+ from ..nthu import kit as K
+ from ..nthu import lake as waters
+-from . import auditorium, blocks, electronics, garden, gates, grounds, library, office, planting, rooms
++from . import auditorium, blocks, electronics, garden, gates, grounds, humanities, library, office, planting, rooms
+ from . import parts as P
+ from . import sports
+ 
+@@ -31,8 +31,9 @@
+     {"source": "浩然圖書資訊中心: use of the storeys, read", "license": "facts only", "credit": "館員參訪報告, 東海大學圖書館", "url": "https://dcollection.lib.thu.edu.tw/"},
+ ]
+ OWN = "worldgen:model"  # marks the map features that a model of this package stands in for
+-MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build, "中正堂": auditorium.build, "電子資訊大樓": electronics.build,
++MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build, "中正堂": auditorium.build, "人社一館": humanities.build, "人社二舘": humanities.second, "電子資訊大樓": electronics.build,
+           **{name: blocks.builder(name) for name in blocks.TABLE}}
++LEVELS = {"浩然圖書資訊中心": library.site, "人社一館": humanities.site, "人社二舘": humanities.second_site, "固態電子系統大樓": blocks.forecourt_site, "學生活動中心": blocks.activity_site}  # who shapes the ground around the house
+ OPEN = {"司令台"}  # without rooms
+ FOLDER = Path(__file__).parent
+ SMALL = 12.0  # square metres from which on a house has a room to walk into
+@@ -44,9 +45,9 @@
+ # Houses with a station of electric kick scooters beside the road before them, see street.py.
+ STATIONS = ("工程三館", "工程四館", "科學一館", "科學三館", "綜合一館", "中正堂", "第二餐廳")
+ STATION = "worldgen:station"
+-GROVE = "worldgen:grove"  # marks the 黑板樹 before 工程六館, as on its photograph
++GROVE = "worldgen:grove"  # marks what photographs show and the map does not: the 黑板樹 before 工程六館, bushes, a pavement
+ PONDS = {"荷花池": (-0.3, 6.0, None)}  # small waters that the terrain data does not show, see nthu/lake.py
+-PAVILIONS = {"九思亭": 6.0, "振吾亭": 5.0, "樹下涼亭": 4.0}  # width in metres, estimated
++PAVILIONS = {"振吾亭": 5.0, "樹下涼亭": 4.0}  # width in metres, estimated
+ 
+ 
+ def replaces(feature: dict) -> bool:
+@@ -66,7 +67,7 @@
+         tags = f["tags"]
+         if f["kind"] == "building" and tags.get("name") in MODELS:
+             tags[OWN] = "nycu"
+-        elif any(q.contains(shape.representative_point()) for q in modelled):
++        elif any(q.contains(shape.representative_point()) or f["kind"] == "building:part" and q.intersects(shape) for q in modelled):
+             tags[OWN] = "nycu"  # a part of a building that is modelled
+         elif f["kind"] == "building" and f["type"] != "roof" and shape.area >= SMALL and tags.get("amenity") not in ("bicycle_parking", "shelter"):
+             tags[OWN], tags[buildings.PLAIN] = "nycu", "yes"
+@@ -79,8 +80,15 @@
+             modelled.append(P.Polygon(deck))
+         elif f["kind"] == "building" and f["tags"].get("name") == "資訊技術服務中心" and (court := blocks.terrace(shape)) is not None:
+             modelled.append(P.Polygon(court))
+-        elif f["kind"] == "building" and f["tags"].get("name") == "人社一館":  # the largest bay of the outline is the court before its door
+-            modelled.append(blocks.court_of(shape))
++        elif f["kind"] == "building" and f["tags"].get("name") == "固態電子系統大樓":
++            steps, pavement = blocks.forecourt(shape)
++            modelled.append(steps)
++            features.append({"kind": "highway", "type": "pedestrian", "shape": "area", "points": [list(p) for p in pavement.exterior.coords], "holes": [], "tags": {"area": "yes", "worldgen:laid": "pale slabs", GROVE: "nycu"}})
++        elif f["kind"] == "building" and f["tags"].get("name") == "人社一館":
++            modelled.append(humanities.COURT)
++        elif f["kind"] == "building" and f["tags"].get("name") == "人社二舘":
++            modelled.append(humanities.PAVED)
++            features += humanities.plants(GROVE)
+     for f, *_ in _decks(features):
+         f["tags"][OWN] = "nycu"
+     for shape in modelled:  # no grass and no trees where rooms are
+@@ -95,26 +103,35 @@
+ def site(frame, ground, features) -> list[dict]:
+     plain = K.Campus(frame, ground, far=True)
+     _houses(plain, features)
++    cuts = K.cuts(plain, features)
++    if K.lift(plain, features, LEVELS):
++        plain = K.Campus(frame, ground, far=True)
++        _houses(plain, features)
++        cuts = K.cuts(plain, features)
++    courts.aside(plain, features, cuts)
+     courts.lay(plain, features, "nycu")
+-    levels = [place for f in features if f["kind"] == "building" and replaces(f) and MODELS.get(f["tags"].get("name")) is library.build for place in library.site(plain, whole(plain.shape(f))[0])]
++    levels = [place for f in features if f["kind"] == "building" and replaces(f) and (level := LEVELS.get(f["tags"].get("name"))) for place in level(plain, whole(plain.shape(f))[0])]
+     known, exact = grounds.site(features, ground) + waters.site(plain, features, PONDS), [{**place, "ring": plain.scene(place["ring"]).tolist()} for place in levels]
+-    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nycu") + courts.beside(features, K.cuts(plain, features)) + exact
++    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nycu") + courts.beside(features, cuts) + courts.ramps(features, "nycu") + exact
+ 
+ 
+ def _houses(m: K.Campus, features: list[dict]) -> None:
+     m.learn_ways(features)
++    drawn = [blocks.GLASS_STAIR]
+     for f in features:
+         name = f["tags"].get("name", "")
+         if f["kind"] != "building" or not replaces(f) or name not in MODELS:
+             continue
+         shape = whole(m.shape(f))[0]
++        if MODELS[name] is library.build:
++            drawn.append(library.canopy(m, shape))
+         if name in OPEN:
+             MODELS[name](m, shape, m.at)
+             continue
+         label, kind, own = rooms.use(name)
+         with m.house(label, shape, kind, **own):
+             MODELS[name](m, shape, m.at)
+-    buildings.others(m, features, replaces, rooms.plain, FOLDER, drawn=(blocks.GLASS_STAIR,))
++    buildings.others(m, features, replaces, rooms.plain, FOLDER, drawn=drawn)
+     if not m.far:
+         shell.heads(m)  # stairs to the flat roofs
+         roofs.furnish(m)
+@@ -131,7 +148,7 @@
+             continue
+         x, y = P.area(f).centroid.coords[0]
+         if f["tags"]["name"] == "北大門":  # after the aerial photograph: west of the lanes, bending from 大學路 into the campus
+-            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in NORTH], ground, (1.2, 3.5), middle=0.72, width=11.0, kerb=1.5)
++            gates.name_wall(m, [(x + dx, y + dy) for dx, dy in NORTH], ground, (1.2, 3.5), middle=0.78, width=9.5, kerb=1.5)
+         else:
+             gates.monument(m, *[(x + dx, y + dy) for dx, dy in SOUTH], ground)
+             gates.plaque(m, *[(x + dx, y + dy) for dx, dy in PLAQUE], ground)
+@@ -215,7 +232,7 @@
+             result += auditorium.hedges()
+         if f["kind"] == "building" and name.startswith("資訊技術服務中心"):  # they root in the ground below the box and look over its edge
+             face, start, end = blocks.planter(P.area(f))
+-            result += [{"species": "hedge", "x": float(x), "y": float(y), "height": 1.15, "turn": float(np.arctan2(face.u[1], face.u[0]))} for x, y in (face.at(s, 0.68) for s in np.arange(start + 0.6, end - 0.3, 0.9))]
++            result += [{"species": "hedge", "x": float(x), "y": float(y), "height": 1.15, "turn": float(np.arctan2(face.u[1], face.u[0]))} for x, y in (face.at(s, -0.57) for s in np.arange(start + 0.6, end - 0.3, 0.9))]
+         if f["shape"] == "line" and len(f["points"]) > 1:
+             if name == "交大落羽松步道":
+                 avenue(f["points"], "bald_cypress", 3.5, 5.0, 9, 14)
+@@ -245,6 +262,8 @@
+         x, y = np.mean(np.reshape(f["points"], (-1, 2)), 0)
+         if f["type"] == "shelter" and name in PAVILIONS:
+             garden.pavilion(m, x, y, ground, PAVILIONS[name])
++        elif f["type"] == "shelter" and name == "九思亭":
++            garden.nine_thoughts(m, x, y, ground)
+         elif f["type"] == "artwork" and f["shape"] == "point" and name != "飲水思源":
+             garden.marker_stone(m, x, y, ground, i)
+     grounds.build(m, features, ground)
+@@ -259,11 +278,12 @@
+ def _whole(frame, ground, features, far: bool) -> K.Campus:
+     m, around = K.Campus(frame, ground, far), Mesh()  # the houses are given in campus metres, what lies around them in metres of the scene
+     _houses(m, features)
++    slopes.lay(m, features)
+     for shape, _, _, name in waters.ponds(m, features, PONDS):
+         if far:
+             K.lid(m, shape.buffer(1.2), waters.surface(m, shape), "water", K.WATER, solid=False)
+         else:
+-            waters.pond(m, shape, waters.surface(m, shape), name)
++            waters.pond(m, shape, waters.surface(m, shape), name, features)
+     _open_air(around, features, ground)
+     for key, parts in around.groups.items():
+         m.groups.setdefault(key, []).extend(parts)
+--- a/worldgen/landmarks/nycu/auditorium.py
++++ b/worldgen/landmarks/nycu/auditorium.py
+@@ -14,8 +14,8 @@
+ from ..nthu import kit as K
+ from . import parts as P
+ 
+-ORANGE, SEAM, PLASTER, TILE, RAW = (0.46, 0.205, 0.013), (0.085, 0.045, 0.014), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
+-SH, PANEL = 3.8, 1.27  # metres per storey, and between two seams of the tiles
++ORANGE, SEAM, FAINT, PLASTER, TILE, RAW = (0.36, 0.155, 0.010), (0.11, 0.055, 0.015), (0.22, 0.10, 0.014), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
++SH, PANEL, COURSE = 3.8, 1.21, 2.42  # metres per storey, and between two upright and two level seams of the tiles
+ SQUARE = (442.0, -262.0)  # on the road before the steps
+ WEST, WING, HALL, STAGE = box(370, -270, 390.9, -222), box(429.5, -252.4, 436.2, -229.4), box(400.5, -256.5, 429.5, -224.5), box(401.0, -224.5, 430.0, -212.5)
+ RECESS, PIER, CORNER, SOUTH = ((431.9, -265.0), (432.1, -255.9)), ((432.1, -255.9), (436.0, -252.7)), ((428.0, -269.0), (431.9, -265.0)), ((390.9, -269.0), (428.0, -269.0))
+@@ -75,8 +75,8 @@
+     upstairs = lambda z: floor + SH + 0.1 < z < floor + 2 * SH - 0.1
+     for s in np.arange(PANEL, f.length - 0.3, PANEL):
+         if not back and not (south and WINDOWS[0] - 0.1 < s < WINDOWS[1] + 0.1):
+-            f.trim(m, s, s + 0.025, 0.014, max(foot, floor - 1.2), top, SEAM, "tiles")
+-    for z in np.arange(floor - PANEL, top, PANEL):
++            f.trim(m, s, s + 0.015, 0.012, max(foot, floor - 1.2), top, FAINT, "tiles")
++    for z in np.arange(floor + 1.62 - COURSE, top, COURSE):
+         if z > foot and not (back and upstairs(z)):
+             for s0, s1 in ((0.0, WINDOWS[0]), (WINDOWS[1], f.length)) if south and upstairs(z) else ((0.0, f.length),):
+                 f.trim(m, s0, s1, 0.014, z, z + 0.025, SEAM, "tiles")
+@@ -144,9 +144,9 @@
+     for k in range(1, count + 1):
+         m.prism(np.concatenate([EDGE + side * tread * k, EDGE[::-1]]), low, floor - rise * k, "concrete", (0.27, 0.262, 0.24), solid=False)
+     # The player glides over slopes but hangs on edges.
+-    near, far = np.c_[EDGE, np.full(len(EDGE), floor - 0.01)], np.c_[EDGE + side * tread * count, np.full(len(EDGE), floor - rise * count - 0.17)]
++    near, far = np.c_[EDGE, np.full(len(EDGE), floor - 0.01)], np.c_[EDGE + side * tread * (count + 1), np.full(len(EDGE), floor - rise * (count + 1) - 0.01)]
+     for i in range(len(EDGE) - 1):
+-        m.quad(far[i], far[i + 1], near[i + 1], near[i], "concrete", RAW)
++        m.quad(far[i], far[i + 1], near[i + 1], near[i], "ramp", RAW)
+     f = P.Face(EDGE[-1], EDGE[-2])  # rails at the end of the steps, seen by somebody who comes up
+     for s in (0.25, 2.1):
+         p, q = (*f.at(s, 0.25), floor), (*f.at(s, -tread * count - 0.1), floor - rise * count)
+--- a/worldgen/landmarks/nycu/blocks.py
++++ b/worldgen/landmarks/nycu/blocks.py
+@@ -31,6 +31,7 @@
+ 
+ 
+ # name: storeys, metres per storey, look; door: a point in front of the entrance, in metres of the campus; a house without one gets its door beside a path.
++SOUTH_FRONT = (*((5.54 * k + 0.65, 5.54 * k + 4.89) for k in range(6)), (33.9, 35.6), *((5.54 * k + 0.65, 5.54 * k + 4.89) for k in range(8, 12)))  # windows of 管理一館, none where a part of it comes forward
+ TABLE: dict[str, dict] = {
+     "工程三館": dict(storeys=8, door=(292, -350), wide=5.2, deep=0.5, porch=dict(sign="", wing=1.0, fascia=0.3, posts_=False, step=(0.20, 0.105, 0.075)), look=dict(GRID, wall=(0.60, 0.585, 0.53), surface="plaster", bay=3.4, pier=1.1, sill=1.05, head=1.15, depth=0.45, ledge=0.0, units=0.24, lintel=(0.70, "brick", (0.38, 0.125, 0.065)), stripes=((0.02, 0.05, (0.22, 0.215, 0.20)), (0.80, 0.83, (0.22, 0.215, 0.20))))),
+     "工程四館": dict(storeys=9, door=(232, -348), wide=5.2, porch=dict(guide=False), look=dict(GRID, wall=(0.50, 0.425, 0.385), bay=5.4, pier=1.1, split=2, sill=1.15, head=0.7, depth=0.8, pier_colour=(0.53, 0.455, 0.415), units=0.09)),
+@@ -38,7 +39,7 @@
+     "工程六館": dict(storeys=7, sh=3.9, door=(158, -462), wide=9.0, deep=3.6, porch=dict(colour=P.STEEL, surface="painted_metal", fascia=0.3, wing=1.2), look=dict(GRID, wall=(0.36, 0.295, 0.215), surface="mosaic", bay=3.3, pier=0.95, sill=0.95, head=0.75, depth=0.7, glass=K.FRAME_GREY)),
+     "綜合一館": dict(storeys=11, look=dict(GRID, wall=BEIGE, bay=3.8, pier=1.2)),
+     "管理二館": dict(storeys=6, look=dict(RIBBON, wall=BEIGE, bay=5.0, pier=0.9)),
+-    "科學三館": dict(storeys=9, look=dict(RIBBON, wall=ASH, bay=4.6, pier=0.8, band=P.PALE, pier_colour=SLATE)),
++    "科學三館": dict(storeys=9, yard=(120.0, -255.5), look=dict(RIBBON, wall=ASH, bay=4.6, pier=0.8, band=P.PALE, pier_colour=SLATE)),
+     "科學二館": dict(storeys=5, door=(174, -161), look=dict(GRID, wall=P.PALE, bay=3.6, pier=0.9, band=(0.22, 0.32, 0.38), pier_colour=P.WHITE)),
+     "田家炳光電大樓": dict(storeys=8, look=dict(GRID, wall=(0.140, 0.149, 0.180), bay=4.4, pier=2.2, sill=1.75, head=0.95, depth=0.25)),
+     "交映樓": dict(storeys=7, look=dict(RIBBON, wall=SLATE, bay=4.2, pier=0.5, depth=0.25)),
+@@ -52,10 +53,8 @@
+     "科學一館": dict(storeys=4, sh=3.5, look=dict(FRAME, bay=4.2, pier=0.7, split=2)),
+     "工程一館": dict(storeys=3, sh=3.6, look=dict(FRAME, bay=4.0, pier=0.6, split=2, units=0.15)),
+     "工程二館": dict(storeys=4, sh=3.8, look=dict(FRAME, bay=4.0, pier=0.6, split=2, units=0.15)),
+-    "資訊技術服務中心": dict(storeys=3, sh=3.8, door=(345, -286), wide=4.4, deep=1.2, porch=dict(sign="", posts_=False, stone=None, fascia=0.3), look=dict(FRAME, wall=(0.47, 0.46, 0.42), pier_colour=(0.49, 0.48, 0.44), stripes=(), bay=5.4, pier=0.6, split=2, blank=((336.1, -274),), sides=(((352, -289), dict(ground="glass")),))),
+-    "人社一館": dict(storeys=4, sh=3.6, door=(425.5, -342), wide=5.0, deep=1.0, porch=dict(sign="", wing=0.3, fascia=0.3, posts_=False, stone=None), look=dict(FRAME, bay=4.6, pier=0.6, split=2, glass=K.FRAME_DARK, ground="glass", stripes=())),
+-    "人社二舘": dict(storeys=4, sh=3.5, door=(545, -379), wide=5.0, deep=4.4, porch=dict(colour=(0.060, 0.060, 0.062), surface="painted_metal", fascia=1.1, wing=3.0, ink=K.GOLD), look=dict(FRAME, wall=(0.47, 0.40, 0.235), pier_colour=(0.49, 0.42, 0.25), bay=4.4, pier=0.8, split=2, units=0.12, glass=K.FRAME_WHITE)),
+-    "管理一館": dict(storeys=5, sh=3.5, door=(609.3, -338), wide=3.6, deep=0.5, porch=dict(sign="", wing=0.2, fascia=0.3, posts_=False), look=dict(RIBBON, wall=(0.47, 0.465, 0.45), surface="plaster", bay=5.6, pier=1.3, split=2)),
++    "資訊技術服務中心": dict(storeys=3, sh=3.8, look=dict(FRAME, wall=(0.47, 0.46, 0.42), pier_colour=(0.49, 0.48, 0.44), stripes=(), bay=5.4, pier=0.6, split=2, blank=((336.1, -274),))),
++    "管理一館": dict(storeys=5, sh=3.5, roof=(0.40, 0.265, 0.215), door=(609.3, -338), wide=3.6, deep=0.5, porch=dict(sign="", wing=0.2, fascia=0.3, posts_=False), look=dict(RIBBON, wall=(0.47, 0.465, 0.45), surface="plaster", bay=5.6, pier=1.3, split=2, cover="roof_metal", sides=(((609.3, -336.1), dict(axes=SOUTH_FRONT)),))),
+     "固態電子系統大樓": dict(storeys=4, sh=3.9, look=dict(GRID, wall=(0.58, 0.575, 0.55), surface="squares", bay=3.1, pier=1.25, sill=1.05, head=0.85, depth=0.3, glass=K.FRAME_WHITE, division=4)),
+     "奈米電子研究大樓": dict(storeys=6, sh=3.9, look=dict(RIBBON, wall=P.WHITE, bay=6.4, pier=1.4)),
+     "土木結構實驗室": dict(storeys=6, sh=3.4, look=dict(RIBBON, wall=BEIGE, bay=5.0, pier=1.2, glass=K.FRAME_GREEN)),
+@@ -72,8 +71,8 @@
+     "研一舍": dict(storeys=6, sh=3.4, look=dict(WARD, wall=BEIGE)),
+     "竹軒宿舍": dict(storeys=5, sh=3.4, look=dict(WARD, wall=P.TAN)),
+     "交誼廳與自習室": dict(storeys=2, sh=3.6, look=dict(RIBBON, wall=P.CREAM, bay=3.6, pier=0.5)),
+-    "第二餐廳": dict(storeys=3, sh=3.5, look=dict(RIBBON, surface="concrete", wall=(0.46, 0.455, 0.43), bay=5.2, pier=1.7, corner=1.0, sill=0.75, head=0.55, depth=0.2, parapet=1.1, ground="open", ledge=0.0)),
+-    "學生活動中心": dict(storeys=6, sh=3.6, door=(466, -437), wide=5.0, deep=4.6, porch=dict(gable=1.5, saddle=("painted_metal", (0.13, 0.30, 0.25)), wing=2.4), look=dict(RIBBON, wall=(0.58, 0.58, 0.56), surface="squares", bay=5.0, pier=2.4)),
++    "第二餐廳": dict(storeys=3, sh=3.5, look=dict(RIBBON, surface="concrete", wall=(0.46, 0.455, 0.43), bay=5.2, pier=1.7, corner=1.0, sill=0.75, head=0.55, depth=0.2, parapet=1.1, ground="open", ledge=0.0, glass=K.FRAME_DARK, division=10)),
++    "學生活動中心": dict(storeys=6, sh=3.6, door=(580.3, -449.4), wide=5.0, deep=11.5, porch=dict(gable=1.5, saddle=("painted_metal", (0.13, 0.30, 0.25)), wing=2.4), look=dict(RIBBON, wall=(0.58, 0.58, 0.56), surface="squares", bay=5.0, pier=2.4, blank=((590.55, -430.0),))),
+     "游泳館": dict(storeys=2, sh=4.15, look=dict(RIBBON, wall=tone("#e6e7e4"), bay=5.0, pier=0.8, band=(0.29, 0.43, 0.46), parapet=0.65), roof=P.PALE),
+     "羽球館": dict(storeys=3, sh=3.4, look=dict(RIBBON, wall=tone("#d8d6cf"), bay=5.4, pier=2.4, sill=2.0, surface="painted_metal"), roof=SHEET),
+     "小木屋鬆餅": dict(storeys=1, sh=3.4, look=dict(RIBBON, wall=K.PLANK, surface="wood", bay=2.8, pier=0.4, parapet=0.3), roof=(0.16, 0.10, 0.07)),
+@@ -225,7 +224,42 @@
+ def planter(shape: Polygon) -> tuple:
+     """The box of plants before the glass of 資訊技術服務中心: the wall it stands at, and from where to where."""
+     f = P.Face(*K.front(shape, 0, near=(345, -286)))
+-    return f, 0.8, float((np.array([345, -286]) - f.a) @ f.u) - 3.6
++    return f, 0.35, door_bay(f)[0] - 0.35
++
++
++def door_bay(f: P.Face) -> tuple[float, float]:
++    """The piers of that front between which the door of 資訊技術服務中心 lies."""
++    piers = K.lattice(f.at(0), f.at(f.length), TABLE["資訊技術服務中心"]["look"]["bay"])
++    k = int(np.searchsorted(piers, float((np.array([345, -286]) - f.a) @ f.u)))
++    return float(piers[k - 1]), float(piers[k])
++
++
++def _portico(m, shape, spec) -> tuple[float, float]:
++    """資訊技術服務中心: behind a row of piers, two storeys of glass stand back below the third. Between them hangs a band of white metal, under it people walk in."""
++    f, sh, look, back = P.Face(*K.front(shape, 0, near=(345, -286))), spec["sh"], spec["look"], 2.6
++    left, right = door_bay(f)
++    base, door = K.level(m, shape), (left + right) / 2
++    low = whole(shape.difference(Polygon(f.ring(0.3, right, -back, 0.5))))[0]
++    behind = f.at(right / 2, -back)
++    glass = dict(bay=right / 3, split=3, mullion=0.09, corner=0.12, pier=0.12, pier_colour=P.PALE, band=P.PALE, surface="painted_metal", glass=K.FRAME_WHITE, division=2, pipes=False, ledge=0.0, depth=look["depth"])
++    for k, own in enumerate((dict(glass, ground="glass", head=0.62), dict(glass, sill=0.06, head=0.45))):
++        K.block(m, low, 1, sh, base=base + k * sh, foot=base + sh if k else None, **{**look, "parapet": 0.0, "sides": ((behind, own),)})
++    top = base + 3 * sh
++    K.block(m, shape, 1, sh, base=base + 2 * sh, foot=base + 2 * sh, below=shape, **{**look, "sides": ()})
++    K.door(m, *f.at(door, 0.02 - back), f.heading, 3.6, base, 2.5, frame=(0.45, 0.45, 0.44))
++    hall = Polygon(f.ring(0.3, right, -back, 0.0))
++    K.slab(m, hall, base - 1.2, base - 0.01, "brick", RUST)
++    if m.far:
++        return base, top
++    K.stairs(m, *f.at(door, -0.02), f.heading, right - left - 0.6, base, "brick", RUST, landing=0.02, cheeks=False)
++    K.lid(m, hall, base + 2 * sh - 0.35, "wood", (0.035, 0.026, 0.020), up=False)
++    f.box(m, 0.0, right, -0.3, 0.0, base + 2 * sh - 0.5, base + 2 * sh, look["surface"], look["wall"])
++    for s in (0.3, *K.lattice(f.at(0), f.at(f.length), look["bay"])):
++        if s < right + 0.1:
++            f.box(m, s - 0.3, s + 0.3, -0.6, 0.0, base - 1.2, base + 2 * sh - 0.4, look["surface"], look["pier_colour"])
++    for s in np.arange(2.8, right, 2.9):
++        K.downlight(m, f.at(s, -1.3), base + 2 * sh - 0.35, f.heading)
++    return base, top
+ 
+ 
+ def _computer_centre(m, shape, spec, base):
+@@ -248,64 +282,23 @@
+     f.rail(m, 0.1, 8.5, 3.75, first, 1.0)
+     court = Polygon(terrace(shape)).difference(shape.buffer(0.05))  # slabs of washed gravel between bands of brick
+     bands = unary_union([Polygon(K.rect(*f.at(s, out), 1.0, 90.0, f.heading + turn)) for s, out, turn in ((13.0, 6.0, 90), (13.0, 14.0, 90), (11.0, 10.0, 0), (22.0, 10.0, 0))]).intersection(court)
+-    K.court(m, court.difference(bands), f.heading, 1.25, "concrete", (0.105, 0.094, 0.084), (0.125, 0.115, 0.104), wide=0.03)
++    slabs = court.difference(bands)
++    K.carpet(m, slabs, 0.05, "concrete", (0.105, 0.094, 0.084), cell=4.0)
++    for turn, long in ((0.0, 40.0), (90.0, 40.0)):
++        joints = [Polygon(K.rect(*(f.at(20.0, 12.0) + (f.n if turn == 0.0 else f.u) * 1.25 * k), long, 0.05, f.heading + turn)) for k in range(-16, 17)]
++        K.carpet(m, unary_union(joints).intersection(slabs), 0.06, "concrete", (0.165, 0.153, 0.138), cell=8.0)
+     K.carpet(m, bands, 0.05, "brick", (0.20, 0.075, 0.048), cell=4.0)
+     door = m.open.doors[0]
+     a, b = K.front(shape, door.heading, near=door.place)
+     front = P.Face(a, b)
+     _, s0, s1 = planter(shape)
+-    for q in ((s0, s1, 1.15, 1.35), (s0, s0 + 0.2, 0.2, 1.15), (s1 - 0.2, s1, 0.2, 1.15)):
++    for q in ((s0, s1, -0.2, 0.05), (s0, s1, -1.1, -0.95)):
+         front.box(m, *q, base - 1.0, base + 0.5, "concrete", wall)
+-    front.box(m, s0 + 0.2, s1 - 0.2, 0.2, 1.15, base - 1.0, base + 0.42, "grass", (0.075, 0.062, 0.045))
+-    beside = [s for s in K.lattice(a, b, spec["look"]["bay"]) if s > float((door.place - front.a) @ front.u) + 2.6][0]  # the pier to the right of the canopy carries the name
+-    K.write(m, "資訊技術服務中心", (*front.at(beside, 0.04), base + 6.4), front.heading, 0.52, 0.05, "painted_metal", (0.30, 0.30, 0.29), "kai", vertical=True)
++    front.box(m, s0, s1, -0.95, -0.2, base - 1.0, base + 0.42, "grass", (0.075, 0.062, 0.045))
++    K.write(m, "資訊技術服務中心", (*front.at(door_bay(front)[0], 0.04), base + 6.6), front.heading, 0.50, 0.05, "painted_metal", (0.30, 0.30, 0.29), "kai", vertical=True)
+     m.stamp(K.globe_lamp(), [(*f.at(7.8, 3.4), first), (*f.at(3.2, 3.4), first), (*(p := f.at(18.5, 4.6)), m.at(*p))])
+ 
+ 
+-def court_of(shape: Polygon) -> Polygon:
+-    """The largest bay in the outline of a house."""
+-    return max(shape.convex_hull.difference(shape).geoms, key=lambda p: p.area)
+-
+-
+-def _humanities(m, shape, spec, base):
+-    """人社一館: the door stands in the corner of a court, below the second floor that reaches over it, with golden letters on dark red tiles."""
+-    door, sh = m.open.doors[0], spec["sh"]
+-    f = P.Face(*K.front(shape, 0, near=door.place))
+-    f.box(m, 0.1, f.length - 0.1, 0.0, 0.14, base + sh - 0.45, base + sh + 1.0, "tiles", CLAY, solid=False)  # no pier crosses the name
+-    K.write(m, "人社一舘", (*(door.place + f.n * 0.16), base + sh + 0.30), f.heading, 0.95, 0.05, "gold", K.GOLD, "kai")
+-    f.box(m, 0.1, f.length - 0.1, 0.0, 5.0, base + 2 * sh - 0.35, base + 2 * sh + 0.5, "plaster", spec["look"]["wall"])
+-    for part in P.faces(shape.simplify(0.35)):  # dark red tiles below the windows of the first floor, plain concrete above
+-        part.trim(m, 0.05, part.length - 0.05, 0.025, base + sh - 0.45, base + sh + 1.0, CLAY, "tiles")
+-    for s in (0.3, 0.7):
+-        K.downlight(m, f.at(f.length * s, 2.4), base + 2 * sh - 0.35, f.heading)
+-
+-    # The court before it: small white tiles with grey ways across them and thin red lines between.
+-    court = court_of(shape).difference(shape.buffer(0.05))
+-    strip = lambda way, at, wide: Polygon(K.rect(*(door.place + f.n * 16.0 + (f.n if way else f.u) * at), *((90.0, wide) if way else (wide, 90.0)), f.heading))
+-    grey = unary_union([strip(0, 0.0, 1.5), strip(1, -3.0, 0.9)]).intersection(court)
+-    red = unary_union([strip(way, at, 0.14) for way in (0, 1) for at in (-15.0, -9.0, 6.0, 12.0)]).intersection(court).difference(grey)
+-    K.carpet(m, court.difference(unary_union([grey, red])), 0.05, "mosaic", (0.39, 0.38, 0.345), cell=4.0, along=f.heading)
+-    K.carpet(m, grey, 0.05, "mosaic", (0.14, 0.14, 0.145), cell=4.0, along=f.heading)
+-    K.carpet(m, red, 0.05, "tiles", RUST, cell=4.0)
+-    # Bands of flat broken stones curve through the tiles.
+-    if m.far:
+-        return
+-    from shapely import MultiPoint, voronoi_polygons
+-    dice = np.random.default_rng(5)
+-    for s, d, radius, start in ((-3.6, 8.5, 5.0, 60.0), (4.6, 10.0, 6.0, 100.0), (-6.5, 15.5, 5.0, 20.0), (6.5, 19.0, 5.5, 200.0)):
+-        middle = door.place + f.n * d + f.u * s
+-        arc = Polygon(np.concatenate([K.circle(*middle, r, 60, start)[:14][::k] for r, k in ((radius, 1), (radius - 1.7, -1))])).buffer(0).intersection(court).difference(grey.buffer(0.1))
+-        if arc.is_empty:
+-            continue
+-        x0, y0, x1, y1 = arc.bounds
+-        seeds = np.c_[dice.uniform(x0, x1, 170), dice.uniform(y0, y1, 170)]
+-        K.carpet(m, arc, 0.055, "concrete", (0.16, 0.15, 0.13), cell=4.0)
+-        stones = [q.intersection(arc).buffer(-0.035, join_style="mitre").simplify(0.03) for q in voronoi_polygons(MultiPoint(seeds)).geoms if q.intersects(arc)]
+-        for tone in ((0.52, 0.48, 0.40), (0.44, 0.33, 0.20), (0.40, 0.385, 0.35)):
+-            some = unary_union([q for k, q in enumerate(stones) if q.area > 0.02 and k % 3 == (0 if tone[0] > 0.5 else 1 if tone[2] < 0.3 else 2)])
+-            K.carpet(m, some, 0.065, "stone", tone, cell=8.0)
+-
+-
+ def _broad_steps(m, shape, spec, base):
+     """工程三館: a terrace before the door, broad steps along its whole edge, and at their right a wall of raw concrete with the name of the house."""
+     door = m.open.doors[0]
+@@ -340,19 +333,55 @@
+     f.box(m, s - 2.0, s + 2.1, out - 0.05, out + 0.10, first + 0.18, first + 0.62, "painted_metal", (0.02, 0.02, 0.022), solid=False)
+     K.paint(m, "歡迎您~", (*f.at(s - 1.3, out + 0.11), first + 0.25), f.heading, 0.30, (0.95, 0.22, 0.02))
+     K.downlight(m, f.at(s, out / 2), first - 0.3, f.heading)
++    # At the right a plain wall comes forward, with broad windows towards its corner. At the left a cage of dark slats hides the machines for the cooling.
++    end, dark, steel = right + 7.6, (0.030, 0.029, 0.029), (0.22, 0.30, 0.34)
++    f.box(m, right, end, 0.0, out, base - 1.5, base + 3 * sh - 0.4, "concrete", wall)
++    for z in (first + 0.15, top + 0.15):
++        f.trim(m, end - 4.3, end - 0.12, out + 0.02, z, z + 1.9, (0.03, 0.036, 0.04), "glass")
++        for x in (end - 4.3, end - 2.9, end - 0.18):
++            f.box(m, x, x + 0.07, out, out + 0.06, z, z + 1.9, "painted_metal", K.FRAME_DARK, solid=False)
++        for edge in (z - 0.04, z + 1.86):
++            f.box(m, end - 4.3, end - 0.11, out, out + 0.06, edge, edge + 0.07, "painted_metal", K.FRAME_DARK, solid=False)
++    for z in np.arange(first - 0.25, first + 2.35, 0.21):
++        f.box(m, left - 5.6, left - 0.1, 0.35, 2.1, z, z + 0.05, "painted_metal", dark, solid=False)
++    f.box(m, left - 5.4, left - 0.3, 0.45, 1.9, first - 0.4, first - 0.27, "painted_metal", dark)
++    f.box(m, left - 0.1, s - 1.9, 0.0, 2.3, base - 1.6, base - 0.02, "concrete", (0.30, 0.29, 0.27))
++    foot = left - 6.5  # of a ramp that comes up along the wall to the porch, between rails
++    K.wall_along(m, np.array([f.at(foot, 1.5), f.at(left, 1.5)]), base - 1.6, np.array([m.at(*f.at(foot, 1.5)) + 0.02, base - 0.03]), 1.5, "concrete", (0.30, 0.29, 0.27))
++    for across in (0.8, 2.2):
++        low, high = np.array([*f.at(foot, across), m.at(*f.at(foot, across))]), np.array([*f.at(left - 0.1, across), base])
++        for lift in (0.45, 0.68, 0.9):
++            K.tube(m, [low + (0, 0, lift), high + (0, 0, lift)], 0.024, "painted_metal", steel, sides=5)
++        for k in np.linspace(0.0, 1.0, 5):
++            K.tube(m, [low * (1 - k) + high * k + (0, 0, z) for z in (-0.2, 0.9)], 0.024, "painted_metal", steel, sides=5)
++
++
++def activity_site(m: K.Campus, shape: Polygon) -> list[dict]:
++    """The square between the main door of 學生活動中心 and the road is level with its floor."""
++    return [{"ring": np.array([(580.6, -458.5), (595.6, -458.5), (595.6, -443.2), (580.6, -443.2)]), "height": K.level(m, shape) - 0.12, "fade": 4.0}]
+ 
+ 
+ def _bollards(m, shape, spec, base):
+-    """學生活動中心: a row of short granite posts keeps the cars off the square before the door."""
++    """學生活動中心: a row of short granite posts keeps the cars of 環校道路 off the square before the door. Another door leads into the garden with 九思亭."""
+     door = m.open.doors[0]
+     out, side = K.outward(door.heading), K.rightward(door.heading)
++    K.entrance(m, shape, 495.5, -447.4, base, spec["sh"], 2.8, 1.8, colour=spec["look"]["wall"], surface="squares", stone=None, wing=1.6)
+     for k in range(-6, 7):
+-        x, y = door.place + out * (8.0 - 0.02 * k * k) + side * 1.55 * k
++        x, y = door.place + out * 15.0 + side * 1.55 * k
+         z = m.at(x, y)
+         m.lathe((x, y, z - 0.3), [(0.16, 0.0), (0.16, 0.92), (0.13, 0.98), (0.0, 0.99)], "stone", (0.40, 0.39, 0.365), segments=12, smooth=True)
++    x, y = ART
++    z, steel = m.at(x, y), (0.50, 0.50, 0.51)
++    m.lathe((x, y, z - 0.2), [(1.95, 0.0), (1.95, 0.24), (1.6, 0.24)], "stone", K.GRANITE, segments=32, smooth=False)
++    m.lathe((x, y, z), [(1.5, 0.04), (1.18, 0.86), (0.72, 0.86), (0.72, 1.12), (0.0, 1.12)], "gold", steel, segments=32, smooth=False)
++    t = np.linspace(-0.6, 1.6 * np.pi, 22)
++    for turned, dx, dz, r in ((25.0, -0.28, 0.52, 0.50), (150.0, 0.30, 0.42, 0.40), (75.0, 0.05, 1.18, 0.42)):  # open rings that lean on one another
++        u = K.outward(turned)
++        K.tube(m, [(x + dx + u[0] * r * np.cos(a), y + u[1] * r * np.cos(a), z + 1.12 + dz + r * np.sin(a)) for a in t], 0.12, "gold", steel, sides=8)
+ 
+ 
+-ENTRANCES = {"工程三館": _broad_steps, "資訊技術服務中心": _computer_centre, "人社一館": _humanities, "管理一館": _management, "學生活動中心": _bollards}
++ART = (597.5, -436.0)  # the rings of polished steel on the lawn beside its main door
++ENTRANCES = {"工程三館": _broad_steps, "資訊技術服務中心": _computer_centre, "管理一館": _management, "學生活動中心": _bollards}
+ 
+ 
+ def terrace(shape: Polygon) -> np.ndarray | None:
+@@ -380,12 +409,15 @@
+                 if 0.05 < s < f.length - 0.05:
+                     f.box(m, s - 0.03, s + 0.03, 0.05, 0.24, base + sh - 0.1, top + 0.75, "painted_metal", dark, solid=False)
+         f.box(m, 0, f.length, 0, 0.5, base + sh - 0.5, base + sh - 0.1, "painted_metal", dark, solid=False)
+-        for k in range(bays):
+-            s0, s1 = (k * f.length / bays + (0.85 if k else 1.0), (k + 1) * f.length / bays - (0.85 if k < bays - 1 else 1.0))
+-            for z in base + sh * np.arange(1, spec["storeys"]):
+-                z0, z1 = z + look["sill"], z + sh - look["head"]
+-                for q in ((s0 - 0.07, s1 + 0.07, z0 - 0.07, z0), (s0 - 0.07, s1 + 0.07, z1, z1 + 0.07), (s0 - 0.07, s0, z0, z1), (s1, s1 + 0.07, z0, z1)):
+-                    f.box(m, *q[:2], 0, 0.42, *q[2:], "concrete", (0.35, 0.345, 0.325), solid=False)
++        rows = []
++        for z in base + sh * np.arange(1, spec["storeys"]):
++            z0, z1, spans = z + look["sill"], z + sh - look["head"], []
++            for k in range(bays):  # the pane in the middle of a window stands out in a box of concrete
++                s = (k + 0.5) * f.length / bays
++                spans.append((s - 0.77, s + 0.77))
++                K.plate(m, f.a, f.at(f.length), box(s - 0.84, z0 - 0.16, s + 0.84, z1 + 0.07).difference(box(s - 0.77, z0, s + 0.77, z1)), 0.55, 0.0, "concrete", (0.35, 0.345, 0.325), solid=False)
++            rows.append((z0, z1, spans))
++        K._sashes(m, f.a, f.u, f.n, -0.5, look["glass"], rows, 1, look["division"])
+     deck = terrace(shape)
+     if deck is None:
+         return
+@@ -410,8 +442,54 @@
+                ([(604, -515), (624.7, -476.6), (674.4, -490.2), (661.9, -517.3), (668.0, -519.5), (661.5, -534.0)], 3), ([(668.0, -477.8), (680.0, -482.0), (674.4, -490.5), (664.2, -486.0)], 3), ([(624.6, -476.8), (631.9, -461.2), (668.0, -477.8), (664.2, -486.4)], 2)]
+ 
+ 
++# Two flights of steps lead from the pavement of 環校道路 up to its porch: from, to along the front, and where they begin and end before it.
++UPPER, LOWER = (7.4, 17.8, 0.7, 4.3), (0.9, 17.8, 6.9, 10.1)
++FOOTWAY = 13.6  # so far before the front lies the kerb
++WASHED = (0.30, 0.285, 0.26)  # cement with small stones in it
++
++
++def forecourt(shape: Polygon) -> tuple[Polygon, Polygon]:
++    """The steps before 固態電子系統大樓 and the pavement at their foot."""
++    f = P.Face(*K.front(shape, 295))
++    return Polygon(f.ring(LOWER[0], LOWER[1], 0.0, LOWER[3])), Polygon(f.ring(-2.0, f.length, LOWER[3], FOOTWAY))
++
++
++def forecourt_site(m: K.Campus, shape: Polygon) -> list[dict]:
++    """The pavement lies as high as the road beside it, and the ground stays below the steps."""
++    f = P.Face(*K.front(shape, 295))
++    place = lambda s0, s1, out0, out1, s: {"ring": np.array(f.ring(s0, s1, out0, out1)), "height": float(m.at(*f.at(s, 17.0))), "fade": 1.5}
++    return [place(a, b, LOWER[3] + 0.6, FOOTWAY, (a + b) / 2) for a, b in ((-2.0, 8.0), (8.0, 20.0), (20.0, 34.0), (34.0, f.length))] + [place(LOWER[0] + 0.6, LOWER[1] - 1.2, 3.0, LOWER[3] + 0.6, 9.0)]
++
++
++def _forecourt(m: K.Campus, f: P.Face, base: float) -> None:
++    foot = float(m.at(*f.at(9.0, 17.0))) + 0.05
++    count = round((base - foot) / 0.155)
++    rise, half = (base - foot) / count, count - count // 2
++    middle, low = base - half * rise, foot - 0.6
++    step = lambda s0, s1, out0, out1, z, **more: K.slab(m, Polygon(f.ring(s0, s1, out0, out1)), low, z, "concrete", WASHED, **more)
++    step(UPPER[0], UPPER[1], 0.0, UPPER[2], base)
++    step(LOWER[0], LOWER[1], UPPER[3], LOWER[2], middle)
++    step(LOWER[0], UPPER[0], 0.0, UPPER[3], base - 0.12)  # a block beside the narrower upper flight
++    for (s0, s1, near, far), top, number in ((UPPER, base, half), (LOWER, middle, count - half)):
++        deep = (far - near) / number
++        for k in range(number):
++            step(s0, s1, near + deep * k, near + deep * (k + 1), top - rise * (k + 1), solid=False)
++        K.ramp(m, f.at((s0 + s1) / 2, near), f.at((s0 + s1) / 2, far + deep), low, top, top - rise * (number + 1), s1 - s0)
++    line = np.array([f.at(LOWER[1] + 0.17, out) for out in (0.0, UPPER[2], UPPER[3], LOWER[2], LOWER[3] + 0.25)])
++    K.wall_along(m, line, low, np.array([base + 0.35, base + 0.35, middle + 0.55, middle + 0.45, foot + 0.7]), 0.34, "concrete", K.CONCRETE)
++    ends = np.linspace(LOWER[1] + 0.34, f.length, 5)
++    line = np.array([f.at(s, LOWER[3] + 0.12) for s in ends])  # holds the lawn before the house
++    paved = np.array([float(m.at(*f.at(s, 17.0))) for s in ends])
++    K.wall_along(m, line, paved - 0.6, paved + 0.9, 0.25, "concrete", K.CONCRETE)
++    wall = P.Face(f.at(1.5, 7.35), f.at(7.2, 7.35))
++    wall.box(m, 0, wall.length, -0.6, 0.0, low, middle, "stone_blocks", (0.33, 0.32, 0.30))
++    wall.box(m, 0, wall.length, -0.6, 0.0, middle, middle + 1.05, "stone", (0.42, 0.39, 0.35))
++    K.write(m, "奈米中心", (*wall.at(wall.length * 0.36, 0.0), middle + 0.46), f.heading, 0.42, 0.03, "painted_metal", (0.03, 0.03, 0.03), "kai")
++    K.write(m, "Nano Facility Center", (*wall.at(wall.length * 0.36, 0.0), middle + 0.2), f.heading, 0.16, 0.02, "painted_metal", (0.03, 0.03, 0.03), "serif")
++
++
+ def _porch(m, shape, spec, name) -> float:
+-    """固態電子系統大樓: the ground floor stands back behind round columns at the northern end of its long side to 環校道路, wide steps lead up to it."""
++    """固態電子系統大樓: the ground floor stands back behind round columns at the northern end of its long side to 環校道路."""
+     f, sh, white = P.Face(*K.front(shape, 295)), spec["sh"], spec["look"]["wall"]
+     s0, s1, back = 1.4, 26.6, 6.4
+     room = Polygon(f.ring(s0, s1, -back, 0.5))
+@@ -433,19 +511,8 @@
+     f.box(m, s0, s1, -0.45, 0.0, base + sh - 0.62, base + sh, "squares", white)
+     for s in (8.4, 16.4, 24.4):
+         m.lathe((*f.at(s, -0.75), base), [(0.42, 0), (0.42, sh - 0.5)], "squares", white, segments=20, smooth=True)
+-    K.stairs(m, *f.at(12.4, 0.0), f.heading, 15.6, base, landing=0.7)
+-    for s in (4.0, 20.8):  # low walls hold the lawn beside the steps
+-        z = float(m.at(*f.at(s, 6.0)))
+-        f.box(m, s - 0.18, s + 0.18, 0.0, 5.6, z - 0.8, base + 0.35, "concrete", K.CONCRETE)
+-    z = [float(m.at(*f.at(s, 5.6))) for s in np.arange(21.0, f.length, 3.0)]
+-    f.box(m, 20.8, f.length, 5.3, 5.6, min(z) - 0.6, max(z) + 0.42, "concrete", K.CONCRETE)
++    _forecourt(m, f, base)
+     K.write(m, name, (*f.at(23.0, 0.02), base + sh + 0.12), f.heading, 0.72, 0.05, "painted_metal", (0.10, 0.095, 0.085), "kai")
+-    a, b = f.at(1.0, 7.2), f.at(-5.2, 7.2)
+-    z = float(max(m.at(*a), m.at(*b)))
+-    wall = P.Face(b, a)
+-    wall.box(m, 0, wall.length, -0.5, 0.0, z - 0.8, z + 1.55, "stone", K.GRANITE)
+-    K.write(m, "奈米中心", (*wall.at(wall.length * 0.52, 0.0), z + 0.86), f.heading, 0.46, 0.03, "painted_metal", (0.03, 0.03, 0.03), "kai")
+-    K.write(m, "Nano Facility Center", (*wall.at(wall.length * 0.52, 0.0), z + 0.58), f.heading, 0.17, 0.02, "painted_metal", (0.03, 0.03, 0.03), "serif")
+     sides = [g for g in P.faces(shape.simplify(0.35)) if g.length >= 15]
+     _roof(m, name, shape, sides, top)
+     return top
+@@ -460,7 +527,7 @@
+ 
+     def build(m: K.Campus, shape: Polygon, ground) -> float:
+         own = as_surveyed(shape, spec, name)
+-        base, top = raise_block(m, shape, own, name)
++        base, top = _portico(m, shape, own) if name == "資訊技術服務中心" else raise_block(m, shape, own, name)
+         if m.far or own["storeys"] < 2:
+             return top
+         if name in ENTRANCES and m.open is not None and m.open.doors:
+@@ -478,6 +545,8 @@
+                 continue
+             sides = [f for f in P.faces(part.simplify(0.35)) if f.length >= 15]
+             for f in sides[:2 if "舍" in name else 5]:
++                if name == "資訊技術服務中心" and f.n[1] > 0.9 and part.boundary.distance(P.Point(345, -288.8)) < 1.0 and abs((f.a - (345, -288.8)) @ f.n) < 1.0:
++                    continue  # its glass stands back behind piers
+                 _shades(m, name, f, own, base + first * sh, base + (first + count) * sh, first == 0, above is None, shape)
+             if first + count == own["storeys"] and (highest is None or part.area > highest[0].area):
+                 highest = part, sides
+--- a/worldgen/landmarks/nycu/garden.py
++++ b/worldgen/landmarks/nycu/garden.py
+@@ -29,6 +29,47 @@
+     return top
+ 
+ 
++def nine_thoughts(m: Mesh, x: float, y: float, ground) -> float:
++    """九思亭: twelve square posts under a hipped roof with gables, of dark red glazed tiles. One walks through its wide middle bays, the narrow ones have rails."""
++    tile, timber, floor = (0.235, 0.046, 0.040), (0.052, 0.017, 0.014), float(ground(x, y)) + 0.15
++    at = lambda p, z: (x + p[0], y + p[1], floor + z)
++    m.box((x, y, floor - 1.2), (9.0, 7.4, 1.2), "stone", P.PALE)
++    long, deep = (-3.7, -2.4, 2.4, 3.7), (-2.8, -1.7, 1.7, 2.8)
++    posts = [(a, b) for a in long for b in (-2.8, 2.8)] + [(a, b) for a in (-3.7, 3.7) for b in deep[1:3]]
++    for a, b in posts:
++        m.box(at((a, b), 0.0), (0.26, 0.26, 2.75), "wood", timber)
++    bar = lambda p, q, z, wide, high: m.beam(at(p, z), at(q, z), wide, high, "wood", timber, solid=False)
++    bays = [((a, b), (c, b)) for b in (-2.8, 2.8) for a, c in zip(long, long[1:])] + [((a, b), (a, c)) for a in (-3.7, 3.7) for b, c in zip(deep, deep[1:])]
++    for p, q in bays:
++        wide = float(np.hypot(q[0] - p[0], q[1] - p[1]))
++        bar(p, q, 2.62, 0.2, 0.26)
++        rows = [(2.18, 2.46, 0.24)] + ([(0.32, 0.72, 0.3)] if wide < 2 else [])  # carved lattice below the beam, and the rail
++        for low, high, step in rows:
++            bar(p, q, low, 0.05, 0.05)
++            bar(p, q, high, 0.05, 0.05)
++            for t in np.linspace(0, 1, round(wide / step) + 1)[1:-1]:
++                c = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
++                m.beam(at(c, low), at(c, high), 0.045, 0.045, "wood", timber, solid=False)
++        if wide < 2:
++            m.beam(at(p, 0.74), at(q, 0.74), 0.09, 0.05, "wood", timber)
++    (a, b), (g, h), low, middle, top = (4.75, 3.85), (2.75, 1.75), 2.72, 3.62, 4.75
++    corner = lambda sx, sy, p, z: at((sx * p[0], sy * p[1]), z)
++    m.quad(at((-a, b), low), at((a, b), low), at((a, -b), low), at((-a, -b), low), "wood", timber)  # the underside
++    for s in (-1, 1):
++        eaves, foot, ridge = [corner(t, s, (a, b), low + 0.02) for t in (-s, s)], [corner(t, s, (g, h), middle) for t in (-s, s)], [corner(t, s, (g, 0.0), top) for t in (-s, s)]
++        m.quad(*eaves[::-1], *foot, "roof_tiles", tile)
++        m.quad(*foot[::-1], *ridge, "roof_tiles", tile)
++        m.quad(corner(s, -s, (a, b), low + 0.02), corner(s, s, (a, b), low + 0.02), corner(s, s, (g, h), middle), corner(s, -s, (g, h), middle), "roof_tiles", tile)
++        m.add([corner(s, -s, (g, h), middle), corner(s, s, (g, h), middle), corner(s, 1, (g, 0.0), top)], [[0, 1, 2]], "plaster", (0.42, 0.40, 0.37))
++        for t in (-1, 1):
++            K.tube(m, [corner(s, t, (g, 0.0), top + 0.04), corner(s, t, (g + 0.05, h), middle + 0.06)], 0.12, "roof_tiles", tile, sides=6)
++            K.tube(m, [corner(s, t, (g - 0.1, h - 0.1), middle + 0.02), corner(s, t, (a, b), low + 0.08), corner(s, t, (a + 0.22, b + 0.2), low + 0.26)], 0.10, "roof_tiles", tile, sides=6)
++    K.tube(m, [at((-g - 0.15, 0.0), top + 0.10), at((g + 0.15, 0.0), top + 0.10)], 0.15, "roof_tiles", tile, sides=6)
++    for p, q in (((-a, -b), (a, -b)), ((a, -b), (a, b)), ((a, b), (-a, b)), ((-a, b), (-a, -b))):  # the edge of round tiles
++        m.beam(at(p, low), at(q, low), 0.12, 0.12, "roof_tiles", tile, solid=False)
++    return floor + top
++
++
+ def dock(m: Mesh, shape, water: float) -> None:
+     """A deck on floats, a step above the water."""
+     m.prism(shape.exterior.coords, water - 0.5, water + 0.35, "wood", TIMBER)
+--- a/worldgen/landmarks/nycu/gates.py
++++ b/worldgen/landmarks/nycu/gates.py
+@@ -11,6 +11,7 @@
+ from . import parts as P
+ 
+ WALL = (0.40, 0.365, 0.315)
++LETTERS = (0.31, 0.165, 0.045)  # bronze that has lost its shine
+ MIDDLE = (300.0, -250.0)  # of the campus, in its metres
+ 
+ 
+@@ -150,14 +151,14 @@
+         return face, s - run[k]
+ 
+     width = min(width, run[-1] * 0.83)
+-    size = min(high * (0.37 if english else 0.56), width / max(1, len(name)))
++    size = min(high * (0.37 if english else 0.56), width / max(1, len(name)), 0.92)
+     centre = run[-1] * middle
+     top = float(np.interp(centre, run, crest))
++    z0 = top - 0.3 - size
+     for i, letter in enumerate(name):
+         face, x = along(centre + (i + 0.5 - len(name) / 2) * width / len(name))
+-        z0 = top - high * (0.54 if english else 0.73)
+-        write(m, letter, face.at(x, 0.015, z0), face.heading, size, 0.04, colour=(0.085, 0.049, 0.02), font="kai")
+-        K.paint(m, letter, face.at(x, 0.058, z0), face.heading, size, K.GOLD, "kai")
++        write(m, letter, face.at(x, 0.015, z0), face.heading, size, 0.07, colour=(0.085, 0.049, 0.02), font="kai")
++        K.paint(m, letter, face.at(x, 0.088, z0), face.heading, size, LETTERS, "kai")
+     if english:
+         # Every glyph follows the curve, even where the old straight inscription cut through the wall.
+         sizes = np.array([outlines(c, "latin")[1] if c != " " else 0.32 for c in english])
+@@ -165,7 +166,7 @@
+         for c, s in zip(english, np.cumsum(sizes) - (sizes + sizes.sum()) * 0.5):
+             if c != " ":
+                 face, x = along(centre + s * scale)
+-                write(m, c, face.at(x, 0.02, top - high * (0.76 if name else 0.62)), face.heading, scale, 0.028, "gold", K.GOLD, font="latin")
++                write(m, c, face.at(x, 0.02, z0 - scale - 0.16 if name else top - high * 0.62), face.heading, scale, 0.028, "painted_metal", LETTERS, font="latin")
+     for s in np.arange(1, run[-1], 2.1):
+         face, x = along(s)
+         foot = float(np.interp(s, run, z))
+--- a/worldgen/landmarks/nycu/grounds.py
++++ b/worldgen/landmarks/nycu/grounds.py
+@@ -24,7 +24,7 @@
+          [(331.5, -418.0), (343.9, -418.0), (346.0, -419.2), (346.9, -421.2), (346.9, -426.1), (331.5, -426.1)],
+          [(314.9, -433.8), (342.6, -433.8), (342.6, -457.2), (314.9, -457.2)], [(317.5, -402.3), (327.4, -402.3), (327.4, -410.8), (317.5, -410.8)]]
+ RAISED = 0.06
+-FLOOR = "worldgen:floor"
++FLOOR, LAWN = "worldgen:floor", "worldgen:lawn"  # grass that is called a floor is painted as asphalt
+ 
+ 
+ def fields(features: list[dict]) -> dict[str, Polygon]:
+@@ -33,12 +33,12 @@
+ 
+ def pave(features: list[dict]) -> None:
+     """The map paints every pitch as grass. A hard floor under the coloured ones keeps tufts from growing through them."""
+-    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場", PLAZA}]  # a map that was paved before
++    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場"} and LAWN not in f["tags"]]  # a map that was paved before
+     for f in [f for f in P.on_campus(features) if f["tags"].get("name") == PLAZA and f["kind"] == "highway" and f["shape"] == "area"]:
+         shift = np.subtract(P.area(f).bounds[:2], CORNER)
+         lawns = [(np.array([*ring, ring[0]]) + shift).tolist() for ring in LAWNS]
+         f["holes"] = lawns
+-        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {FLOOR: PLAZA}} for ring in lawns]
++        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {LAWN: PLAZA}} for ring in lawns]
+     for name, shape in fields(features).items():
+         if name in COURTS:
+             features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in shape.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: name}})
+--- a/worldgen/landmarks/nycu/humanities.py
++++ b/worldgen/landmarks/nycu/humanities.py
+@@ -0,0 +1,235 @@
++"""人社一館: three storeys around a court that opens to the lawn, with a tower of stairs beside it. The uppermost storey reaches out over walls of dark red tiles.
++人社二館: two wings, and between them a dark canopy like the bow of a ship over steps of granite, below a leaning wall of concrete with six small windows.
++
++Their roofs are drawn after the aerial photograph of 2024, see outlines.json, all below them after photographs from the lawn, the courts and the garden.
++"""
++
++from __future__ import annotations
++
++import numpy as np
++from shapely import MultiPoint, unary_union, voronoi_polygons
++from shapely.geometry import LineString, Polygon, box
++from shapely.geometry.polygon import orient
++
++from ..nthu import kit as K
++from . import parts as P
++
++SH, UNDER = 3.7, 0.45  # metres per storey, and how far the uppermost one hangs below its floor
++CREAM, PIER, CLAY, SOFFIT = (0.52, 0.46, 0.345), (0.55, 0.49, 0.375), (0.320, 0.100, 0.092), (0.44, 0.42, 0.37)
++GROUND = Polygon([(395.0, -330.9), (395.0, -358.7), (440.3, -358.7), (440.3, -353.5), (446.2, -353.5), (446.2, -347.5), (450.4, -347.5), (450.4, -332.6), (438.5, -332.6), (438.5, -329.3),
++                  (431.3, -329.3), (431.3, -343.6), (420.8, -343.6), (420.8, -338.2), (414.4, -338.2), (414.4, -330.9)])
++TOWER = box(431.2, -336.0, 438.6, -329.2)
++COURT = Polygon([(397.0, -324.6), (431.2, -324.6), (431.2, -343.6), (420.8, -343.6), (420.8, -338.2), (414.4, -338.2), (414.4, -330.9), (397.0, -330.9)])
++WAY = (421.6, 425.8)  # where the path from the lawn comes into it
++# Points on single walls: of the door, of the closed wing beside it (its front and its side to the court), of its far end, and of the tower.
++DOOR, FRONT, FLANK, END, SHAFT = (417.6, -338.2), (404.7, -330.9), (414.4, -334.5), (395.0, -344.0), (434.9, -329.3)
++
++LOOK = dict(wall=CREAM, pier_colour=PIER, surface="mosaic", bay=4.8, pier=0.6, corner=0.5, ledge=0.0, glass=K.FRAME_DARK, division=2, parapet=0.0)
++BRICK = dict(wall=CLAY, pier_colour=CLAY, surface="tiles", stripes=(), pipes=False)
++SHADE = dict(wall=PIER, stripes=(), pipes=False)
++
++
++def _floor(m: K.Campus, shape: Polygon) -> float:
++    """The ground floor lies level with the lawn before the court. At the other side the ground falls by a storey."""
++    base = K.settled(m, shape)
++    if base is None:
++        base = float(np.median(m.at(np.linspace(400.0, 428.0, 15), np.full(15, -324.0)))) + 0.05
++    if m.open is not None:
++        m.open.grounds.append((shape, base))
++    return base
++
++
++def site(m: K.Campus, shape: Polygon) -> list[dict]:
++    """The court is level, up to its walls and a little below them."""
++    x0, _, x1, y1 = COURT.bounds
++    return [{"ring": K.rect((x0 + x1) / 2, y1 - 10.5, x1 - x0 + 4.0, 23.0), "height": _floor(m, shape) - 0.06, "fade": 3.0}]
++
++
++def build(m: K.Campus, shape: Polygon, ground) -> float:
++    base = _floor(m, shape)
++    first, second, top = (base + k * SH for k in (1, 2, 3))
++    red = lambda z0, z1: ((z0, z1, CLAY, "tiles"),)
++    K.block(m, GROUND, 1, SH, base=base, blank=(END, SHAFT), sides=((FRONT, dict(BRICK, axes=((0.7, 5.9), (11.2, 12.4)))), (FLANK, dict(BRICK, axes=((0.7, 6.9),))), (END, BRICK), (DOOR, dict(axes=((0.7, 5.7),))), (SHAFT, SHADE)),
++            **{**LOOK, "ground": "glass", "head": 1.0, "stripes": red(SH - 1.0, SH)})
++    K.block(m, GROUND, 1, SH, base=first, foot=first, blank=(FLANK, END, SHAFT), sides=((FRONT, dict(BRICK, axes=((11.2, 12.4),))), (FLANK, BRICK), (END, BRICK), (DOOR, dict(axes=((0.7, 5.7),))), (SHAFT, SHADE)),
++            **{**LOOK, "sill": 1.5, "head": UNDER, "stripes": red(0.0, 1.5)})
++    K.block(m, shape, 1, SH, base=second, foot=second - UNDER, blank=((434.9, -329.2),), rail=False, **{**LOOK, "bay": 4.2, "pier": 0.35, "split": 2, "mullion": 0.1, "sill": 1.5, "head": 0.8, "parapet": 0.9, "pipes": False})
++    for storeys, z, blank, more in ((2, top, (0, 90), 0.0), (1, top + 2 * SH, (90,), 1.0)):
++        K.block(m, TOWER, storeys, SH, base=z, foot=z, inside=False, rail=False, blank=blank, sides=((0, dict(SHADE, axes=((3.4, 6.4),))), (90, SHADE)), **{**LOOK, "bay": 3.6, "pier": 0.8, "sill": 1.5, "head": 0.8, "stripes": red(0.0, 1.5), "parapet": more})
++    door = P.Face((420.8, -338.2), (414.4, -338.2))
++    K.door(m, *door.at(3.2, 0.02), door.heading, 5.0, base, 2.6)
++    if m.far:
++        return top
++    K.lid(m, shape.difference(GROUND), second - UNDER, "plaster", SOFFIT, up=False)
++    for s in (1.4, 5.0):
++        K.downlight(m, door.at(s, 1.9), second - UNDER, door.heading)
++    K.write(m, "人社一舘", (*door.at(3.2, 0.04), first - 0.42), door.heading, 0.95, 0.05, "painted_metal", (0.50, 0.33, 0.055), "kai")
++    # Piers of the frame carry the storey above where the walls stand back.
++    front, end = P.Face((414.4, -330.9), (395.0, -330.9)), P.Face((395.0, -330.9), (395.0, -358.7))
++    for face, places in ((door, (0.3, 6.1)), (front, (0.3, 6.6, 13.0, 19.1)), (end, (7.0, 14.0, 21.0, 27.5))):
++        for s in places:
++            face.box(m, s - 0.3, s + 0.3, 0.0, 0.45, base - 1.2, second - UNDER, "mosaic", PIER)
++    _court(m, base)
++    return top
++
++
++def _court(m: K.Campus, base: float) -> None:
++    """Small white tiles with grey ways across them and thin red lines between; bands of flat broken stones curve through them. A low wall keeps the lawn out."""
++    x0, y0, x1, y1 = COURT.bounds
++    strip = lambda at, wide, across: box(x0, at - wide / 2, x1, at + wide / 2) if across else box(at - wide / 2, y0, at + wide / 2, y1)
++    grey = unary_union([strip(420.2, 0.95, False), strip(426.0, 0.6, False), strip(-330.3, 0.9, True)]).intersection(COURT)
++    red = unary_union([strip(x, 0.14, False) for x in (405.0, 411.3, 417.4, 423.3)] + [strip(y, 0.14, True) for y in (-326.9, -333.8, -337.4)]).intersection(COURT).difference(grey)
++    stones = unary_union([_arc(*q) for q in ((424.6, -325.2, 2.9, 200.0, 300.0), (419.6, -323.4, 3.6, 175.0, 250.0), (426.2, -329.4, 4.2, 125.0, 225.0), (408.6, -326.2, 3.2, 110.0, 230.0))]).intersection(COURT).difference(unary_union([grey, red]).buffer(0.1))
++    K.carpet(m, COURT.difference(unary_union([grey, red, stones])), 0.05, "mosaic", (0.39, 0.38, 0.345), cell=4.0)
++    K.carpet(m, grey, 0.05, "mosaic", (0.14, 0.14, 0.145), cell=8.0)
++    K.carpet(m, red, 0.05, "tiles", (0.36, 0.125, 0.065), cell=8.0)
++    K.carpet(m, stones, 0.055, "concrete", (0.16, 0.15, 0.13), cell=8.0)
++    dice = np.random.default_rng(5)
++    x0, y0, x1, y1 = stones.bounds
++    flags = [q.intersection(stones).buffer(-0.035, join_style="mitre").simplify(0.03) for q in voronoi_polygons(MultiPoint(np.c_[dice.uniform(x0, x1, 1100), dice.uniform(y0, y1, 1100)])).geoms if q.intersects(stones)]
++    for k, tone in enumerate(((0.52, 0.48, 0.40), (0.44, 0.33, 0.20), (0.40, 0.385, 0.35))):
++        K.carpet(m, unary_union([q for q in flags[k::3] if q.area > 0.02]), 0.07, "stone", tone, cell=8.0)
++    for a, b in ((397.0, WAY[0]), (WAY[1], 431.2)):
++        line = np.c_[np.linspace(a, b, 8), np.full(8, -324.5)]
++        K.wall_along(m, line, np.full(8, base - 1.0), np.full(8, base + 0.34), 0.34, "concrete", (0.27, 0.255, 0.225))
++    stool = K.Mesh()
++    stool.prism(K.rect(0, 0, 0.42, 0.42), 0.0, 0.44, "tiles", (0.32, 0.25, 0.115))
++    seats = [(422.3 + 0.62 * k, -339.6 - 0.55 * (k % 2) - 1.1 * row) for row in (0, 1) for k in range(11)]
++    m.stamp(stool, [(*p, base - 0.02) for p in seats], [0.0] * len(seats))
++    for p in ((422.0, -337.4), (429.6, -337.2), (430.2, -340.8)):
++        m.lathe((*p, base - 0.05), [(0.07, 0.0), (0.07, 0.86), (0.05, 0.9), (0.085, 0.99), (0.0, 1.07)], "painted_metal", (0.03, 0.03, 0.032), segments=7)
++    K.guide_board(m, 428.2, -322.6, m.at(428.2, -322.6), -20.0, "人社一館")
++
++
++def _arc(x: float, y: float, radius: float, start: float, end: float) -> Polygon:
++    turn = np.radians(np.linspace(start, end, 14))
++    return LineString(np.c_[x + radius * np.sin(turn), y + radius * np.cos(turn)]).buffer(0.65, cap_style="flat")
++
++
++# ---------------------------------------------------------------- 人社二館
++
++HIGH, STEPS, RISER = 3.9, 9, 0.15  # metres per storey; the steps up to its door
++EAST, WING = 561.5, -380.3  # the wall with the door, and the long wing to the right of it
++CANOPY = box(553.8, WING, EAST, -368.8)
++WELL, ANNEX = box(EAST - 1, -381.8, 573.0, -371.5).union(box(EAST - 1, -371.6, 565.0, -366.0)), box(576.5, -402.0, 595.0, -391.0)  # they have two storeys only
++PALE = [(531.3, -384.2), (526.8, -387.0), (526.8, -395.2), (537.0, -395.2)]
++EDGE = P.Face((521.0, -352.0), (505.5, -373.8))  # of the square, where broad stairs lead down to the garden
++FLIGHTS = ((7.5, 14.9), (18.9, 26.3))  # along it, with a planted slope between
++PALMS = ((526.0, -356.6), (533.2, -356.6), (540.6, -356.6), (552.4, -356.6))  # in beds with a pale kerb to sit on
++PLAZA = Polygon([(521.0, -352.0), (568.2, -352.0), (568.2, -366.2), (EAST, -366.2), (EAST, WING), (537.0, WING), (533.5, -380.9), (512.0, -380.0), (505.5, -373.8)]).difference(unary_union([box(x - 1.7, y - 1.5, x + 1.7, y + 1.5) for x, y in PALMS]))
++PAVED = PLAZA.union(unary_union([Polygon(EDGE.ring(a - 0.3, b + 0.3, -0.5, 5.6)) for a, b in FLIGHTS]))
++SHELL = dict(wall=(0.49, 0.43, 0.29), pier_colour=(0.51, 0.45, 0.31), surface="plaster", bay=5.0, pier=0.55, corner=0.6, split=2, mullion=0.08, glass=K.FRAME_WHITE, units=0.10, depth=0.35)
++SLATE, GRAVEL, DARK = (0.105, 0.108, 0.110), (0.30, 0.295, 0.28), (0.105, 0.092, 0.078)
++WINDOWS = tuple((0.5 + 2.65 * k, 2.7 + 2.65 * k) for k in range(9))  # of the long wing
++
++
++def _landing(m: K.Campus, shape: Polygon) -> float:
++    """The floor behind the door, nine steps above the square."""
++    base = K.settled(m, shape)
++    if base is None:
++        base = float(np.median(m.at(np.linspace(530.0, 548.0, 10), np.full(10, -366.0)))) + STEPS * RISER + 0.06
++    if m.open is not None:
++        m.open.grounds.append((shape, base))
++    return base
++
++
++def plants(mark: str) -> list[dict]:
++    """Bushes on the slopes beside the stairs, which the map does not know. The palms of the square are in planting.py."""
++    rows = [[EDGE.at(s, out).tolist() for out in (0.5, 5.0)] for s in (1.2, 2.7, 4.2, 5.7, 15.9, 16.9, 17.9)]
++    return [{"kind": "barrier", "type": "hedge", "shape": "line", "points": row, "holes": [], "tags": {mark: "nycu"}} for row in rows]
++
++
++def second_site(m: K.Campus, shape: Polygon) -> list[dict]:
++    """The square is level, and so is the foot of its stairs, 16 steps lower. Between the two the ground stays below the steps."""
++    ring, z = PLAZA.intersection(Polygon(EDGE.ring(-20.0, 60.0, -80.0, -3.0))), _landing(m, shape) - STEPS * RISER
++    return [{"ring": np.asarray(ring.exterior.coords)[:, :2], "height": z - 0.06, "fade": 4.0}, {"ring": np.array(EDGE.ring(5.0, 29.0, 5.2, 9.0)), "height": z - 2.62, "fade": 2.5}]
++
++
++def second(m: K.Campus, shape: Polygon, ground) -> float:
++    base = _landing(m, shape)
++    f, top = P.Face((EAST, -366.2), (EAST, WING)), base + 3 * HIGH
++    link, blind = f.at(7.0), tuple((np.add(a, b) / 2).tolist() for a, b in zip(PALE[:-1], PALE[1:]))
++    wing, flank, stair = (549.2, WING), (568.2, -360.5), ((534.55, -382.2), (532.4, -382.3))
++    bronze, red = dict(glass=K.FRAME_DARK, units=0.0, pipes=False), ((0.0, 0.98, CLAY, "tiles"),)
++    beside = (flank, dict(bronze, axes=((5.0, 7.8), (8.3, 10.9))))
++    turn = tuple((spot, dict(bronze, stripes=(), sill=0.1, head=HIGH - 1.75, axes=((0.12, 3.1),))) for spot in stair)  # windows around the corner light the landings
++    plain = {**SHELL, "parapet": 0.0, "head": 0.85}
++    K.block(m, shape, 1, HIGH, base=base, blank=(*blind, *stair), sides=((link, dict(bronze, ground="glass", stripes=(), head=0.0, split=1, division=3, axes=((0.5, 3.1), (3.7, 10.3), (10.9, 13.5)))), (wing, dict(axes=WINDOWS[3:])), beside), **plain)
++    middle = shape.difference(box(EAST - 1.0, WING, EAST + 1.4, -366.2))
++    K.block(m, middle, 1, HIGH, base=base + HIGH, foot=base + HIGH, below=shape, blank=(*blind, (EAST + 1.4, -373.0)), sides=((wing, dict(axes=WINDOWS)), beside, *turn, *((spot, dict(stripes=())) for spot in blind)), **{**plain, "stripes": red})
++    upper = shape.difference(WELL).difference(ANNEX)
++    K.block(m, orient(max(getattr(upper, "geoms", [upper]), key=lambda g: g.area)), 1, HIGH, base=base + 2 * HIGH, foot=base + 2 * HIGH, below=shape, blank=blind,
++            sides=((wing, dict(axes=WINDOWS)), beside, *turn), **{**SHELL, "sill": 1.2, "head": 0.95, "pier": 0.35, "parapet": 0.95})
++    for low in (box(EAST + 3.4, -380.4, 573.0, -371.5), ANNEX.intersection(shape)):
++        K.lid(m, low, base + 2 * HIGH + 0.02, "concrete", K.ROOF)
++    tower = Polygon([(531.3, -390.4), (531.3, -383.6), (533.5, -381.0), (535.6, -383.4), (535.6, -390.4)][::-1])
++    K.block(m, orient(tower), 1, 4.6, base=top, foot=top, inside=False, rail=False, blank=range(0, 360, 15), **{**SHELL, "parapet": 0.4, "pipes": False, "units": 0.0})
++    K.door(m, *f.at(7.0, 0.02), f.heading, 6.6, base, 2.5)
++    K.slab(m, CANOPY, base + 3.1, base + 4.75, "tiles", SLATE)
++    for k in range(STEPS)[::STEPS - 1 if m.far else 1]:  # they turn around the corner, with a landing on half their height
++        out = 0.36 * k + (1.5 if k > 3 else 0.0)
++        K.slab(m, box(553.4 - out, WING, EAST, -368.4 + out), base - 1.8, base - RISER * k, "concrete", GRAVEL)
++    _bow(m, f, base, top)
++    f.box(m, 0.0, f.length, -0.3, -0.06, base + HIGH - 0.02, base + 5.05, "glass", (0.02, 0.022, 0.025), solid=False)
++    square = base - STEPS * RISER
++    K.slab(m, orient(PLAZA), square - 1.6, square, "concrete", DARK)
++    for a, b in FLIGHTS:
++        K.stairs(m, *EDGE.at((a + b) / 2, -0.3), EDGE.heading, b - a, square, "concrete", DARK, tread=0.30, landing=0.3)
++    if m.far:
++        return top
++    _square(m, square)
++    west = P.Face((553.8, -368.8), (553.8, WING))
++    K.write(m, "人社二館", (*west.at(8.6, 0.04), base + 3.55), west.heading, 0.85, 0.06, "painted_metal", (0.50, 0.33, 0.055), "kai")
++    K.lid(m, CANOPY.buffer(-0.12, join_style="mitre"), base + 3.12, "wood", (0.050, 0.026, 0.013), up=False)
++    for y in np.arange(WING + 0.3, -369.0, 0.42):  # slats of wood below the canopy
++        K.slab(m, box(553.95, y, EAST - 0.05, y + 0.06), base + 2.98, base + 3.12, "wood", (0.150, 0.072, 0.034), solid=False)
++    for y in (-378.0, -374.0, -370.6):
++        K.downlight(m, (557.6, y), base + 2.98, f.heading)
++    for s, wide in ((0.25, 0.5), (3.4, 0.6), (10.6, 0.6), (13.8, 0.5)):
++        f.box(m, s - wide / 2, s + wide / 2, 0.0, 0.30, base - 1.8, base + (3.1 if s > 5 else 5.05), "tiles", CLAY)
++    for s in (1.15, 1.8, 2.45):
++        f.box(m, s - 0.03, s + 0.03, -0.06, 0.02, base + HIGH - 0.02, base + 5.05, "painted_metal", K.FRAME_DARK, solid=False)
++    K.lid(m, box(553.6, WING, EAST, -368.6), base + 0.012, "stone", (0.20, 0.195, 0.185))
++    side = P.Face((EAST, WING), (537.0, WING))
++    side.box(m, 0.3, 7.7, 0.0, 0.06, base, base + 3.0, "marble", (0.235, 0.085, 0.055))
++    K.write(m, "館 生 新", (*side.at(4.4, 0.07), base + 1.95), side.heading, 0.42, 0.03, "painted_metal", (0.50, 0.33, 0.055), "kai")
++    side.box(m, 3.3, 5.5, 0.06, 0.075, base + 0.9, base + 1.65, "painted_metal", (0.20, 0.125, 0.035), solid=False)
++    side.box(m, 8.4, side.length - 0.4, 0.05, 0.12, base - 1.7, base - 0.15, "wood", (0.17, 0.10, 0.06), solid=False)
++    K.tube(m, [(EAST - 0.2, -364.2, base + 0.85), (553.6, -364.2, base + 0.55), (549.2, -363.8, base - 0.55), (549.2, -363.8, base - 1.4)], 0.03, "painted_metal", (0.33, 0.33, 0.32), sides=5)
++
++
++def _bow(m: K.Campus, f: P.Face, base: float, top: float) -> None:
++    """The leaning wall over the door hides the roof behind it. Its small windows stand out of the slope in boxes."""
++    low, high, lean, wall = base + 5.0, top + 0.95, 3.9, (0.50, 0.44, 0.30)
++    at = lambda s, out, z: (*f.at(s, out), z)
++    long = f.length
++    m.quad(at(0, 0.35, low), at(long, 0.35, low), at(long, -lean, high), at(0, -lean, high), "plaster", wall)
++    m.quad(at(0, -lean, high), at(long, -lean, high), at(long, -lean - 0.5, high), at(0, -lean - 0.5, high), "plaster", wall)
++    m.quad(at(long, -0.3, low), at(0, -0.3, low), at(0, -lean - 0.5, high), at(long, -lean - 0.5, high), "plaster", wall)
++    m.quad(at(0, -0.3, low), at(long, -0.3, low), at(long, 0.35, low), at(0, 0.35, low), "plaster", wall)
++    m.add([at(0, 0.35, low), at(0, -lean, high), at(0, -lean - 0.5, high), at(0, -lean - 0.5, low)], [[0, 1, 2], [0, 2, 3]], "plaster", wall)
++    m.add([at(long, 0.35, low), at(long, -lean, high), at(long, -lean - 0.5, high), at(long, -lean - 0.5, low)], [[0, 2, 1], [0, 3, 2]], "plaster", wall)
++    if m.far:
++        return
++    slope = lambda z: 0.35 - (lean + 0.35) * (z - low) / (high - low)
++    z0, z1 = low + 2.2, low + 3.4
++    for s in np.linspace(2.4, long - 2.6, 6):
++        f.box(m, s - 0.42, s + 0.42, slope(z1) - 0.2, slope(z0) + 0.12, z0, z1, "plaster", wall, solid=False)
++        f.trim(m, s - 0.30, s + 0.30, slope(z0) + 0.13, z0 + 0.12, z1 - 0.12, (0.02, 0.022, 0.025), "glass")
++
++
++def _square(m: K.Campus, z: float) -> None:
++    """Fields of dark gravel, some of them ochre, between double bands of smooth concrete, and the kerbs of the beds with the palms."""
++    open_floor = PLAZA.difference(box(548.6, WING, EAST, -363.9))
++    xs, ys = 521.7 + 3.52 * np.arange(-5, 14), -362.0 + 3.6 * np.arange(-6, 4)
++    bands = [box(x + e - 0.11, -385.0, x + e + 0.11, -350.0) for x in xs for e in (-0.17, 0.17)] + [box(500.0, y + e - 0.11, 570.0, y + e + 0.11) for y in ys for e in (-0.17, 0.17)]
++    for band in bands:  # one by one, because a grid in one piece has thousands of triangles
++        K.lid(m, band.intersection(open_floor), z + 0.012, "concrete", (0.155, 0.142, 0.125))
++    dice = np.random.default_rng(3)
++    fields = [box(x + 0.3, y + 0.3, x + 3.22, y + 3.3) for x in xs for y in ys]
++    for tone, share in (((0.24, 0.175, 0.105), 0.10), ((0.16, 0.14, 0.115), 0.35)):
++        K.lid(m, unary_union([q for q in fields if dice.uniform() < share and open_floor.contains(q)]), z + 0.012 if share > 0.2 else z + 0.018, "concrete", tone)
++    for x, y in PALMS:
++        ring = np.array([(x - 1.7, y - 1.5), (x + 1.7, y - 1.5), (x + 1.7, y + 1.5), (x - 1.7, y + 1.5), (x - 1.7, y - 1.5)])
++        K.wall_along(m, ring, z - 0.4, z + 0.42, 0.34, "concrete", (0.42, 0.41, 0.385))
++        K.slab(m, box(x - 1.6, y - 1.4, x + 1.6, y + 1.4), z - 0.4, z + 0.30, "grass", (0.070, 0.056, 0.040))
+--- a/worldgen/landmarks/nycu/library.py
++++ b/worldgen/landmarks/nycu/library.py
+@@ -17,7 +17,7 @@
+ EAST, SOUTH = np.array([0.99961, -0.02792]), np.array([-0.02792, -0.99961])
+ STOREY, STOREYS = 3.9, 8
+ SLATE = "cladding"  # upright slabs and a course of small ones between dark joints
+-TILE, SOFFIT, STONE, PAVING = (0.45, 0.362, 0.320), (0.50, 0.42, 0.33), (0.50, 0.385, 0.305), (0.40, 0.30, 0.255)
++TILE, SOFFIT, STONE, PAVING = (0.42, 0.355, 0.275), (0.50, 0.42, 0.33), (0.47, 0.345, 0.255), (0.285, 0.203, 0.144)
+ SILL, HEAD, UNDER = 1.1, 0.5, 0.5  # of the ribbons; the bands reach so far below a floor
+ DEEP, THIN = 1.1, 0.25  # the glass lies so far behind the bands, and behind a plain wall
+ WIDE, LONG, STEP = 54.1, 78.1, (2.3, 63.0)  # the high house, and the corner that is missing in the south-west
+@@ -25,6 +25,7 @@
+ LOW, ANNEX = (2.3, 26.7, 51.5), (45.6, 93.5)  # western, northern and eastern side of the lower storeys, eastern and southern side of the annex
+ GROUNDS = (2.29, 3.39, -0.81)  # over the lowest floor: lawn in the north-west, plaza before the main door, garden in the east
+ WINDOW = (20.9, 34.7, 2.2)  # the large window in the eastern front: from, to, and how far it stands back
++BELLY = (-11.75, -1.9, 35.4, 42.75)  # the canopy of stone before the main door: west, east, north, south
+ CROWN = 3.0  # the top storey stands back so far behind the open frame
+ ARC = [(-0.05, 26.8), (-1.15, 28.2), (-3.2, 31.4), (-3.55, 32.0), (-5.2, 35.8), (-5.72, 37.4), (-6.39, 39.9), (-6.92, 42.3), (-7.16, 44.4), (-7.18, 47.9)]
+ BAY = [(51.5, 62.5), (53.45, 61.1), (54.65, 59.6), (55.65, 57.35), (56.55, 55.05), (57.2, 52.65), (57.62, 50.2), (57.8, 47.7), (57.8, 45.2), (57.62, 42.7), (57.2, 40.25), (56.55, 37.8), (55.65, 35.5), (54.65, 33.3), (53.5, 30.9), (52.5, 28.7), (51.5, 26.7)]
+@@ -101,13 +102,18 @@
+     return h.z(STOREYS)
+ 
+ 
++def canopy(m: K.Campus, shape: Polygon) -> Polygon:
++    """The survey takes this roof for a shed of its own."""
++    return Frame(m, shape).rect(*BELLY)
++
++
+ def site(m: K.Campus, shape: Polygon) -> list[dict]:
+     """The ground around the house, in campus metres: one storey and a half higher before its western front than in the garden behind it."""
+     h = Frame(m, shape)
+     place = lambda ring, height, fade: {"ring": ring, "height": height, "fade": fade}
+     return [place(h.ring((-24, 27), (-24, 62), (4.2, 62), (4.2, 27)), h.plaza, 10.0), place(h.ring((-7.5, 62), (-7.5, 99.5), (4.2, 99.5), (4.2, 62)), h.walk - 0.1, 8.0),
+             place(h.ring((-8, -6), (-8, 26.4), (40, 26.4), (40, -6)), h.lawn - 0.1, 8.0), place(h.ring((41, -3), (41, 27), (51, 27), (51, 66), (60, 66), (60, -3)), h.garden, 6.0),
+-            place(h.ring((5.4, 27), (5.4, 93), (51.2, 93), (51.2, 27)), h.floor - 0.35, 0.0)]
++            place(h.ring((5.4, 27), (5.4, 95.2), (51.2, 95.2), (51.2, 27)), h.floor - 0.35, 0.0)]  # to beyond the wall of the annex, for the ground falls over two metres
+ 
+ 
+ # ---------------------------------------------------------------- walls
+@@ -138,7 +144,7 @@
+ def _wall(m: K.Campus, h: Frame, p, q, level: int, count: int, foot: float | None = None, windows=(), **style) -> None:
+     """Plain tile, with windows (from, to) in every storey."""
+     look = dict(sill=1.0, head=1.4, depth=THIN, parapet=0.0, pipes=False, corner=0.4) | style
+-    K.facade(m, *h.ring(p, q), h.z(level), h.z(level) if foot is None else foot, count, STOREY, TILE, "mosaic", K.FRAME_WHITE, **look, **({"axes": list(windows)} if windows else {"blank": True}))
++    K.facade(m, *h.ring(p, q), h.z(level), h.z(level) if foot is None else foot, count, STOREY, TILE, SLATE, K.FRAME_WHITE, **look, **({"axes": list(windows)} if windows else {"blank": True}))
+ 
+ 
+ def _spans(long: float, bay: float, pier: float = 0.5) -> list[tuple]:
+@@ -260,28 +266,35 @@
+ 
+ 
+ def _belly(m: K.Campus, h: Frame) -> None:
+-    """The canopy over the way in: a trough of stone with a rounded front, skylights in its top and dark lamps below."""
+-    b0, b1, low, high = 35.4, 42.75, h.z(2) - 0.02, h.z(2) + 1.5
++    """The canopy over the way in: a trough of polished slabs with a rounded front, skylights in its top and dark lamps below."""
++    (west, east, b0, b1), low, high = BELLY, h.z(2) - 0.02, h.z(2) + 1.5
+     t = np.linspace(0, np.pi / 2, 7)
+-    profile = np.vstack([[(-11.75, high)], np.c_[-9.6 - 2.15 * np.cos(t), low + 1.3 - 1.3 * np.sin(t)], [(-1.9, low), (-1.9, high)]])
++    profile = np.vstack([[(west, high)], np.c_[west + 2.15 - 2.15 * np.cos(t), low + 1.3 - 1.3 * np.sin(t)], [(east, low), (east, high)]])
+     n, i = len(profile), np.arange(len(profile) - 1)
+     rows = [[(*h.at(a, b), z) for a, z in profile] for b in (b0, b1)]
+-    m.add(np.concatenate(rows), np.concatenate([np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]]), "concrete", STONE)
++    m.add(np.concatenate(rows), np.concatenate([np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]]), "plaster", STONE)
+     fan = np.array([[0, k, k + 1] for k in range(1, n - 1)])
+-    m.add(rows[0], fan[:, ::-1], "concrete", STONE)
+-    m.add(rows[1], fan, "concrete", STONE)
+-    K.lid(m, h.rect(-11.75, -1.9, b0, b1), high, "concrete", STONE)
++    m.add(rows[0], fan[:, ::-1], "plaster", STONE)
++    m.add(rows[1], fan, "plaster", STONE)
++    K.lid(m, h.rect(west, east, b0, b1), high, "stone", STONE)
+     if m.far:
+         return
++    seam = (0.165, 0.12, 0.09)
++    for b in np.linspace(b0, b1, 4)[1:-1]:  # the joints between the slabs
++        line = np.array([(*h.at(a, b), z) for a, z in profile[:-1]]) - (0.0, 0.0, 0.004)
++        for p, q in zip(line, line[1:]):
++            m.beam(p, q, 0.012, 0.012, "plaster", seam, solid=False)
++    for a, z in (profile[1], profile[4], profile[7]):
++        m.beam((*h.at(a, b0), z - 0.004), (*h.at(a, b1), z - 0.004), 0.012, 0.012, "plaster", seam, solid=False)
+     K.lid(m, h.rect(-11.2, -4.0, b0 + 0.5, b1 - 0.5), high + 0.02, "glass", P.GLASS, solid=False)
+     for a in np.linspace(-11.2, -4.0, 4):
+         m.beam((*h.at(a, b0 + 0.5), high + 0.05), (*h.at(a, b1 - 0.5), high + 0.05), 0.28, 0.12, "concrete", STONE)
+     for b in np.linspace(b0 + 0.5, b1 - 0.5, 5):
+         m.beam((*h.at(-11.2, b), high + 0.05), (*h.at(-4.0, b), high + 0.05), 0.12, 0.12, "concrete", STONE)
+-    west = K.compass(h.at(0, 0), h.at(0, 1))
++    ahead = K.compass(h.at(0, 0), h.at(0, 1))
+     for a, b in ((-8.1, 36.1), (-8.1, 38.4), (-8.1, 40.7), (-6.0, 38.4), (-6.0, 40.9)):
+         m.lathe((*h.at(a, b), low - 0.55), [(0.17, 0), (0.17, 0.55)], "painted_metal", P.DARK, segments=10, solid=False)
+-        K.downlight(m, h.at(a, b), low - 0.55, west)
++        K.downlight(m, h.at(a, b), low - 0.55, ahead)
+ 
+ 
+ def _bay(m: K.Campus, h: Frame) -> None:
+@@ -306,13 +319,13 @@
+     foot, tread = UPPER_STAIRS
+     count = round((h.lawn - h.floor) / 0.164)
+     top = foot - count * tread
+-    m.prism(h.ring((-0.6, 0.6), (-0.6, 26.75), (top, 26.75), (top, 0.6)), h.lawn - 1.2, h.lawn, "tiles", PAVING)
+-    m.prism(h.ring((foot - 0.1, 0.3), (foot - 0.1, 26.75), (52.4, 26.75), (52.4, 0.3)), h.garden - 1.0, h.floor, "tiles", PAVING)
++    m.prism(h.ring((-0.6, 0.6), (-0.6, 26.75), (top, 26.75), (top, 0.6)), h.lawn - 1.2, h.lawn, "squares", PAVING)
++    m.prism(h.ring((foot - 0.1, 0.3), (foot - 0.1, 26.75), (52.4, 26.75), (52.4, 0.3)), h.garden - 1.0, h.floor, "squares", PAVING)
+     for k in range(count):
+         high = h.lawn - (k + 1) * (h.lawn - h.floor) / count
+-        m.prism(h.ring((top + k * tread, 6.9), (top + k * tread, 26.75), (top + (k + 1) * tread, 26.75), (top + (k + 1) * tread, 6.9)), h.floor - 0.6, high + (h.lawn - h.floor) / count, "tiles", PAVING)
++        m.prism(h.ring((top + k * tread, 6.9), (top + k * tread, 26.75), (top + (k + 1) * tread, 26.75), (top + (k + 1) * tread, 6.9)), h.floor - 0.6, high + (h.lawn - h.floor) / count, "squares", PAVING)
+     for k in range(5):
+-        m.prism(h.ring((52.3, 6.9), (52.3, 26.75), (52.75 + 0.36 * k, 26.75), (52.75 + 0.36 * k, 6.9)), h.garden - 0.6, h.floor - 0.16 * k, "tiles", PAVING)
++        m.prism(h.ring((52.3, 6.9), (52.3, 26.75), (52.75 + 0.36 * k, 26.75), (52.75 + 0.36 * k, 6.9)), h.garden - 0.6, h.floor - 0.16 * k, "squares", PAVING)
+     for a in (1.5, 14.0, 27.0, 36.5, 52.6):
+         for b in (9.9, 18.0, 25.1) if a > 50 else (10.7, 18.9):
+             foot_, base = (h.lawn if a < top else h.garden) - 1.0, h.lawn if a < top else h.floor
+@@ -500,19 +513,19 @@
+     for z in (top, h.walk - 0.02):
+         frame((45.0, 49.4, 53.8), np.linspace(95.0, 108.6, 4), z, 0.4, True)
+     # Under the posts one walks at the level of the main floor around the house, to the stairs in the cage and by these into the garden.
+-    m.prism(h.ring((-6.8, 62.0), (-6.8, 98.8), (2.4, 98.8), (2.4, 62.0)), h.walk - 0.5, h.walk, "tiles", PAVING)
+-    m.prism(h.ring((2.3, 94.9), (2.3, 98.5), (53.6, 98.5), (53.6, 94.9)), h.walk - 0.9, h.walk + 0.002, "tiles", PAVING, bottom=True)
++    m.prism(h.ring((-6.8, 62.0), (-6.8, 98.8), (2.4, 98.8), (2.4, 62.0)), h.walk - 0.5, h.walk, "squares", PAVING)
++    m.prism(h.ring((2.3, 94.9), (2.3, 98.5), (53.6, 98.5), (53.6, 94.9)), h.walk - 0.9, h.walk + 0.002, "squares", PAVING, bottom=True)
+     count = 14
+     rise = (h.walk - h.garden) / (2 * count)
+     for k in range(count):  # one flight south, a landing, one flight back
+         for a, b, z in ((49.6, 98.5 + 0.3 * k, h.walk - rise * (k + 1)), (45.3, 102.7 - 0.3 * (k + 1), h.walk - rise * (count + k + 1))):
+-            m.prism(h.ring((a, b), (a, b + 0.32), (a + 3.9, b + 0.32), (a + 3.9, b)), z - 0.25, z + 0.001, "tiles", PAVING, bottom=True)
++            m.prism(h.ring((a, b), (a, b + 0.32), (a + 3.9, b + 0.32), (a + 3.9, b)), z - 0.25, z + 0.001, "squares", PAVING, bottom=True)
+     middle = h.walk - rise * count
+-    m.prism(h.ring((45.2, 102.65), (45.2, 104.6), (53.6, 104.6), (53.6, 102.65)), middle - 0.25, middle, "tiles", PAVING, bottom=True)
++    m.prism(h.ring((45.2, 102.65), (45.2, 104.6), (53.6, 104.6), (53.6, 102.65)), middle - 0.25, middle, "squares", PAVING, bottom=True)
+     for k in range(count):  # and north, down to the gallery along the garden
+         z = h.walk - 0.165 * (k + 1)
+-        m.prism(h.ring((49.2, 94.9 - 0.3 * (k + 1)), (49.2, 94.92 - 0.3 * k), (52.0, 94.92 - 0.3 * k), (52.0, 94.9 - 0.3 * (k + 1))), z - 0.25, z, "tiles", PAVING, bottom=True)
+-    m.prism(h.ring((49.0, 78.6), (49.0, 90.75), (52.2, 90.75), (52.2, 78.6)), gallery - 0.3, gallery + 0.001, "tiles", PAVING, bottom=True)
++        m.prism(h.ring((49.2, 94.9 - 0.3 * (k + 1)), (49.2, 94.92 - 0.3 * k), (52.0, 94.92 - 0.3 * k), (52.0, 94.9 - 0.3 * (k + 1))), z - 0.25, z, "squares", PAVING, bottom=True)
++    m.prism(h.ring((49.0, 78.6), (49.0, 90.75), (52.2, 90.75), (52.2, 78.6)), gallery - 0.3, gallery + 0.001, "squares", PAVING, bottom=True)
+     if m.far:
+         return
+     rails = [((2.4, 98.45), (49.4, 98.45), h.walk, h.walk), ((45.7, 94.95), (49.1, 94.95), h.walk, h.walk), ((52.1, 94.95), (53.6, 94.95), h.walk, h.walk), ((53.55, 94.95), (53.55, 98.5), h.walk, h.walk),
+@@ -558,7 +571,7 @@
+     for k in range(11):
+         ring = edge.buffer(0.36 * k, quad_segs=5).intersection(keep)
+         z = top - 0.152 * k
+-        m.prism(h.ring(*np.asarray(ring.exterior.coords)[:-1, :2]), z - 0.4, z, "tiles", PAVING)
++        m.prism(h.ring(*np.asarray(ring.exterior.coords)[:-1, :2]), z - 0.4, z, "squares", PAVING)
+     if m.far:
+         return
+     for a in (-1.6, -4.2):  # hand rails down the northern steps
+--- a/worldgen/landmarks/nycu/stadium.py
++++ b/worldgen/landmarks/nycu/stadium.py
+@@ -125,7 +125,7 @@
+ 
+ 
+ def _stairs(m: Mesh, field: Field, ground) -> None:
+-    """From the courts down to the track. A ramp hidden in the steps carries the feet, as in kit.stairs."""
++    """From the courts down to the track. A ramp carries the feet, as in kit.stairs."""
+     foot, top = field.at(*STAIRS[:2]), field.at(*STAIRS[2:4])
+     deep = float(np.linalg.norm(foot - top))
+     down = (foot - top) / deep
+@@ -135,7 +135,7 @@
+     for k in range(count):
+         K.slab(m, K.rect(*(top + down * tread * (k + 0.5)), STAIRS[4], tread, heading + 180), field.z - 0.6, high - rise * (k + 1) + 0.02, "concrete", FOOT, solid=False)
+     K.slab(m, K.rect(*(top - down * 0.8), STAIRS[4], 1.6, heading + 180), field.z - 0.6, high + 0.02, "concrete", FOOT)
+-    K.wall_along(m, np.array([top, foot]), field.z - 0.6, np.array([high - 0.01, field.z - 0.01]), STAIRS[4] - 0.02, "concrete", FOOT)
++    K.ramp(m, top, foot + down * tread, field.z - 0.6, high, field.z - rise, STAIRS[4])
+ 
+ 
+ def _floors(m: Mesh, field: Field, track: Polygon) -> None:
+--- a/worldgen/mesh.py
++++ b/worldgen/mesh.py
+@@ -16,11 +16,12 @@
+ from . import shelter
+ 
+ # Surfaces that the game knows. It adds the detailed texture, the model gives the colour.
+-SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window", "squares", "cladding", "lotus", "lotus_dry")
++SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window", "squares", "cladding", "lotus", "lotus_dry", "ramp")
+ # Things thinner than this, in metres, are drawn only near the player: bars and frames, then railings and air conditioners.
+ THIN = (0.16, 0.75)
+ CELLS = (0.25, 0.5, 1.0)  # their cells, as shares of those for walls
+ WIRE = "wire"  # fences and nets in one flat sheet: the shader draws the threads, and light passes
++RAMP = "ramp"  # lies over the edges of steps and carries the feet, the game does not show it
+ WINDOW = "window"  # one sheet for each window: whole cells of 2.8 x 3.3 m in its texture coordinates, whatever its real size. The colour is that of the frame
+ PANES = ("office", "window", "glass", "water", "lamp")  # they mirror or shine, so the shade upon them needs no corners of its own
+ 
+@@ -187,11 +188,11 @@
+                 joined.setdefault((surface, solid), []).append(np.concatenate([v, n, uv, np.broadcast_to(np.array(colour), v.shape)], 1))
+         for i, (key, parts) in enumerate(joined.items()):
+             data = np.concatenate(parts).reshape(-1, 3, 11)
+-            size = np.searchsorted(THIN, shelter.sizes(data[..., :3]), side="right") if key[0] not in (WIRE, WINDOW) else np.full(len(data), 1 if key[0] == WIRE else len(THIN))
++            size = np.searchsorted(THIN, shelter.sizes(data[..., :3]), side="right") if key[0] not in (WIRE, RAMP, WINDOW) else np.full(len(data), len(THIN) if key[0] == WINDOW else 1)
+             data = np.concatenate([data, np.full((len(data), 3, 1), i), np.repeat(size[:, None, None], 3, 1)], 2)
+             joined[key] = data[data[:, 0, 12] == len(THIN)] if coarse else data
+         whole = np.concatenate(list(joined.values())) if joined else np.zeros((0, 3, 13))
+-        panes, wires = (np.isin(whole[:, 0, 11], [i for i, (surface, _) in enumerate(joined) if surface in kinds]) for kinds in (PANES, (WIRE,)))
++        panes, wires = (np.isin(whole[:, 0, 11], [i for i, (surface, _) in enumerate(joined) if surface in kinds]) for kinds in (PANES, (WIRE, RAMP)))
+         sheets, whole, panes = whole[wires], whole[~wires], panes[~wires]
+         lit_corner, lit = shelter.bake(whole[..., :3], whole[..., 3:], fine or self.FINE, calm=panes) if len(whole) else (whole[..., :3], np.zeros((0, 3, 11)))
+         lit_corner, lit = np.concatenate([lit_corner, sheets[..., :3]]), np.concatenate([lit, np.insert(sheets[..., 3:], 10, 1.0, 2)])

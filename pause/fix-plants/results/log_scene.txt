@@ -1,0 +1,27 @@
+centre in the region (-15308, 11488)
+    0 s [1/4] downloading data and photos for 清華大學與交通大學 (24.79050, 120.99450)
+   25 s       內政部 DTM 20 m, datum shift 0.0 m, filled 0.0%
+   37 s [2/4] composing terrain
+   69 s [3/4] composing the ground
+   78 s       ground of 新竹國賓大飯店與客運大樓 not shaped: not on the map: 新竹客運商業大樓
+   98 s       landmark 新竹國賓大飯店與客運大樓 failed: LookupError: not on the map: 新竹客運商業大樓
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: invalid value encountered in buffer
+  return lib.buffer(
+C:\Users\enoke\Desktop\Program\GAME\.venv\Lib\site-packages\shapely\constructive.py:245: RuntimeWarning: divide by zero encountered in buffer
+  return lib.buffer(

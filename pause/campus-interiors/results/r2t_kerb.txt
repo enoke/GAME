@@ -1,0 +1,10 @@
+  ok   scene loads
+load time: 11580 ms, memory 709 MB, at most 857 MB
+gpu: NVIDIA GeForce RTX 4050 Laptop GPU  viewport: (1920.0, 1080.0)
+== kerb
+  ok   an edge of 0.10 m with 9.00 m above the floor is stepped over
+  ok   an edge of 0.28 m with 9.00 m above the floor is stepped over
+  ok   an edge of 0.28 m with 1.98 m above the floor is in the way
+  ok   an edge of 0.34 m with 9.00 m above the floor is in the way
+  ok   an edge of 0.45 m with 9.00 m above the floor is in the way
+RESULT OK
