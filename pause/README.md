@@ -3,7 +3,9 @@
 The user wrote 「暫停這個任務 暫時性收尾」. Nothing goes on until the user says so: no agents, no builds, no Codex (it was to start again at 17:34; it does not).
 This folder holds what would be lost if the scratchpad of the session were emptied. One folder per part, each with its own README.
 
-## Where things stand
+**Taken up again at 18:00 by the user with 「調用codex完成任務」.** Codex writes the code now, one session at a time (codex/progress.md); the coordinator runs, looks, checks and puts things into the project. The five Claude agents are not started again. Round three is merged in the git clone scratchpad/round3 (branch round3), task in scratchpad/codex/task1.md, copy in codex/.
+
+## Where things stood at the pause
 - **Campus (scene 清華大學與交通大學), build of 14:24 with the patch of 14:40: whole and playable.** Commit 73bc091 is the code it was made with (14:24 build: 87b6056); 53871e4 adds three lines to the walk script. Started once more at the pause (16:09): campus `look` and region 新竹 `walk` both RESULT OK.
   - Tests on the frozen code (14:03 to 14:08): 691 passed, 21 skipped, 1 expected failure that passed on the new scene. After the patch: bridges and walks, 39 passed (15:46).
   - Frame rates at 12 places: all inside the budget, tightest the middle of 交大 with 59.6 average / 44.5 slowest 1 % (pause/fix-light/measurements.md).
