@@ -11,13 +11,13 @@ from shapely.prepared import prep
 
 from ...indoors import shell
 from ...mesh import Mesh
-from . import buildings, garden, gate, grounds, lake, north, planting, roofs, rooms, south
+from . import buildings, garden, gate, grounds, lake, north, planting, roofs, rooms, south, stops
 from . import kit as K
 
 NAME = "國立清華大學"
 POSITION = (24.79455, 120.99455)
 VIEW = ((24.794250, 120.995070), (24.793570, 120.995113))  # the square at the northern shore of 成功湖, with a view over the lake to 寄梅亭
-FLOODLIGHT = 0.12
+FLOODLIGHT = 0.0
 SWITCH = 600.0  # each house changes to its simple model by itself, see Mesh.write()
 SOURCES = [
     {"source": "Campus of 國立清華大學: outlines of buildings, paths, water, trees and works of art", "license": "ODbL 1.0", "credit": "OpenStreetMap contributors", "url": "https://www.openstreetmap.org/"},
@@ -58,10 +58,10 @@ def amend(features: list[dict]) -> None:
         return
     shift = np.array(campus.centroid.coords[0]) - MIDDLE  # amend() is not told where the scene lies on the earth
     lake.mark(features, lambda p: np.asarray(p, float) + shift, OWN)
+    planting.name_trees(features, shift)
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
     for module in (gate, garden, grounds, lake):
         module.floors(lambda shape: K.floor(features, NAME, translate(shape, *shift)))
-    planting.name_trees(features, shift)
     inside, modelled = prep(campus.buffer(4)), []
     houses = [(f, Polygon(f["points"]).buffer(0)) for f in features if f["kind"] in ("building", "building:part") and f["shape"] == "area" and len(f["points"]) > 3]
     houses = [(f, p) for f, p in houses if inside.contains(p.representative_point())]
@@ -102,7 +102,7 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
     m.learn_ways(features)
     for f in features:
         name = f["tags"].get("name", "")
-        if f["kind"] != "building" or not replaces(f) or name in GONE:
+        if f["kind"] != "building" or not replaces(f) or name in GONE or buildings.PLAIN in f["tags"]:
             continue
         shape = m.shape(f)
         special = {**north.LOOKS, **south.LOOKS}.get(name)
@@ -128,7 +128,10 @@ def build(frame, ground, features) -> Mesh:
     lake.build(m, features)
     gate.build(m, features)
     garden.build(m)
-    grounds.build(m, features, _campus(features))
+    campus = _campus(features)
+    grounds.build(m, features, campus)
+    if campus is not None:
+        stops.build(m, features, campus.contains, m.at, stops.sign, m.campus)
     return m
 
 

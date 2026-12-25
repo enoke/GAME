@@ -16,10 +16,12 @@ from ..geo import Grid
 from ..mesh import Mesh
 from . import vehicles
 from .terrain import sample
+from .walks import aside
 
 TARGET = ROOT / "godot" / "assets" / "town" / "props.land"
-VEHICLES = {"scooter": vehicles.scooter, "car": vehicles.sedan, "hatch": vehicles.hatch, "suv": vehicles.suv, "van": vehicles.van, "truck": vehicles.truck, "bicycle": vehicles.bicycle, "rental": vehicles.rental, "dock": vehicles.dock, "hoop": vehicles.hoop}
-KINDS = ("lamp", "pole", "wire", "signal", "hydrant", "mirror", "cone", *VEHICLES)
+VEHICLES = {"scooter": vehicles.scooter, "car": vehicles.sedan, "hatch": vehicles.hatch, "suv": vehicles.suv, "van": vehicles.van, "truck": vehicles.truck, "bicycle": vehicles.bicycle, "rental": vehicles.rental, "dock": vehicles.dock, "hoop": vehicles.hoop,
+            "bus": vehicles.minibus, "escooter": vehicles.escooter, "stand": vehicles.stand}
+KINDS = ("lamp", "post", "pole", "wire", "signal", "hydrant", "mirror", "cone", *VEHICLES)
 # How a vertex is shown, kept in the alpha of its colour: plain, painted in the colour of the copy, glass, shining, bare metal.
 PLAIN, PAINT, PANE, SHINE, METAL = 0.0, 0.25, 0.5, 0.75, 1.0
 BLACK, GREY, STEEL = (0.025, 0.025, 0.027), (0.30, 0.30, 0.29), (0.42, 0.43, 0.43)
@@ -39,6 +41,15 @@ def _lamp() -> Mesh:
     m.beam((0.7, 0, 7.95), (1.9, 0, 8.1), 0.06, 0.06, "painted_metal", STEEL)
     m.box((2.15, 0, 8.05), (0.75, 0.26, 0.10), "painted_metal", STEEL)
     m.box((2.15, 0, 8.03), (0.55, 0.20, 0.025), "lamp", (0.65, 0.62, 0.54))
+    return m
+
+
+def _post() -> Mesh:
+    """The low black lamp beside footpaths of schools and parks: a flat head on a slim pole."""
+    m, black = Mesh(), (0.030, 0.031, 0.034)
+    m.lathe((0, 0, 0), [(0.0, 0.0), (0.075, 0.0), (0.075, 0.55), (0.045, 0.60), (0.038, 4.55), (0.0, 4.55)], "painted_metal", black, segments=8)
+    m.box((0.27, 0, 4.42), (0.66, 0.24, 0.055), "painted_metal", black)
+    m.box((0.36, 0, 4.408), (0.40, 0.18, 0.014), "lamp", (0.65, 0.62, 0.54))
     return m
 
 
@@ -127,7 +138,7 @@ def models(target: Path = TARGET) -> Path:
     from ..region import files
 
     sections = {}
-    makers = {"lamp": _lamp, "pole": _pole, "wire": _wire, "signal": _signal, "hydrant": _hydrant, "mirror": _mirror, "cone": _cone, **VEHICLES, **{f"{kind}_far": partial(make, True) for kind, make in VEHICLES.items()}}
+    makers = {"lamp": _lamp, "post": _post, "pole": _pole, "wire": _wire, "signal": _signal, "hydrant": _hydrant, "mirror": _mirror, "cone": _cone, **VEHICLES, **{f"{kind}_far": partial(make, True) for kind, make in VEHICLES.items()}}
     for kind, make in makers.items():
         mesh = make()
         rows = []
@@ -194,19 +205,44 @@ def park(cars: list[np.ndarray], scooters: list[np.ndarray], height: np.ndarray,
     return {k: np.concatenate(v) for k, v in found.items()}
 
 
+def off_paths(found: dict[str, np.ndarray], paths: list, height: np.ndarray, kerb: np.ndarray, grid: Grid) -> dict[str, np.ndarray]:
+    """Nothing blocks a footpath: lamps along roads stand at its edge, low lamps beside it, and vehicles that would stand on it are left out. Power poles stay, as they do."""
+    result = {}
+    for kind, rows in found.items():
+        places = np.column_stack([rows[:, 3], -rows[:, 11]]).astype(float)
+        if kind in ("lamp", "hydrant", "mirror"):
+            moved, free = aside(paths, places, -0.3)
+        elif kind == "post":
+            moved, free = aside(paths, places, 0.25)
+            free &= kerb[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(*moved.T))] > 0
+        elif kind in ("pole", "wire", "signal"):
+            result[kind] = rows
+            continue
+        else:
+            moved = places
+            free = np.hypot(*(aside(paths, places, -0.25)[0] - places).T) < 1e-6
+        rows = rows.copy()
+        rows[:, 7] += sample(height, grid, *moved.T) - sample(height, grid, *places.T)
+        rows[:, 3], rows[:, 11] = moved[:, 0], -moved[:, 1]
+        if free.any():
+            result[kind] = rows[free]
+    return result
+
+
 def rentals(features: list[dict], lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray, seed: int) -> dict[str, np.ndarray]:
-    """Stations of rental bicycles: a row of docks along the closest road, most of them taken."""
+    """Stations of rental bicycles and kick scooters: a row of docks along the closest road, most of them taken."""
     import shapely
 
-    dice, found = np.random.default_rng([seed, 9]), {"rental": [], "dock": []}
+    dice, found = np.random.default_rng([seed, 9]), {"rental": [], "dock": [], "escooter": [], "stand": []}
     roads = [shapely.LineString(road["line"][:, :2]) for road in lines if len(road["line"]) > 1]
     look = lambda field, p: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(p[:, 0], p[:, 1]))]
     if not roads:
         return {}
     tree = shapely.STRtree(roads)
     for f in features:
-        if f["type"] != "bicycle_rental":
+        if f["type"] not in ("bicycle_rental", "kick-scooter_rental"):
             continue
+        small = f["type"] != "bicycle_rental"
         spot = np.reshape([p[:2] for p in f["points"]], (-1, 2)).mean(0)
         if np.abs(spot).max() > limit:
             continue
@@ -224,14 +260,107 @@ def rentals(features: list[dict], lines: list[dict], height: np.ndarray, grid: G
             continue
         taken = dice.random(len(p)) < dice.uniform(0.4, 0.95)
         z, way = sample(height, grid, *p.T) + 0.04, np.broadcast_to(out, p.shape)
-        for name, chosen in (("rental", taken), ("dock", ~taken)):
+        for name, chosen in (("escooter" if small else "rental", taken), ("stand" if small else "dock", ~taken)):
             if chosen.any():
                 found[name].append(_matrix(*p[chosen].T, z[chosen], way[chosen], (1, 1, 1)))
     return {k: np.concatenate(v) for k, v in found.items() if v}
 
 
-def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray, urban: np.ndarray, seed: int) -> dict[str, np.ndarray]:
-    """lines from roads.lines(). walled: no room here. kerb: metres to the closest carriageway, 0 on it. urban: 0 to 1."""
+def stops(features: list[dict], lines: list[dict], height: np.ndarray, grid: Grid, limit: float, seed: int) -> dict[str, np.ndarray]:
+    """White minibuses that wait at the stops within a university, on the right side of the road."""
+    import shapely
+
+    grounds = [shapely.Polygon(f["points"]).buffer(0) for f in features if f["kind"] == "amenity" and f["type"] == "university" and f["shape"] == "area" and len(f["points"]) > 3]
+    roads = [road for road in lines if len(road["line"]) > 1 and road["width"] >= 5.5]
+    if not grounds or not roads:
+        return {}
+    campus, tree, dice, rows, taken = shapely.union_all(grounds), shapely.STRtree([shapely.LineString(road["line"][:, :2]) for road in roads]), np.random.default_rng([seed, 10]), [], []
+    for f in features:
+        if f["type"] != "bus_stop":
+            continue
+        spot = np.reshape([p[:2] for p in f["points"]], (-1, 2)).mean(0)
+        if np.abs(spot).max() > limit or not campus.contains(shapely.Point(spot)) or dice.random() > 0.4 or any(np.hypot(*(spot - t)) < 40 for t in taken):
+            continue
+        road = roads[tree.nearest(shapely.Point(spot))]
+        line = shapely.LineString(road["line"][:, :2])
+        s = float(np.clip(line.project(shapely.Point(spot)), 5.0, max(line.length - 5.0, 5.0)))
+        foot, ahead = np.asarray(line.interpolate(s).coords[0]), np.asarray(line.interpolate(min(s + 1.0, line.length)).coords[0]) - np.asarray(line.interpolate(max(s - 1.0, 0.0)).coords[0])
+        ahead /= max(np.hypot(*ahead), 1e-6)
+        if np.hypot(*(spot - foot)) > 25 or line.length < 12:
+            continue
+        right = np.array([ahead[1], -ahead[0]])
+        if (spot - foot) @ right < 0:
+            ahead, right = -ahead, -right
+        taken.append(spot)
+        at = foot + right * (road["width"] / 2 - 1.25)
+        rows.append((*at, *ahead))
+    if not rows:
+        return {}
+    p = np.array(rows)
+    return {"bus": _matrix(*p[:, :2].T, sample(height, grid, *p[:, :2].T) + 0.045, p[:, 2:], (0.62, 0.62, 0.60))}
+
+
+def lanterns(features: list[dict], lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray) -> dict[str, np.ndarray]:
+    """Lamps that the map knows, high ones at roads and low ones elsewhere, and low ones along the footpaths of schools and parks where it knows none."""
+    import shapely
+
+    look = lambda field, p: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(p[:, 0], p[:, 1]))]
+    known = _known_lamps(features, limit)
+    found: dict[str, list] = {"lamp": [], "post": []}
+    roads = [road for road in lines if road["item"]["kind"] == "highway" and road["width"] >= 3.5 and len(road["line"]) > 1]
+    ways, walks = [shapely.LineString(road["line"][:, :2]) for road in roads], []
+    for f in features:
+        if f["kind"] == "highway" and f["type"] in ("footway", "pedestrian", "cycleway") and f["shape"] == "line" and len(f["points"]) > 1 and f["tags"].get("tunnel", "no") == "no":
+            walks.append(shapely.LineString(np.asarray(f["points"], float)[:, :2]))
+    tree, paths = shapely.STRtree(ways), shapely.STRtree(walks)
+
+    def beside(line, p):
+        foot = np.asarray(line.interpolate(line.project(shapely.Point(p))).coords[0])
+        out = p - foot
+        far = float(np.hypot(*out))
+        return foot, out / far if far > 0.05 else np.array([1.0, 0.0]), far
+
+    for p in known:
+        if ways:
+            i = tree.nearest(shapely.Point(p))
+            foot, out, far = beside(ways[i], p)
+            if far < roads[i]["width"] / 2 + 3.0:
+                found["lamp"].append((*(foot + out * (roads[i]["width"] / 2 + 0.6)), *-out))
+                continue
+        found["post"].append((*p, *(-beside(walks[paths.nearest(shapely.Point(p))], p)[1] if walks else (1.0, 0.0))))
+    places = [shapely.Polygon(f["points"]).buffer(0) for f in features if f["shape"] == "area" and len(f["points"]) > 3 and (f["kind"], f["type"]) in (("amenity", "university"), ("leisure", "park"))]
+    if places and walks:
+        stand = [np.array(v[:2]) for rows in found.values() for v in rows]
+        for line in walks:
+            for part in shapely.get_parts(shapely.intersection(line, shapely.union_all([g for g in places if g.intersects(line)]))):
+                if part.geom_type != "LineString" or part.length < 20:
+                    continue
+                for k, s in enumerate(np.arange(10.0, part.length - 4.0, 26.0)):
+                    a, b = (np.asarray(part.interpolate(v).coords[0]) for v in (s - 0.5, s + 0.5))
+                    out = np.array([a[1] - b[1], b[0] - a[0]]) / max(np.hypot(*(b - a)), 1e-6) * (1 if k % 2 else -1)
+                    p = (a + b) / 2 + out * 1.7
+                    if np.abs(p).max() < limit and all(np.hypot(*(p - q)) > 18 for q in stand) and not (len(known) and np.hypot(*(known - p).T).min() < 45):
+                        stand.append(p)
+                        found["post"].append((*p, *-out))
+    result = {}
+    for kind, rows in found.items():
+        if rows:
+            rows = np.array(rows, float)
+            ok = ~look(walled, rows[:, :2]) & (look(kerb, rows[:, :2]) > (0.0 if kind == "lamp" else 0.5))
+            if ok.any():
+                result[kind] = _matrix(*rows[ok, :2].T, sample(height, grid, *rows[ok, :2].T), rows[ok, 2:], (1, 1, 1))
+    return result
+
+
+def _known_lamps(features: list[dict], limit: float) -> np.ndarray:
+    spots = np.array([f["points"][0][:2] for f in features if f["type"] == "street_lamp" and f["shape"] == "point"], float).reshape(-1, 2)
+    return spots[np.abs(spots).max(1) < limit] if len(spots) else spots
+
+
+def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walled: np.ndarray, kerb: np.ndarray, urban: np.ndarray, seed: int, features: list[dict] = ()) -> dict[str, np.ndarray]:
+    """lines from roads.lines(). walled: no room here. kerb: metres to the closest carriageway, 0 on it. urban: 0 to 1. features: where the map knows lamps, lanterns() puts them."""
+    known = _known_lamps(features, limit + 60)
+    dark = lambda p: np.hypot(*(p[:, None] - known).transpose(2, 0, 1)).min(1) > 32 if len(known) else np.ones(len(p), bool)
     dice = np.random.default_rng([seed, 5])
     found: dict[str, list] = {k: [] for k in KINDS}
     look = lambda field, p: field[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(p[:, 0], p[:, 1]))]
@@ -261,7 +390,7 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 left = np.column_stack([-way[:, 1], way[:, 0]])
                 hand = np.where(np.arange(len(p)) % 2, 1.0, -1.0)[:, None]
                 q = p + left * hand * (width / 2 + 0.7)
-                ok = here(q) & (away > 4) & ~look(walled, q) & (look(kerb, q) > 0) & (look(urban, q) > 0.12)
+                ok = here(q) & (away > 4) & ~look(walled, q) & (look(kerb, q) > 0) & (look(urban, q) > 0.12) & dark(q)
                 found["lamp"].append(_matrix(*q[ok].T, level(q[ok]), (-left * hand)[ok], (1, 1, 1)))
         elif width >= 3.5 and kind == "service" and "name" in item["tags"]:  # the roads of a campus or a park
             made = spots(road, 30.0, 10.0)
@@ -270,7 +399,7 @@ def place(lines: list[dict], height: np.ndarray, grid: Grid, limit: float, walle
                 left = np.column_stack([-way[:, 1], way[:, 0]])
                 hand = np.where(np.arange(len(p)) % 2, 1.0, -1.0)[:, None]
                 q = p + left * hand * (width / 2 + 0.6)
-                ok = here(q) & (away > 2) & ~look(walled, q) & (look(kerb, q) > 0)
+                ok = here(q) & (away > 2) & ~look(walled, q) & (look(kerb, q) > 0) & dark(q)
                 found["lamp"].append(_matrix(*q[ok].T, level(q[ok]), (-left * hand)[ok], (1, 1, 1)))
         elif width >= 3.5 and kind in ("residential", "unclassified", "tertiary", "living_street"):
             made = spots(road, 36.0, 6.0)

@@ -3,6 +3,7 @@ shader_type spatial;
 // UV2: height above the ground + 64 (0 in models that do not know it), distance below the upper edge of the wall.
 #include "res://shaders/wall.gdshaderinc"
 #include "shade.gdshaderinc"
+#include "gate.gdshaderinc"
 
 uniform sampler2D albedo_height : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -11,7 +12,7 @@ uniform bool textured = false;
 uniform bool shapeless = false;  // no joints or boards in the picture
 uniform bool paved = false;  // stones have numbers
 uniform vec4 mortar = vec4(0.0);  // reflectance of the joints, and 1 where they are not of the stuff of the stones
-uniform int windows = 0;  // 1 single windows, 2 bands of glass or glass walls
+uniform int windows = 0;  // 1 single windows, 2 bands of glass or glass walls, 3 every sheet is one window, see WINDOW in mesh.py, 4 leaves of glass doors
 uniform vec4 slabs = vec4(0.0);  // stone comes in slabs: width and height on walls, then on floors, in metres
 uniform vec4 glazed_tiles = vec4(0.0);  // small tiles on a wall: width, height and joint in metres, and 1 where they are laid in bond
 uniform float tile = 3.0;
@@ -31,6 +32,7 @@ global uniform vec4 room_place;  // middle, cosine and sine of that house
 global uniform vec4 room_size;  // half its width and depth, lowest and highest point
 const float NEUTRAL = 0.30;
 const vec2 BAY = vec2(2.8, 3.3);
+const float SILL = 0.577;  // upward part of the normal of a window sill, see ledge in landmarks/nthu/kit.py
 
 varying vec3 world;
 varying flat vec3 tint;  // not blended, so numbers drawn from it stay the same over a whole wall
@@ -45,7 +47,8 @@ void vertex() {
 			VERTEX = vec3(0.0);
 		}
 	}
-	if (doorway && distance(world, CAMERA_POSITION_WORLD) < 17.0) {
+	bool thin = IN_SHADOW_PASS && abs(NORMAL.y - SILL) < 0.012;  // sills stand out less than a grain of the shadow map, it would show as the teeth of a saw
+	if (thin || doorway && distance(world, CAMERA_POSITION_WORLD) < 17.0) {
 		VERTEX = vec3(uintBitsToFloat(0x7FC00000u));  // one lost corner takes the whole triangle away
 	}
 }
@@ -54,6 +57,22 @@ void vertex() {
 float inside(vec2 at, vec2 half_size, vec2 blur) {
 	vec2 edge = smoothstep(-blur, blur, half_size - abs(at));
 	return edge.x * edge.y;
+}
+
+// Share of a pixel that a bar covers: how far its middle is, half its width, width of the pixel.
+float strip(float away, float half_width, float pixel) {
+	return clamp((min(away + pixel * 0.5, half_width) - max(away - pixel * 0.5, -half_width)) / pixel, 0.0, 1.0);
+}
+
+// Light of lamps that stand at the foot of a wall and shine up along it: relief shows from below, roofs stay dark.
+float from_below(vec3 bumped, vec3 flat_wall) {
+	return max(dot(bumped, normalize(flat_wall * vec3(0.7, 0.3, 0.7) - vec3(0.0, 0.7, 0.0))), 0.0) * 1.4;
+}
+
+// One lamp every five metres, whose cone gets wider and weaker on its way up, and larger ones that reach the top.
+float cones(float along, float high) {
+	float beside = (fract(along / 5.0) - 0.5) * 5.0 / (0.7 + 0.22 * high);
+	return 0.35 * exp(-high / 60.0) + 0.8 * exp(-high / 9.0) * mix(1.0, 1.5 * exp(-beside * beside), exp(-high / 7.0));
 }
 
 void fragment() {
@@ -131,17 +150,21 @@ void fragment() {
 		float whim = hash(number);
 		// Boxes of tiles differ a little, and where some fell off, others were set in.
 		vec2 box = vec2(UV.x / 2.6 + 0.37 * floor(UV.y / 1.3), UV.y / 1.3);
-		colour *= (1.0 + (whim - 0.5) * 0.17 * clear) * (0.955 + 0.09 * hash(floor(box) + floor(tint.gb * 500.0)));
-		colour *= 1.0 - 0.16 * step(0.985, hash(floor(at / vec2(5.0, 7.0)) + 63.0));
-		colour = mix(colour, mix(vec3(0.20, 0.19, 0.175), colour, 0.35), joint * 0.75);
-		n = normalize(n + (t * (hash(number + 5.0) - 0.5) + b * (hash(number + 9.0) - 0.5)) * 0.045 * clear);
+		colour *= (1.0 + (whim - 0.5) * 0.08 * clear) * (0.955 + 0.09 * hash(floor(box) + floor(tint.gb * 500.0)));
+		colour *= 1.0 - 0.07 * step(0.985, hash(floor(at / vec2(5.0, 7.0)) + 63.0));
+		// Cement is darker than pale tiles and paler than dark ones.
+		vec3 cement = vec3(0.20, 0.19, 0.175) * mix(1.25, 0.65, smoothstep(0.10, 0.30, colour.g));
+		colour = mix(colour, mix(cement, colour, 0.25), joint * 0.8);
+		n = normalize(n + (t * (hash(number + 5.0) - 0.5) + b * (hash(number + 9.0) - 0.5)) * 0.03 * clear);
 		rough = mix(mix(0.40, 0.30 + 0.16 * whim, clear), 0.85, joint);
 		specular = 0.5;
 	}
 	vec2 spot = UV + tint.rg * 131.0;  // walls of different colour do not wear the same stains
 	colour = weathered(colour, rough, spot, out_there.y, ground, drop, open, worn);
 	vec3 bare = colour;
-	vec3 light = COLOR.rgb * (glow * mix(0.3, 1.0, night) + floodlight * night * 0.9);
+	vec3 light = COLOR.rgb * glow * mix(0.3, 1.0, night);
+	float beamed = (floodlight + lit) * night > 0.0 ? from_below((INV_VIEW_MATRIX * vec4(n, 0.0)).xyz, out_there) : 0.0;
+	light += COLOR.rgb * floodlight * night * (0.12 + 0.6 * beamed);
 	vec4 mirror = vec4(0.0);
 	float pane = 0.0;  // how much of the pixel is glass
 
@@ -161,7 +184,7 @@ void fragment() {
 		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 1.3) - 0.5) + b * (noise(UV * 1.1 + 40.0) - 0.5)) * 0.016);
 		colour = vec3(0.012);
 		rough = 0.04;
-	} else if (windows > 0 && UV.y > 0.0 && upright && known) {
+	} else if ((windows == 1 || windows == 2) && UV.y > 0.0 && upright && known) {
 		float style = fract(dot(tint, vec3(91.7, 57.3, 33.1))), second = fract(style * 7.0), third = fract(style * 31.0);
 		vec2 cell = floor(UV / BAY), at = (UV / BAY - cell - vec2(0.5, 0.54)) * BAY;
 		float number = hash(cell + floor(tint.rg * 400.0));
@@ -209,6 +232,53 @@ void fragment() {
 		rough = mix(rough, 0.05, pane);
 		vec3 wavy = plain + t * (hash(cell + 3.0) - 0.5) * 0.02 + b * (hash(cell + 9.0) - 0.5) * 0.02;
 		n = normalize(mix(n, wavy, gap));
+	} else if (windows == 3 && known) {
+		// Aluminium windows: a frame, two sashes that slide past each other, above them a fixed light if they are tall.
+		// The numbers on the corners count cells, the screen tells how large they really are.
+		vec2 real = clamp(vec2(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / abs(turn), vec2(0.1), vec2(4.0));
+		vec2 size = BAY * real, cell = floor(UV / BAY), at = (fract(UV / BAY) - 0.5) * size, half_size = size * 0.5, pixel = max(width * real, vec2(0.001));
+		float number = hash(cell + floor(tint.rg * 400.0)), second = fract(number * 7.13);
+		float light_from = size.y > 1.75 ? half_size.y - (size.y > 2.5 ? 0.75 : 0.26 * size.y) : 9.0;  // the bar below the fixed light
+		float right = step(0.0, at.x), upper = step(light_from, at.y);
+		float edge = max(strip(half_size.x - abs(at.x), 0.045, pixel.x), strip(half_size.y - abs(at.y), 0.045, pixel.y));
+		float transom = strip(at.y - light_from, 0.03, pixel.y);
+		float stile = size.x > 0.95 ? strip(at.x, 0.033, pixel.x) : 0.0;
+		// Rails and stiles of the sashes stand behind the frame, one sash behind the other.
+		float inner = max(strip(half_size.x - 0.045 - abs(at.x), 0.035, pixel.x), max(strip(half_size.y + at.y - 0.075, 0.04, pixel.y), strip(min(half_size.y - 0.045, light_from) - at.y, 0.035, pixel.y)));
+		inner *= 1.0 - upper;
+		float frame = max(max(edge, stile), max(transom, inner));
+		// The seal, and the shade of the frame on the glass beside it.
+		float seal = max(max(strip(half_size.x - abs(at.x), 0.095, pixel.x), size.x > 0.95 ? strip(at.x, 0.05, pixel.x) : 0.0), max(strip(half_size.y - at.y, 0.10, pixel.y), strip(at.y - light_from + 0.03, 0.055, pixel.y))) * (1.0 - frame);
+		float lower = mix(1.0, 0.72, max(inner * (1.0 - max(edge, stile)), 0.0)) * mix(1.0, 0.86, right * stile);
+		vec2 behind = at + into.xy / into.z * 0.10;
+		vec4 cloth = curtain(behind / size + 0.5, number, pixel.x / half_size.x);
+		vec2 chamber = vec2(size.x + 0.5, 3.3);
+		vec4 view = room(vec2(at.x + chamber.x * 0.5, clamp(at.y + half_size.y + max(2.9 - size.y, 0.0) * 0.75, 0.0, 3.29)) + cell * chamber, into, chamber, 11.0 + floor(tint.b * 300.0));
+		view.rgb = mix(view.rgb, vec3(0.03), smoothstep(0.1, 0.6, max(pixel.x, pixel.y)));
+		pane = 1.0 - frame;
+		// Half of many windows has a fly screen before the glass.
+		float net = step(second, 0.55) * abs(right - step(0.3, second)) * (1.0 - upper) * pane;
+		cloth.a *= pane;
+		colour = mix(mix(mix(vec3(0.012), cloth.rgb * 0.55, cloth.a), vec3(0.05), net * 0.55), colour * lower, frame) * (1.0 - 0.55 * seal);
+		light += (view.rgb * vec3(0.90, 1.0, 0.95) * open_light * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * pane * (1.0 - 0.45 * net);
+		rough = mix(rough, 0.05, pane);
+		vec2 sash = vec2(cell.x * 2.0 + right, cell.y * 2.0 + upper);
+		n = normalize(plain + (t * (hash(sash + 3.0) - 0.5) + b * (hash(sash + 9.0) - 0.5)) * 0.022 * pane);
+		pane *= 1.0 - 0.6 * net;
+	} else if (windows == 4 && known) {
+		// Glass doors, every cell a leaf, counted from the middle of the door. Behind them lies a hall that is never dark.
+		vec2 real = clamp(vec2(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / abs(turn), vec2(0.1), vec2(4.0));
+		vec2 size = BAY * real, pixel = max(width * real, vec2(0.001));
+		float cell = floor(UV.x / BAY.x), number = hash(vec2(cell, floor(ground * 7.0) + 3.0));
+		vec2 at = vec2(fract(UV.x / BAY.x) - 0.5, UV.y / BAY.y) * size;
+		Leaf leaf = glass_leaf(at, size, pixel, number, cell == -1.0 ? 1.0 : cell == 0.0 ? -1.0 : 0.0);
+		float solid = max(leaf.frame, leaf.steel);
+		vec4 view = room(vec2(UV.x * real.x + 4.0, clamp(at.y, 0.0, size.y)), into, vec2(8.0, size.y + 0.4), 3.0);
+		pane = (1.0 - solid) * (1.0 - leaf.stuck.a);
+		colour = mix(mix(vec3(0.012), leaf.stuck.rgb, leaf.stuck.a), colour, solid);
+		light += view.rgb * (open_light * 1.4 + night * vec3(1.0, 0.86, 0.66)) * pane;
+		rough = mix(0.4, 0.05, pane);
+		n = normalize(plain + (t * (hash(vec2(cell, 3.0)) - 0.5) + b * (hash(vec2(cell, 9.0)) - 0.5)) * 0.022 * pane);
 	}
 	if (pane > 0.0 || metal > 0.5) {
 		vec3 way = (INV_VIEW_MATRIX * vec4(reflect(eye, n), 0.0)).xyz;
@@ -216,9 +286,9 @@ void fragment() {
 		mirror.a *= max(pane, step(0.5, metal));
 	}
 	// Two panes of glass mirror twice as much as one surface of water.
-	specular = mix(specular, glass || windows == 1 ? 0.72 : 1.0, pane);
+	specular = mix(specular, glass || windows == 1 || windows >= 3 ? 0.72 : 1.0, pane);
 	RADIANCE = mirror;
-	light += bare * lit * night * vec3(1.0, 0.86, 0.66) * (1.0 - pane);
+	light += bare * lit * night * vec3(1.0, 0.80, 0.55) * (0.04 + beamed * cones(UV.x, max(ground, 0.0))) * open * (1.0 - pane);
 	ALBEDO = clamp(colour, 0.0, 0.95);
 	ROUGHNESS = rough;
 	METALLIC = metal * (1.0 - pane);

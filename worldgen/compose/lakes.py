@@ -225,6 +225,7 @@ def find(near: np.ndarray, near_grid: Grid, cover: np.ndarray | None, far: np.nd
         if mask is None:
             mask = np.zeros(near.shape, bool)
         else:
+            wet = mask
             if not lake.get("river"):
                 mask = _grow(mask, near, lake["level"], spacing)
             whole = int(mask.sum())
@@ -235,9 +236,10 @@ def find(near: np.ndarray, near_grid: Grid, cover: np.ndarray | None, far: np.nd
                 covered = shared
                 lake["name"] = name
                 if shared > 0.75 * whole:
-                    # This shore was drawn by hand, which is finer than 10 m land cover. Keep level water beyond it.
+                    # This shore was drawn by hand, which is finer than 10 m land cover. Keep level water beyond it,
+                    # but not a lawn that is as level and only grew on to it.
                     islands = ndimage.binary_fill_holes(area) & ~area
-                    beyond = mask & ~ndimage.binary_dilation(area | islands, ALL, iterations=int(40 / spacing)) & (np.abs(near - lake["level"]) < 0.3)
+                    beyond = wet & ~ndimage.binary_dilation(area | islands, ALL, iterations=int(40 / spacing)) & (np.abs(near - lake["level"]) < 0.3)
                     mask = area | beyond
             mask = _tidy(mask, near, lake["level"], spacing, islands)
         same = next((k for k in result if (k["near"] & mask).sum() > 0.3 * mask.sum() > 0), None)

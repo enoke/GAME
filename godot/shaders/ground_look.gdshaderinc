@@ -21,11 +21,32 @@ vec3 land_mood(vec4 patches, vec4 wide, vec3 up, float ridge) {
 	return mix(vec3(0.66, 0.84, 0.72), vec3(1.42, 1.18, 1.02), smoothstep(0.15, 0.90, dry));
 }
 
+// A lawn is watered and cut everywhere alike, but every step another kind of grass has the upper hand. fine: the fields of the land every nine metres.
+vec3 land_even(vec3 mood, vec4 fine) {
+	return mix(vec3(1.0), mood, 0.75) * mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
+}
+
+// Where a lawn wears thin and the soil shows: in the shade of trees and walls, and in spots here and there. sky: see sky_share().
+float land_bare(vec4 patches, vec4 fine, float sky) {
+	return max(smoothstep(0.58, 0.16, sky + (fine.r - 0.5) * 0.40) * 0.9, smoothstep(0.60, 0.88, patches.g * 0.5 + fine.a * 0.5) * 0.5);
+}
+
+// The tracks of the mower, 1.2 m wide, there and back, -1 to 1. They fade where the last cut is long ago.
+float land_swath(vec2 spot, vec4 patches) {
+	float at = (spot.x * 0.83 + spot.y * 0.56 + 1.1 * patches.r) / 1.2;
+	return clamp(sin(at * PI) * 2.2, -1.0, 1.0) * smoothstep(0.30, 0.70, patches.b);
+}
+
 // Beds of harder and softer rock, -1 to 1, slightly tilted and bent. The same as beds() in terrain.py, which makes ledges of them.
 float land_beds(vec3 spot) {
 	float x = spot.x, y = -spot.z;
 	float at = spot.y + 0.20 * x + 0.12 * y + 9.0 * sin(0.011 * x + 1.7 * sin(0.007 * y)) + 6.0 * sin(0.017 * y + 1.5 * sin(0.009 * x));
 	return tanh(1.3 * sin(0.19 * at) + sin(0.47 * at + 1.3) + 0.7 * sin(0.83 * at + 2.1));
+}
+
+// How much of the green on rock is left high above the last trees, where wind and frost keep it bare. bamboo_from: see ground_cover.gd.
+float land_sheltered(float height, float bamboo_from) {
+	return 1.0 - 0.8 * smoothstep(bamboo_from + 800.0, bamboo_from + 1400.0, height);
 }
 
 // What water and plants do to a wall: rain stains it, plants sit where it has steps. Returns how much is grown over.

@@ -128,19 +128,19 @@
   {
     "folder": "terrain",
     "key": "soil",
-    "asset": "brown_mud_03",
+    "asset": "dirt_floor",
     "label": "泥土",
-    "tile": 1.8,
+    "tile": 2.07,
     "variety": 0.6,
     "texture": "",
-    "relief": 0.04,
-    "gaps": 0.6,
+    "relief": 0.02,
+    "gaps": 0.5,
     "alive": 0.0,
-    "mate": "gravel",
-    "share": 0.25,
+    "mate": "",
+    "share": 0.0,
     "damp": 0.3,
     "laid": 0,
-    "url": "https://polyhaven.com/a/brown_mud_03",
+    "url": "https://polyhaven.com/a/dirt_floor",
     "license": "CC0"
   },
   {
@@ -254,9 +254,9 @@
   {
     "folder": "terrain",
     "key": "paddy",
-    "asset": "brown_mud_03",
+    "asset": "dirt_floor",
     "label": "水田",
-    "tile": 1.8,
+    "tile": 2.07,
     "variety": 0.6,
     "texture": "soil",
     "relief": 0.04,
@@ -266,7 +266,7 @@
     "share": 0.0,
     "damp": 0.5,
     "laid": 0,
-    "url": "https://polyhaven.com/a/brown_mud_03",
+    "url": "https://polyhaven.com/a/dirt_floor",
     "license": "CC0"
   },
   {

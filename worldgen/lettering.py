@@ -18,8 +18,8 @@ PIXELS = 160
 
 
 @lru_cache(256)
-def outlines(text: str, font: str = "hei") -> tuple:
-    """Shapes of a line of text, one unit high, starting at x = 0, and its width."""
+def outlines(text: str, font: str = "hei", rough: float = 1.2) -> tuple:
+    """Shapes of a line of text, one unit high, starting at x = 0, and its width. rough: by how many of 160 steps an edge may be off; with less every step stays a corner."""
     face = ImageFont.truetype(str(FONTS / NAMES.get(font, font)), PIXELS)
     left, top, right, bottom = face.getbbox(text)
     sheet = Image.new("L", (right - left + 8, bottom - top + 8))
@@ -27,7 +27,7 @@ def outlines(text: str, font: str = "hei") -> tuple:
     ink = (np.asarray(sheet) > 127).astype(np.uint8)
     height = sheet.size[1]
     place = (1 / PIXELS, 0, -4 / PIXELS, 0, -1 / PIXELS, (height - 4) / PIXELS)
-    parts = [shape(s).simplify(1.2 / PIXELS) for s, _ in features.shapes(ink, mask=ink > 0, connectivity=4, transform=place)]  # with less every step of the pixels stays a corner
+    parts = [shape(s).simplify(rough / PIXELS) for s, _ in features.shapes(ink, mask=ink > 0, connectivity=4, transform=place)]
     return tuple(p for p in parts if p.is_valid and p.area > 1e-5), (right - left) / PIXELS
 
 
@@ -46,7 +46,7 @@ def write(mesh: Mesh, text: str, foot, heading: float, size: float, depth: float
         for i, letter in enumerate(text):
             write(mesh, letter, (foot[0], foot[1], foot[2] - i * size * 1.15), heading, size, depth, surface, colour, font, align, lean=lean)
         return
-    parts, width = outlines(text, font)
+    parts, width = outlines(text, font, 1.2 if size > 0.8 else 3.0)
     start = {"left": 0.0, "centre": -width / 2, "right": -width}[align]
     a, tip = np.radians(heading), np.radians(lean)
     out = np.array([np.sin(a) * np.cos(tip), np.cos(a) * np.cos(tip), np.sin(tip)])

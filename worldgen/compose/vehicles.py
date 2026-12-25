@@ -306,6 +306,45 @@ def truck(coarse: bool = False) -> Mesh:
     return m
 
 
+def minibus(coarse: bool = False) -> Mesh:
+    """The white bus with some twenty seats that universities and factories send round their grounds."""
+    body = Body(top=[(-3.45, 2.42), (-3.36, 2.56), (-2.4, 2.62), (2.45, 2.62), (2.92, 2.50), (3.30, 1.52), (3.42, 1.20), (3.46, 0.80)], belt=[(-3.45, 1.32), (2.9, 1.30), (3.3, 1.18), (3.46, 0.78)],
+                wide=1.01, roof=0.90, front=2.62, rear=-1.72, radius=0.37, sill=0.36, round=0.36, crown=0.07)
+    m = Mesh()
+    body.skin(m, coarse)
+    panes = [(-3.12, -2.36), (-2.30, -1.36), (-1.30, -0.36), (-0.30, 0.60), (0.66, 1.36)]
+    for x0, x1 in panes:
+        body.on_side(m, [(x0, 1.38), (x1, 1.38), (x1, 2.16), (x0, 2.16)], "glass", PANE, 0.006)
+    body.on_side(m, [(2.16, 1.32), (3.02, 1.28), (2.74, 2.12), (2.16, 2.15)], "glass", PANE, 0.006)
+    body.on_lid(m, 3.29, 2.90, 0.95, 0.95, "glass", PANE)
+    body.on_end(m, -1, 0.0, 0.80, 1.42, 2.16, "glass", PANE, 0.010)
+    body.on_end(m, 1, 0.60, 0.97, 0.86, 1.02, "glass", LENS, 0.012)
+    body.on_end(m, 1, 0.0, 0.52, 0.86, 1.00, "painted_metal", DARK, 0.008)
+    body.on_end(m, 1, 0.0, 0.88, 0.44, 0.62, "painted_metal", (0.40, 0.40, 0.39), 0.014)
+    body.on_end(m, -1, 0.80, 0.98, 0.80, 1.16, "lamp", RED, 0.012)
+    body.on_end(m, -1, 0.0, 0.92, 0.42, 0.62, "painted_metal", (0.40, 0.40, 0.39), 0.014)
+    m.box((3.485, 0, 0.50), (0.02, 0.36, 0.16), "painted_metal", PLATE)
+    m.box((-3.475, 0, 0.72), (0.02, 0.36, 0.16), "painted_metal", PLATE)
+    m.box((-0.9, 0, 2.60), (1.9, 1.25, 0.16), "painted_metal", (0.55, 0.55, 0.53))  # the cooler on the roof
+    for x in (body.front, body.rear):
+        for out in (1, -1):
+            wheel(m, x, out * 0.88, body.radius, 0.22, out, spokes=6, coarse=True)
+    if coarse:
+        return m
+    for x in (1.42, 2.08):  # the folding door on the right and the driver's door on the left
+        _seam(m, body, x, x, 0.42, 2.24)
+    body.on_side(m, [(1.47, 0.62), (2.03, 0.62), (2.03, 2.18), (1.47, 2.18)], "glass", PANE, 0.005)
+    body.on_side(m, [(1.725, 0.50), (1.775, 0.50), (1.775, 2.24), (1.725, 2.24)], "painted_metal", MARKER, 0.010, 2)
+    body.on_side(m, [(-3.30, 0.86), (3.20, 0.86), (3.20, 0.90), (-3.30, 0.90)], "painted_metal", (0.30, 0.31, 0.32), 0.006, 14)
+    for a, b in zip(panes[:-1], panes[1:]):
+        body.on_side(m, [(a[1], 1.38), (b[0], 1.38), (b[0], 2.16), (a[1], 2.16)], "painted_metal", DARK, 0.005, 2)
+    for s in (1, -1):
+        m.beam((3.05, s * 0.93, 2.10), (3.34, s * 1.14, 2.02), 0.025, 0.025, "painted_metal", PLASTIC)
+        m.box((3.34, s * 1.16, 1.62), (0.07, 0.20, 0.40), "painted_metal", PLASTIC)
+        m.beam((3.30, s * 0.30 - 0.1, 1.56), (3.10, s * 0.30 + 0.3, 2.02), 0.012, 0.012, "painted_metal", DARK)
+    return m
+
+
 # ---------------------------------------------------------------- scooters
 
 def _hull(m: Mesh, path, sizes, surface: str, colour, power: float = 2.6, n: int = 14, y: float = 0.0) -> None:
@@ -506,6 +545,41 @@ def rental(coarse: bool = False) -> Mesh:
         m.beam((-0.12, s * 0.08, 0.30), (-0.12 + s * 0.14, s * 0.10, 0.30 - s * 0.09), 0.02, 0.025, METAL, STEEL)
         m.box((-0.12 + s * 0.14, s * 0.145, 0.30 - s * 0.09 - 0.012), (0.09, 0.08, 0.024), "painted_metal", PLASTIC)
     m.box((-0.885, 0, 0.52), (0.03, 0.07, 0.05), "lamp", RED)
+    return m
+
+
+def stand(coarse: bool = False) -> Mesh:
+    """A post of green sheet steel with a fork on top, for one electric kick scooter."""
+    m, green = Mesh(), (0.055, 0.30, 0.165)
+    m.box((0.50, 0, 0.0), (0.42, 0.62, 0.035), "painted_metal", (0.16, 0.16, 0.16))
+    m.box((0.60, 0, 0.03), (0.09, 0.17, 0.70), "painted_metal", green)
+    m.beam((0.60, 0, 0.72), (0.40, 0, 0.76), 0.24, 0.025, "painted_metal", green)
+    if not coarse:
+        for s in (1, -1):
+            m.beam((0.42, s * 0.085, 0.755), (0.30, s * 0.10, 0.77), 0.07, 0.025, "painted_metal", green)
+            m.beam((0.60, s * 0.075, 0.03), (0.44, s * 0.075, 0.03), 0.02, 0.10, "painted_metal", green)
+    return m
+
+
+def escooter(coarse: bool = False) -> Mesh:
+    """An electric kick scooter in its stand."""
+    m = stand(coarse)
+    for x, r in ((-0.62, 0.115), (0.40, 0.125)):
+        if coarse:
+            _tyre(m, x, True, r)
+            continue
+        for out in (1, -1):
+            wheel(m, x, 0.0, r, 0.055, out, coarse=True)
+    m.box((-0.13, 0, 0.12), (0.86, 0.165, 0.075), "painted_metal", PLASTIC)
+    m.beam((-0.52, 0, 0.17), (-0.74, 0, 0.25), 0.12, 0.02, "painted_metal", PLASTIC)
+    m.beam((0.27, 0, 0.15), (0.35, 0, 0.32), 0.07, 0.05, "painted_metal", PLASTIC)
+    m.beam((0.36, 0, 0.24), (0.21, 0, 1.12), 0.055, 0.055, "painted_metal", PLASTIC)
+    m.beam((0.21, -0.26, 1.13), (0.21, 0.26, 1.13), 0.035, 0.035, "painted_metal", RUBBER)
+    if not coarse:
+        m.beam((0.40, 0, 0.125), (0.36, 0, 0.30), 0.09, 0.03, "painted_metal", DARK)
+        m.box((0.23, 0, 1.13), (0.07, 0.10, 0.035), "painted_metal", DARK)
+        m.beam((0.245, 0.0, 1.02), (0.275, 0.0, 0.86), 0.062, 0.062, "painted_metal", (0.055, 0.30, 0.165))
+        m.box((-0.745, 0, 0.20), (0.012, 0.07, 0.035), "lamp", RED)
     return m
 
 

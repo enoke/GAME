@@ -13,7 +13,7 @@ from scipy import ndimage
 
 from .. import landmarks
 from ..colour import encode
-from ..compose import bridges, buildings, falls, ground, planting, roads, street, terrain, town, walks, water
+from ..compose import bridges, buildings, falls, ground, planting, roads, skyline, street, terrain, town, walks, water
 from ..mesh import Mesh
 from ..sources import canopy, houses_taiwan, landcover, osm, osm_extract
 from . import CELLS, CORE, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
@@ -148,7 +148,7 @@ class Builder:
         urban = terrain.sample(self.plan["town"], self.wide, gx, gy)
         ponds = [p for s in land["water"].still for p in shapely.get_parts(s["shape"]) if p.geom_type == "Polygon" and not p.is_empty]
         lakes = land["wet"] & buildings.cover(ponds, grid) if ponds else np.zeros_like(land["wet"])
-        share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban, rice=ground.rice_grows(frame.lat, frame.lon), laid=laid, leaves=land["canopy"], lakes=lakes)
+        share = ground.weights(land["near"], grid, cover, reflect, features, RESOLUTION, town=urban, rice=ground.rice_grows(frame.lat, frame.lon), laid=laid, leaves=land["canopy"], lakes=lakes, tree_line=planting.tree_line(frame.lat, frame.lon))
         falls.bare(share, land["near"], grid, land["water"].falls)
         ground.bed(share, land["wet"] & ~land["sea"] & ~lakes)
         ground.bed(share, lakes, "soil")
@@ -168,14 +168,17 @@ class Builder:
         pick = (slice(CORE[0].start, CORE[0].stop, 6),) * 2
         return share[(slice(None), *pick)].reshape(share.shape[0], -1), reflect[pick].reshape(-1, 4), land["cover"][pick].ravel()
 
-    def dress(self, column: int, row: int, land: dict, colours: dict, standing: list, log=print) -> dict:
+    def dress(self, column: int, row: int, land: dict, colours: dict, standing: list, log=print, rooms=(), doors=np.zeros((0, 6))) -> dict:
         """Ground materials, roads, buildings, bridges, water and trees. Writes the files of the square.
 
         standing: (mask, column, row) of the solid parts of every landmark, counted in cells of the region from its centre.
+        rooms: outlines of their houses that one can walk into, in metres of the region. doors: theirs, see walks.doorways().
         """
         frame, grid, near, features = land["frame"], land["grid"], land["near"], land["features"]
         replaced = lambda f: any(_safely(m.replaces, f) for m in land["famous"])
-        laid = walks.plan(features, near, grid, land["wet"], walks.settled(land["cover"], grid), replaced, HALF, ground.open_green(land["reflect"], land["canopy"]), not ground.rice_grows(land["frame"].lat, land["frame"].lon))
+        rooms = [r - grid.origin for r in rooms if (np.abs(r - grid.origin).min(0) < HALF).all()]
+        laid = walks.plan(features, near, grid, land["wet"], walks.settled(land["cover"], grid), replaced, HALF, ground.open_green(land["reflect"], land["canopy"]), not ground.rice_grows(land["frame"].lat, land["frame"].lon), land["reflect"],
+                          doors[(np.abs(doors[:, :2] - grid.origin) < HALF + 30).all(1)] - (*grid.origin, 0, 0, 0, 0), rooms=rooms)
         share, reflect, mapped, others, urban = self.look(land, colours["usual"], laid.done)
         table = colours["table"]
         below = ground.under_trees(table)
@@ -213,6 +216,7 @@ class Builder:
         lines = roads.lines(features, HALF)
         strips = roads.build(lines, near, grid, HALF, land["wet"], urban)
         if strips:
+            strips["vertex"] = walks.lift(strips["vertex"], strips["index"], near, grid)
             sections |= {f"road.{k}": v for k, v in strips.items()}
         sheets, ramps = walks.build(laid, near, grid, land["wet"])
         if sheets:
@@ -245,7 +249,7 @@ class Builder:
         crowd = town.build(others, near, grid, features, HALF)
         far = [*([crowd["far"]] if crowd else []), *([_large(houses, near, grid)] if houses else [])]
         if far:
-            sections |= _boxes(np.concatenate(far), move)
+            sections |= skyline.instances(np.concatenate(far), HALF, 512.0, move)
         if crowd:
             for (c, r), part in crowd["parts"].items():
                 sections |= {f"town.{c}_{r}.{k}": v for k, v in part.items()}
@@ -255,16 +259,17 @@ class Builder:
 
         walled = solid | land["wet"] | buildings.mask(houses, grid, 1.0) | town.outlines_mask(others, grid, 0)
         seed, kerb = (column + 64) * 1000 + row + 64, town.streets(features, grid)[0]
-        furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed)]
+        furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed, features), street.lanterns(features, lines, near, grid, HALF, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed), street.stops(features, lines, near, grid, HALF, seed)]
+        furniture = [street.off_paths(f, walks.footways(laid), near, kerb, grid) for f in furniture]
         sections |= {f"street.{kind}": np.concatenate([f[kind] for f in furniture if kind in f]).astype("<f4") for kind in sorted({k for f in furniture for k in f})}
         if sheets or strips or houses or others:
-            sections["borders"] = _packed(walks.borders(laid, features + others, HALF), 85)
+            sections["borders"] = _packed(walks.borders(laid, features + others, HALF, rooms), 85)
         size = files.write(folder / "squares" / f"{name}.land", sections, about)
 
         built_up = solid | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
         chosen = [t | {"x": t["x"] + p["x"] - move[0], "y": t["y"] + p["y"] - move[1]} for p in land["places"] for t in p["trees"]]
         chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
-        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up)
+        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up, walks.footways(laid))
         inside = (np.abs(trees["x"]) < HALF - 0.01) & (np.abs(trees["y"]) < HALF - 0.01)
         trees = {k: v[inside] for k, v in trees.items()}
         listing = planting.write(folder / "squares" / f"{name}.wood", planting.tiles(trees, HALF, seed))
@@ -368,27 +373,6 @@ def _large(houses: list, height: np.ndarray, grid) -> np.ndarray:
         tone = 0.24 + 0.2 * (house.seed % 97) / 97
         rows.append([*ring.mean(0), la * 0.48, lb * 0.48, *(a / la), ground_at + house.low - (0.5 if house.low < 1 else 0), ground_at + (house.high or 9.0), tone, tone * 0.95, tone * 0.87, 0.23, 0.22, 0.21])
     return np.array(rows, np.float32).reshape(-1, 14)
-
-
-def _boxes(far: np.ndarray, move: np.ndarray, cell: float = 512.0) -> dict[str, np.ndarray]:
-    """Buildings for the distance as instances of a unit box: a 3 x 4 matrix in game axes, colour of the walls, colour of the roof packed in alpha.
-
-    Sorted by the same cells as the detailed buildings and then from tall to low, so the game can leave out the low ones far away.
-    """
-    count = int(SIDE / cell)
-    column, row = (np.clip(np.floor((v + HALF) / cell).astype(int), 0, count - 1) for v in (far[:, 0], -far[:, 1]))
-    code = row * count + column
-    far = far[np.lexsort((far[:, 6] - far[:, 7], code))]
-    starts = np.concatenate([[0], np.cumsum(np.bincount(code, minlength=count * count))]).astype("<i4")
-    x, y, hx, hy, dx, dy, foot, top = far[:, :8].T
-    tall = top - foot
-    zero = np.zeros(len(far), np.float32)
-    # Columns: along (x), up (y), across (z). North is -z in the game.
-    rows = [2 * hx * dx, zero, 2 * hy * dy, x + move[0], zero, tall, zero, foot, -2 * hx * dy, zero, 2 * hy * dx, -(y + move[1])]
-    wall, roof = far[:, 8:11], far[:, 11:14]
-    code = np.clip(np.round(np.sqrt(np.clip(roof, 0, 1)) * 15), 0, 15)
-    packed = (code[:, 0] * 256 + code[:, 1] * 16 + code[:, 2]) / 4095.0
-    return {"far": np.column_stack([*rows, wall, packed]).astype("<f4"), "far.starts": starts}
 
 
 def _solid(triangles: np.ndarray, cell: float = 64.0) -> dict[str, np.ndarray]:

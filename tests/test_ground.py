@@ -250,3 +250,11 @@ def test_trees_beside_a_road_do_not_stand_in_the_tar():
     plain, green = (ground.weights(np.zeros((n, n), np.float32), GRID, np.full((n, n), lc.GRASS, np.uint8), flat((0.04, 0.09, 0.03, 0.45)), items) for items in ([way], [way, row]))
     r, c = (int(round(float(v))) for v in GRID.index(0.0, 4.0))
     assert plain[INDEX["asphalt"], r, c] > 0.4 and green[INDEX["asphalt"], r, c] < 0.15 and np.allclose(green.sum(0), 1, atol=1e-5)
+
+
+def test_the_paint_below_a_floor_of_a_landmark_stays_inside_it():
+    floor = lambda x0, y0, x1, y1: {"kind": "highway", "type": "pedestrian", "shape": "area", "points": [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], "tags": {"highway": "pedestrian", ground.OWN: "x"}}
+    marks = ground._draw([floor(-40, -40, 40, 40), floor(60, 60, 63, 120)], GRID)  # the second is too narrow to be painted
+    x, y = np.meshgrid(GRID.x(), GRID.y())
+    outside = np.maximum(np.abs(x), np.abs(y)) > 41
+    assert marks["floor"][outside].max() < 0.1 and marks["floor"][np.maximum(np.abs(x), np.abs(y)) < 34].min() > 0.95

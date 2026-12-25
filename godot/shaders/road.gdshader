@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 // Asphalt with lane markings, and railway tracks. UV: metres across from the middle, metres along.
-// CUSTOM0: width, metres to the next junction, style (see roads.py), whether pedestrians cross here.
+// CUSTOM0: width, metres to the next junction, style (see roads.py), whether pedestrians cross here (on a median: whether plants grow there).
 
 #include "shade.gdshaderinc"
 
@@ -65,8 +65,8 @@ float symbol(int which, vec2 at, vec2 size) {
 
 void fragment() {
 	float x = UV.x, y = UV.y, side = width * 0.5;
-	if (style == 0 && abs(x) > side - 0.32 * texture(wear, world.xz / 5.3).g) {
-		discard;  // lanes without a kerb crumble at the edge
+	if (style == 0 && abs(x) > side - 0.02 - 0.05 * noise(world.xz / 0.35) - 0.03 * noise(world.xz / 0.09)) {
+		discard;  // lanes without a kerb fray by a few centimetres
 	}
 	vec2 grain = vec2(fwidth(x), fwidth(y)) * 0.7 + 0.004;
 	vec4 bump = texture(normal_rough, world.xz / 2.6);
@@ -98,12 +98,24 @@ void fragment() {
 		ALBEDO = colour;
 		ROUGHNESS = bump.a;
 		SPECULAR = 0.3;
+	} else if (style == 7) {
+		// Between two carriageways: kerb stones around a bed of low plants, or a wall of concrete where cars are fast.
+		float stone = crossed > 0.5 ? smoothstep(side - 0.16 - grain.x, side - 0.16 + grain.x, abs(x)) : 1.0;
+		vec3 concrete = vec3(0.27, 0.265, 0.25) * (0.75 + 0.35 * noise(world.xz * 1.7)) * (0.7 + 0.3 * step(0.012, abs(fract(y) - 0.5)));
+		concrete *= 0.75 + 0.25 * smoothstep(0.0, 0.5, noise(vec2(y * 2.0, world.y * 0.6)));  // rain leaves dark runs
+		vec4 leaf = texture(stones, world.xz / 0.55 + 0.3 * noise(world.xz * 3.0));
+		float clump = noise(world.xz * 2.3) * 0.6 + noise(world.xz * 7.0) * 0.4;
+		vec3 plants = mix(vec3(0.030, 0.045, 0.014), vec3(0.095, 0.130, 0.040), clump) * leaf.rgb / 0.30;
+		plants = mix(plants, vec3(0.10, 0.075, 0.050) * leaf.rgb / 0.30, smoothstep(0.62, 0.75, noise(world.xz / 1.9 + 4.0)));
+		ALBEDO = mix(plants, concrete, stone);
+		ROUGHNESS = 0.9;
+		SPECULAR = 0.3;
 	} else {
 		vec4 close = texture(wear, world.xz / 5.3), middle = texture(wear, world.zx / 17.0), wide = texture(wear, world.xz / 61.0);
 		float near = smoothstep(0.03, 0.008, grain.x);
 		float block = hash(floor(vec2(y / 130.0, width * 7.0)) + 5.0);  // the city renews one stretch after the other
 		float old = clamp(0.35 + 0.8 * block + 0.5 * (wide.g - 0.5), 0.1, 1.0);
-		colour *= mix(vec3(0.052, 0.053, 0.056), vec3(0.128, 0.126, 0.122), old) * (0.80 + 0.40 * mix(middle.g, close.g, 0.35));
+		colour *= mix(vec3(0.056, 0.057, 0.060), vec3(0.094, 0.092, 0.089), old) * (0.86 + 0.28 * mix(middle.g, close.g, 0.35));
 		rough = mix(rough, 0.95, old * 0.5);
 		// Tyres polish two tracks per lane, oil drips between them.
 		float lanes = style == 2 ? max(1.0, round((side - 0.6) / 3.2)) : style == 3 ? max(1.0, round((width - 0.9) / 3.3)) : 1.0;
@@ -118,15 +130,25 @@ void fragment() {
 		vec2 half_size = vec2(0.45 + 0.9 * fract(luck * 71.0), 0.7 + 4.2 * fract(luck * 13.0) * fract(luck * 13.0));
 		vec2 from_middle = abs((field - plot - 0.5) * vec2(2.9, 11.0)) - half_size + (close.b - 0.5) * 0.03;
 		float beyond = max(from_middle.x, from_middle.y);
-		float filled = smoothstep(grain.y, -grain.y, beyond) * step(luck, 0.24);
-		colour *= mix(1.0, mix(0.55, 1.35, step(0.45, fract(luck * 29.0))) * mix(1.0, 0.85 + 0.3 * close.b, near), filled);
-		float seal = band(beyond, 0.0, 0.035, grain.y) * step(luck, 0.24) * 0.75;
-		// Cracks, and the tar that was poured into some of them.
-		float crack = texture(wear, world.xz / 9.7).r * smoothstep(0.35, 0.75, old) * (1.0 - filled) + middle.r * smoothstep(0.55, 0.85, old) * (1.0 - filled);
-		float tar = max(seal, texture(wear, world.zx / 26.0).a * step(0.45, fract(block * 17.0)));
+		float filled = smoothstep(grain.y, -grain.y, beyond) * step(luck, 0.09);
+		colour *= mix(1.0, mix(0.68, 1.10, step(0.6, fract(luck * 29.0))) * mix(1.0, 0.85 + 0.3 * close.b, near), filled);
+		float seal = band(beyond, 0.0, 0.035, grain.y) * step(luck, 0.09) * 0.75;
+		// The base has given way in a few places only, there the surface is crazed. Elsewhere a long crack comes every forty metres or so.
+		float weak = smoothstep(0.70, 0.80, noise(world.xz / 38.0 + 7.0)) * smoothstep(0.25, 0.5, old);
+		float crack = texture(wear, world.xz / 9.7).r * weak * (1.0 - filled);
+		float part = floor(y / 40.0), fate = hash(vec2(part, floor(width * 23.0) + 11.0)), in_part = fract(y / 40.0) * 40.0;
+		float bend = 0.7 * noise(world.xz / 2.3) + 0.16 * noise(world.xz / 0.4) + 0.04 * noise(world.xz / 0.07), thin = 0.004 + 0.006 * noise(world.xz / 1.1);
+		float lengthwise = band(x, (fract(fate * 7.0) - 0.5) * width * 0.7 + bend - 0.45, thin, grain.x) * smoothstep(0.0, 1.0, in_part - 30.0 * fract(fate * 13.0)) * smoothstep(0.0, 2.0, 30.0 * fract(fate * 13.0) + 4.0 + 12.0 * fate - in_part);
+		float across = band(in_part, 4.0 + 32.0 * fract(fate * 5.0) + bend, thin, grain.y);
+		crack = max(crack, 0.85 * max(lengthwise * step(fate, 0.55), across * step(0.35, fate)) * (1.0 - filled));
+		float tar = max(seal, texture(wear, world.zx / 26.0).a * step(0.75, fract(block * 17.0)) * smoothstep(0.45, 0.6, wide.b));
 		colour *= 1.0 - 0.62 * clamp(crack, 0.0, 1.0);
 		colour = mix(colour, vec3(0.022, 0.022, 0.024), tar * 0.85);
 		rough = mix(rough, 0.45, tar);
+		if (style == 0) {  // earth and dry leaves gather where no wheel rolls
+			float dust = smoothstep(0.55, 0.0, side - abs(x)) * smoothstep(0.30, 0.75, 0.6 * close.b + 0.4 * noise(world.xz / 1.6));
+			colour = mix(colour, vec3(0.105, 0.082, 0.056), 0.65 * dust);
+		}
 
 		// ---- paint
 		float white = 0.0, yellow = 0.0, red = 0.0;
@@ -186,10 +208,12 @@ void fragment() {
 		float used = 0.25 + 0.75 * fract(block * 53.0);
 		float left_over = smoothstep(used * 0.62 - 0.10, used * 0.62 + 0.10, 0.62 * close.b + 0.38 * middle.g + 0.10 - 0.16 * tracks - 0.5 * crack);
 		left_over = mix(1.0 - 0.45 * used, left_over, near);
+		// Nobody drives on the lines at the edge, but dirt and leaves lie on them.
+		left_over *= 1.0 - max(red, yellow) * smoothstep(1.2, 0.4, side - abs(x)) * (0.25 + 0.55 * smoothstep(0.35, 0.75, noise(world.xz / 1.9)));
 		vec3 dull = vec3(0.92, 0.90, 0.85) * (0.82 + 0.25 * close.g);
 		colour = mix(colour, vec3(0.56) * dull, white * left_over);
 		colour = mix(colour, vec3(0.50, 0.29, 0.035) * dull, yellow * left_over);
-		colour = mix(colour, vec3(0.30, 0.035, 0.025) * dull, red * left_over);
+		colour = mix(colour, vec3(0.27, 0.050, 0.037) * dull, red * left_over);
 		float painted = max(max(white, yellow), red) * left_over;
 		rough = mix(rough, 0.55, painted);
 
@@ -229,6 +253,10 @@ void fragment() {
 	}
 	vec3 up = normalize(vec3(tilt.x * 0.5, 1.0, tilt.z * 0.5));
 	NORMAL = normalize((VIEW_MATRIX * vec4(up, 0.0)).xyz);
+	if (style == 7) {  // the only thing in the road with walls
+		vec3 face = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
+		NORMAL = normalize(face * -sign(dot(face, VERTEX)) + NORMAL * 0.3);
+	}
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, vec3(0.0));
 	AO = sky_seen;
 	SPECULAR *= sky_seen;

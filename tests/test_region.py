@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import shapely
 
-from worldgen.compose import roads, street, town, water
+from worldgen.compose import roads, skyline, street, town, water
 from worldgen.geo import Grid, LocalFrame
 from worldgen.region import CELLS, SIDE, SPACING, Region, files
 from worldgen.region import square as squares
@@ -128,6 +128,14 @@ class TestRoads:
         items = [way([[0, 0], [100, 0]], "footway"), way([[0, 9], [100, 9]], "primary", tunnel="yes"), way([[0, 30], [100, 30]], "primary", bridge="yes"), way([[0, 50], [90, 50]], surface="gravel")]
         assert roads.build(roads.lines(items, 400), slope(), GRID, 400) is None
 
+    def test_an_island_divides_two_carriageways(self):
+        ways = [way([[-150, y], [150, y]][::turn], "secondary", oneway="yes", lanes="3") for y, turn in ((0, -1), (-12.5, 1))]
+        strips = roads.build(roads.lines(ways, 200), slope(), GRID, 200, urban=np.ones((GRID.size, GRID.size)))
+        island = strips["look"][:, 2] == roads.MEDIAN
+        assert island.any() and np.ptp(strips["vertex"][island, 2]) == pytest.approx(1.0, abs=0.05)  # it fills the metre between both, built once
+        paved = strips["look"][:, 2] == roads.SIDEWALK
+        assert paved.any() and not ((-strips["vertex"][paved, 2] > -12) & (-strips["vertex"][paved, 2] < 0)).any()  # nobody walks there
+
 
 class TestStreet:
     items = [way([[-300, 0], [0, 0], [300, 0]], "secondary", width="12"), way([[0, -300], [0, 0], [0, 300]], "primary", width="14"), way([[-300, 120], [300, 120]], "residential", width="7")]
@@ -210,13 +218,17 @@ class TestFiles:
         far = np.zeros((40, 14), np.float32)
         rng = np.random.default_rng(1)
         far[:, 0], far[:, 1], far[:, 2:4], far[:, 4], far[:, 7] = rng.uniform(-900, 900, 40), rng.uniform(-900, 900, 40), 5, 1, rng.uniform(3, 90, 40)
-        made = squares._boxes(far, np.array([4096.0, 0.0]))
+        made = skyline.instances(far, SIDE / 2, 512.0, (4096.0, 0.0))
         starts, rows = made["far.starts"], made["far"]
         assert starts[-1] == 40 and rows.shape == (40, 16)
         for cell in range(16):
             part = rows[starts[cell]:starts[cell + 1]]
             assert (np.diff(part[:, 5]) <= 0).all()
             assert (np.floor((part[:, 3] - 4096 + SIDE / 2) / 512) == cell % 4).all() and (np.floor((part[:, 11] + SIDE / 2) / 512) == cell // 4).all()
+
+    def test_only_houses_outside_the_square_stand_in_the_distance(self):
+        rows = skyline.boxes([house(100, 100, 20, 20), house(300, 40, 40, 10, 21.0), house(300, 90, 5, 5)], slope(), GRID, 256.0)
+        assert len(rows) == 1 and np.allclose(rows[0][:2], (320, 45)) and np.allclose(sorted(rows[0][2:4]), (5, 20)) and np.isclose(rows[0][7] - rows[0][6], 24)
 
     def test_walls_are_found_by_their_cell(self):
         rng = np.random.default_rng(2)

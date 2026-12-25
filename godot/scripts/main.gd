@@ -77,6 +77,7 @@ func travel(scene: String, place := "") -> bool:
 	world.follow(Vector3(spawn.x, 0, -spawn.y), true)
 	player.world = world
 	daylight.shade.ground = world.ground
+	daylight.town = 0.7 if world is RegionWorld else clampf(sqrt(package.houses() / 8000.0), 0.0, 1.0)
 	daylight.arrive(package.info.lat)
 	player.place(spawn.x, -spawn.y, spawn.heading)
 	world.follow(player.position, true)

@@ -8,6 +8,7 @@ render_mode cull_disabled;
 global uniform vec3 viewer;
 global uniform vec3 sunward;
 global uniform vec3 open_light;  // of sun and sky on open ground
+global uniform vec3 skylight;
 uniform sampler2D trees : filter_nearest, repeat_disable;  // three pixels per tree, see planting.py
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray shapes : filter_linear_mipmap, repeat_disable;
@@ -15,7 +16,7 @@ uniform vec3 frames[64];  // per look: side of the picture and height of its mid
 uniform vec3 corner;  // of the tile, y is its lowest tree
 uniform float from = 120.0;
 uniform float until = 3000.0;
-uniform float casts = 70.0;  // from here it throws the shadow, also that of the grown trees up to `from`
+uniform float casts = 45.0;  // from here it throws the shadow, also that of the grown trees up to `from`
 uniform float soft = 7.0;
 
 const float SIDES = 8.0;
@@ -80,9 +81,12 @@ void vertex() {
 		// Trees within a wood are shaded by their neighbours anyway, so far off only its edge and single trees throw shadows.
 		bool idle = IN_SHADOW_PASS && away > 260.0 && crowd > 0.75;
 		if (max(gone.x, gone.y) < 0.999 && !idle) {
-			float wide = 0.86 + 0.28 * float((c.x * 37u) % 256u) / 255.0;
+			float wide = (0.86 + 0.28 * float((c.x * 37u) % 256u) / 255.0) * (1.0 + 0.14 * crowd);
 			VERTEX = middle + (right * at.x * wide - up * at.y) * frame.x * scale;
 			rise = VERTEX.y - foot.y;
+			if (IN_SHADOW_PASS) {  // Behind a grown tree and not through its middle. Moved along the rays, the shadow on the ground stays where it is.
+				VERTEX -= sunward * min(crown * 0.7, 3.0);
+			}
 		}
 		float hue = float(c.y) / 255.0 - 0.5;
 		tint = vec3(1.0 + hue * 0.75, 1.0 + hue * 0.15, 1.0 - hue * 0.6) * exp2((float(c.z) / 255.0 - 0.5) * 1.3);
@@ -107,7 +111,7 @@ void fragment() {
 	// Leaves at the rim are smaller than a pixel. A dice for each spot decides whether one is there, as in plant.gdshader.
 	float dice = hash(floor(uv * size / exp2(floor(level))) + look);
 	float height = rise / max(tall, 0.5);
-	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(0.0, 1.5, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
+	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	float shade = clamp(shape.a / max(seen.a, 0.05), 0.0, 1.0);
 	// Between the crowns of a wood it is dark. Where no shadows reach any more, neighbours stand in the way of a low sun as well.
@@ -115,12 +119,15 @@ void fragment() {
 	float lit = 0.92 - 0.42 * sunward.y / max(length(sunward.xz), 0.1);
 	lit = mix(1.0, 0.15 + 0.85 * smoothstep(lit - 0.15, lit + 0.2, height), crowd * smoothstep(400.0, 650.0, off));
 	vec3 colour = seen.rgb / max(seen.a, 0.05) * tint;
+	colour *= mix(0.62 + 0.76 * dice, 1.0, smoothstep(0.5, 3.0, level));  // the picture only knows the mean of leaves in the light and in the shade
+	// Seen from afar a crown is a heap of bright boughs with dark gaps between them, and the sun does not reach into those either.
+	colour *= mix(0.45, 1.4, smoothstep(0.25, 0.95, shade));
 	ALBEDO = colour * lit;
 	vec3 n = turned * normalize(shape.rgb / max(seen.a, 0.05) * 2.0 - 1.0);
 	AO = min(shade, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * n));
-	AO_LIGHT_AFFECT = 0.25;
-	EMISSION = colour * open_light * vec3(0.075, 0.095, 0.04) * mix(1.0, 0.45, crowd);
-	BACKLIGHT = vec3(0.95, 1.2, 0.42) * 0.55;
+	AO_LIGHT_AFFECT = 0.85;
+	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55;
+	EMISSION = colour * (open_light * vec3(0.055, 0.070, 0.030) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.25 * AO;
 	n = mat3(VIEW_MATRIX) * n;

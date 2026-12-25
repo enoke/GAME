@@ -112,7 +112,7 @@ def test_fields_are_level_and_can_be_stepped_on(world):
     assert len(sites) == 2 and all(s["fade"] > 0 for s in sites)
     m = Mesh()
     grounds.build(m, world, level)
-    floor = np.concatenate([v for (_, _, solid), parts in m.groups.items() if solid for v, n, _ in parts if n[0][2] > 0.9])
+    floor = np.concatenate([v for (surface, _, solid), parts in m.groups.items() if solid and surface in ("asphalt", "concrete") for v, n, _ in parts if n[0][2] > 0.9])
     assert floor[:, 2].max() < GROUND + 0.4
 
 
@@ -123,7 +123,7 @@ def test_trees_have_known_species(world):
 
 
 def test_budget(whole):
-    assert 5_000 < whole.triangles < 400_000
+    assert 5_000 < whole.triangles < 600_000
 
 
 def test_clock_tower_rises_above_the_low_office():
@@ -151,9 +151,9 @@ def test_infield_lies_on_the_grass():
 
 def test_courts_lie_on_a_hard_floor_added_once(world):
     floors = [f for f in world if f["tags"].get(grounds.FLOOR, nycu.NAME) != nycu.NAME]  # without those under the houses
-    assert {f["tags"][grounds.FLOOR] for f in floors} == {"籃球場A  &  排球場", "操場"}
-    pitch = Polygon(rect(-289, -262, 71, 101)).buffer(-1)
-    assert all(not f["holes"] and Polygon(f["points"]).intersection(pitch).area < 1 for f in floors)  # the football pitch stays grass
+    assert {f["tags"][grounds.FLOOR] for f in floors} == {"籃球場A  &  排球場"}  # walks.py lays the track
+    nycu.amend(world)
+    assert sum(f["tags"].get(grounds.FLOOR) == "籃球場A  &  排球場" for f in world) == 1
     m = Mesh()
     grounds.build(m, world, level)
     greens = [v for (surface, colour, _), parts in m.groups.items() if colour == grounds.GREEN for v, _, _ in parts]

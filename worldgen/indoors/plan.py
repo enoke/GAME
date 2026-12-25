@@ -261,8 +261,12 @@ def _route(first, rest, shape, width: float) -> LineString | None:
     xs, ys = np.arange(x0 + step / 2, x1, step), np.arange(y0 + step / 2, y1, step)
     gx, gy = np.meshgrid(xs, ys, indexing="ij")
     free = contains_xy(shape.buffer(-width / 2 - 0.02, join_style="mitre"), gx, gy)
-    start, goal = contains_xy(first.buffer(step), gx, gy) & free, contains_xy(rest.buffer(step), gx, gy) & free
-    if not start.any() or not goal.any():
+    ends = []
+    for corridor in (first, rest):  # from the middle of one to the middle of the other, else they may touch at a corner only
+        inside = [contains_xy(corridor.buffer(by), gx, gy) & free for by in (-0.6, step)]
+        ends.append(next((cells for cells in inside if cells.any()), None))
+    start, goal = ends
+    if start is None or goal is None:
         return None
     ways = ((1, 0), (0, 1), (-1, 0), (0, -1))
     line = [(0.0, int(i), int(j), d, None) for i, j in np.argwhere(start) for d in range(4)]
@@ -561,7 +565,8 @@ def place_shafts(house: House, levels: list[Level], spec: dict, marks: dict[int,
             rest = rest.intersection(lv.shape.buffer(0.03))
         for lv in below:
             rest = rest.difference(union_all([lv.corridor, *lv.halls]))
-        if len(levels) > 1:
+        rest = _solid(rest, 0.1)  # the walls of two storeys differ by a few centimetres, and such slivers would tie all pieces together
+        if level is not levels[0]:  # nothing lies below the lowest storey
             for part in whole(level.corridor, 0.5):
                 while True:
                     mine = [s for s in house.shafts if s.kind == "stairs" and s.shape.distance(part) < 0.1 and s.high >= level.index]
@@ -595,6 +600,9 @@ def place_shafts(house: House, levels: list[Level], spec: dict, marks: dict[int,
                         break
                     house.shafts.append(Shaft("stairs", best[1], low=levels[0].index, high=level.index, **best[2]))
                     taken.append(best[1])
+                    for lv in below:  # before the next stairs stand in the way to its foot
+                        if lv.shape.buffer(0.1).contains(best[1]):
+                            _lead(lv, house.shafts[-1], taken)
                     if mine and _distances(part, [s.shape.centroid.coords[0] for s in house.shafts if s.high >= level.index and s.shape.distance(part) < 0.1])[1].max() > away.max() - 2:
                         break
     for shaft in house.shafts:  # a stair begins on the lowest storey that has a floor under it
@@ -706,7 +714,25 @@ def _entries(house: House, levels: list[Level]) -> list[tuple]:
 
 
 def _approach(level: Level, place: np.ndarray, inward: np.ndarray, door, spec: dict, small: bool) -> Polygon | None:
-    """The hall behind a door: from the door to the corridor, as wide as the strip of rooms allows."""
+    """The hall behind a door with its way to the corridor, around a corner of the house if need be."""
+    hall = _lobby(level, place, inward, door, spec, small)
+    behind = next((q for q in level.halls if q.distance(Point(place + inward * 0.6)) < 0.05), None)
+    if level.corridor.is_empty or behind is not None and _straight(behind, level.corridor, 1.6) or behind is None and (hall is None or hall.is_empty):
+        return hall
+    if behind is None:
+        hall = min(whole(hall), key=lambda p: p.distance(Point(place)))
+        if hall.buffer(0.02).intersection(level.corridor).area > 0.05:
+            return hall
+    for wide in (2.2, 1.7, 1.4):
+        way = _route(behind or hall, level.corridor, level.shape if behind is None else level.shape.union(behind.buffer(0.02)), wide)
+        if way is not None:
+            band = way.buffer(wide / 2, cap_style="square", join_style="mitre").intersection(level.shape)
+            return band if behind is not None else hall.union(band)
+    return hall
+
+
+def _lobby(level: Level, place: np.ndarray, inward: np.ndarray, door, spec: dict, small: bool) -> Polygon | None:
+    """From the door straight to the corridor, as wide as the strip of rooms allows."""
     wide = max(door.width + 0.6, 1.8 if small else spec.get("lobby", 6.0))
     side = np.array([-inward[1], inward[0]])
     cell = lambda half, reach: Polygon([place + side * half, place - side * half, place - side * half + inward * reach, place + side * half + inward * reach])
@@ -772,7 +798,7 @@ def _divide(house: House) -> None:
         if not level.corridor.is_empty:
             level.corridor = _join(level.corridor, free, spec["corridor"])
             for _, place, door, inward in own:
-                bare = Level(level.index, level.z, level.high, free, corridor=level.corridor)
+                bare = Level(level.index, level.z, level.high, free, corridor=level.corridor, halls=level.halls)
                 lobby = _approach(bare, place, inward, door, spec, small)
                 if lobby is not None:
                     level.corridor = _solid(union_all([level.corridor, lobby.buffer(0.01, join_style="mitre")]).intersection(free), 0.3)
@@ -849,6 +875,7 @@ def _to_roof(house: House, spec: dict) -> None:
 
 def _widen(corridor, free) -> Polygon:
     """Take in the leftovers beside a corridor that are too narrow for a room."""
+    corridor = union_all(whole(corridor))  # where shapes only touch a line stays behind, and that has no edge
     gap = free.difference(corridor)
     narrow = gap.difference(gap.buffer(-0.95, join_style="mitre").buffer(0.97, join_style="mitre"))
     for part in whole(narrow, 0.4):
@@ -1019,7 +1046,7 @@ def _doors(house: House, level: Level, spec: dict, entries: list) -> None:
                 u = (b - a) / long
                 wide = {"double": DOUBLE, "wide": 2.4}.get(programme.ROOMS[room.kind].get("door"), LEAF) if room.group == "hall" else LEAF
                 wide = wide if wide + 0.35 < long else LEAF
-                ways.append(Way(a + u * _clear(a, u, long, wide, taken), u, wide, DOOR_HIGH, (j, i), "leaf" if wide == LEAF else "double"))
+                ways.append(Way(a + u * _clear(a, u, long, wide, taken, room.shape), u, wide, DOOR_HIGH, (j, i), "leaf" if wide == LEAF else "double"))
                 taken.append(ways[-1].place)
                 fresh.append(i)
         if not fresh:
@@ -1031,14 +1058,14 @@ def _doors(house: House, level: Level, spec: dict, entries: list) -> None:
     level.ways = [Way(w.place, w.along, w.width, w.high, (order[w.rooms[0]], order[w.rooms[1]]), w.style) for w in ways if w.rooms[0] in order and w.rooms[1] in order]
 
 
-def _clear(a, u, long: float, width: float, taken: list, first: float | None = None) -> float:
-    """A place for a door along a wall where no other door is near."""
+def _clear(a, u, long: float, width: float, taken: list, room: Polygon, first: float | None = None) -> float:
+    """A place for a door along a wall where no other door is near, and not in a corner of the room that comes to a point."""
     options = [first] if first is not None else []
     options += [long / 2, width / 2 + 0.3, long - width / 2 - 0.3, long / 3, 2 * long / 3]
-    for s in options:
-        if width / 2 + 0.1 <= s <= long - width / 2 - 0.1 and all(np.hypot(*(a + u * s - t)) > width + 0.25 for t in taken):
-            return s
-    return long / 2
+    n, inner = np.array([-u[1], u[0]]), room.buffer(0.05)
+    deep = lambda s: inner.contains(LineString([a + u * s + n * 0.1, a + u * s + n]).buffer(0.4, cap_style="flat"))
+    fits = [s for s in (*options, *np.arange(width / 2 + 0.1, long - width / 2 - 0.1, 0.4)) if width / 2 + 0.1 <= s <= long - width / 2 - 0.1 and all(np.hypot(*(a + u * s - t)) > width + 0.25 for t in taken)]
+    return next((s for s in fits if deep(s)), fits[0] if fits else long / 2)
 
 
 def _openings(room: Room, i: int, hall: Room, h: int, spec: dict, level: Level, taken: list) -> list[Way]:
@@ -1068,7 +1095,7 @@ def _openings(room: Room, i: int, hall: Room, h: int, spec: dict, level: Level, 
     info = programme.ROOMS[room.kind]
     style = info.get("door", "leaf")
     wide = {"leaf": LEAF, "double": DOUBLE, "open": min(long - 0.6, 2.8), "wide": min(long - 0.6, 2.4)}[style]
-    if wide + 0.3 > long:
+    if wide + 0.3 > long or wide < LEAF:
         style, wide = "leaf", LEAF
     high = min(level.high - 0.75, 2.4) if style in ("open", "wide") else DOOR_HIGH
     if room.group == "toilet" and long > 5:
@@ -1080,7 +1107,7 @@ def _openings(room: Room, i: int, hall: Room, h: int, spec: dict, level: Level, 
     else:
         spots = [long / 2 if style != "leaf" else wide / 2 + 0.35 if i % 2 else long - wide / 2 - 0.35]
     for s in spots:
-        s = _clear(a, u, long, wide, taken, s)
+        s = _clear(a, u, long, wide, taken, room.shape, s)
         p = a + u * s
         result.append(Way(p, u, wide, high, (h, i), "leaf" if style == "leaf" else "open" if style == "open" else "double"))
         taken.append(p)

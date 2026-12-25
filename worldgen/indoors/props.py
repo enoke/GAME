@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .pieces import ANY, BEECH, BLUE, DARK, GREEN, GREY, OAK, ORANGE, PLY, RED, STEEL, WALNUT, WHITE, YELLOW, _slab, piece
+from .pieces import ANY, BEECH, BLUE, DARK, GREEN, GREY, OAK, ORANGE, PLY, RED, STEEL, WALNUT, WHITE, YELLOW, piece
 
 BRASS, PALE, GLASS = (0.44, 0.27, 0.07), (0.66, 0.66, 0.64), (0.30, 0.36, 0.36)
 

@@ -152,3 +152,12 @@ def test_every_kind_of_house_gets_rooms(tmp_path):
         h = house(HALL if KINDS[kind].get("mode") else BLOCK, 2, kind)
         entry = store.build(h, tmp_path / "kind.land")
         assert entry["rooms"] >= 1 and not [r for r in entry["lost"] if "no " in r], (kind, entry["lost"])
+
+
+def test_pieces_have_normals():
+    """One corner without a direction gives a pixel that is no number, and the camera then makes the whole picture white."""
+    from worldgen.indoors import furnish, pieces
+    assert furnish  # its import fills the list
+    for name, piece in pieces.PIECES.items():
+        for part in piece.parts:
+            assert np.allclose(np.linalg.norm(part[1], axis=-1), 1.0, atol=0.02), name

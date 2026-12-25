@@ -11,6 +11,7 @@ uniform int _region_map[1024];
 uniform highp sampler2DArray _height_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _control_maps : filter_nearest, repeat_disable;
 uniform highp sampler2DArray _color_maps : source_color, filter_nearest, repeat_disable;
+uniform float bamboo_from = 1e9;  // metres above the sea where dwarf bamboo takes the place of grass
 uniform vec4 grows[16];  // per material: height in metres, share of the places taken, leaf litter or ferns, stones
 uniform vec4 paint[16];  // per material: colour of the ground
 uniform vec4 growth[16];  // per material: colour of the grass on it
@@ -49,6 +50,10 @@ vec4 land_surface(vec2 spot) {
 	return vec4(up, min(min(a, b), min(c, d)) < -9e4 ? -1e5 : level);
 }
 
+bool land_mown(int material) {
+	return material < 16 && grows[material].y > 0.99 && grows[material].x < 0.10;
+}
+
 // The material at a place where something can grow, else -1. Where two meet, chance decides by their shares.
 int land_material(vec2 spot, float chance) {
 	vec2 border = land_border(spot);
@@ -61,12 +66,42 @@ int land_material(vec2 spot, float chance) {
 	}
 	uint code = floatBitsToUint(texelFetch(_control_maps, at, 0).r);
 	float blend = float(code >> 14u & 0xFFu) / 255.0;
-	return int(chance < blend ? code >> 22u & 0x1Fu : code >> 27u & 0x1Fu);
+	uint base = code >> 27u & 0x1Fu, other = code >> 22u & 0x1Fu;
+	// The mower also cuts what is wild between the grass of a lawn.
+	return int(chance < blend && !(land_mown(int(base)) && grows[other].x > 0.10) ? other : base);
+}
+
+// Whether dwarf bamboo grows here instead of grass. Its edges wind with patchy, 0 to 1.
+bool land_cane(vec2 spot, int material, float patchy) {
+	float kept = grows[material].x;
+	float above = land_height(round(spot / _vertex_spacing)) - bamboo_from - 300.0 * (patchy - 0.5);
+	return bamboo_from < 1e5 && kept > 0.12 && kept < 0.5 && above > 0.0 && above < 1200.0;  // up to the last trees
+}
+
+// How high it stands, in metres.
+float land_cane_height(vec2 spot) {
+	return 0.30 + 0.40 * noise(spot / 13.0);
+}
+
+// The share of places with grass. A meadow is only thicker here and there; where little grows, it grows together and leaves bare soil between.
+float land_crowd(vec2 spot, float usual, float patchy) {
+	return usual * (usual < 0.3 ? 4.5 * smoothstep(0.54, 0.68, noise(spot / 1.9 + 17.0) * 0.55 + noise(spot / 0.6) * 0.20 + patchy * 0.25) : 0.55 + 0.9 * patchy);
 }
 
 // The strongest material alone, for plants too tall to stand wherever a little of their ground is mixed into a lawn.
 int land_wild(vec2 spot) {
 	return land_material(spot, 1.0);
+}
+
+// Whether someone mows a lawn close by. Gardeners leave no thickets there.
+bool land_tended(vec2 spot) {
+	for (int i = 0; i < 4; i++) {
+		ivec3 at = land_cell(round((spot + (vec2(ivec2(i & 1, i >> 1)) - 0.5) * 14.0) / _vertex_spacing));
+		if (at.z >= 0 && land_mown(int(floatBitsToUint(texelFetch(_control_maps, at, 0).r) >> 27u))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // Beside paths, roads and walls feet and gardeners keep the tall plants down. 0 at the edge, 1 from two metres on.
@@ -95,7 +130,16 @@ vec3 land_colour(vec2 spot, int material) {
 vec3 land_growth(vec2 spot, int material, vec3 up) {
 	vec4 patches = textureLod(land_fields, spot / 41.0, 0.0);
 	vec4 wide = textureLod(land_fields, vec2(spot.x * 0.8 - spot.y * 0.6, spot.y * 0.8 + spot.x * 0.6) / 530.0, 0.0);
-	return growth[material].rgb * land_tint(spot).rgb * land_mood(patches, wide, up, 0.0);
+	vec3 mood = land_mood(patches, wide, up, 0.0);
+	if (land_mown(material)) {
+		mood = land_even(mood, textureLod(land_fields, spot / 9.0, 0.0)) * (1.0 + 0.06 * land_swath(spot, patches));
+	}
+	return growth[material].rgb * land_tint(spot).rgb * mood;
+}
+
+// Blades shine one by one. As a whole they are no sheet that mirrors a low sun, least of all when one looks against it.
+float land_shine(vec3 from_eye, vec3 sun) {
+	return smoothstep(0.0, 0.6, sun.y) * (1.0 - 0.92 * smoothstep(-0.1, 0.7, dot(from_eye, sun)));
 }
 
 // Evenly spread places in a patch. The first few are spread as evenly as all of them.

@@ -14,7 +14,7 @@ from scipy import ndimage
 
 SIZE = 2.0  # metres
 FINE = 2  # drawn this much larger
-BLADES = 42000
+BLADES = 52000
 GREENS = np.array([(0.050, 0.092, 0.020), (0.068, 0.112, 0.024), (0.040, 0.078, 0.022), (0.092, 0.128, 0.034)])
 DEAD = np.array([(0.230, 0.175, 0.090), (0.160, 0.112, 0.055), (0.300, 0.240, 0.140), (0.095, 0.066, 0.036)])
 CLOVER = np.array([(0.036, 0.082, 0.022), (0.050, 0.100, 0.026), (0.060, 0.112, 0.036)])
@@ -109,11 +109,11 @@ def draw(side: int = 2048, seed: int = 5, blades: int = BLADES) -> tuple[np.ndar
     todo = []
     for x, y in rng.uniform(0, SIZE, (blades, 2)):
         thick, brown, weedy = pick(lush, x, y), pick(dry, x, y), pick(herbs, x, y)
-        if rng.random() > 0.45 + 0.75 * thick or weedy > 0.90 and rng.random() < 0.75:
+        if rng.random() > 0.86 + 0.25 * thick or weedy > 0.95 and rng.random() < 0.4:
             continue
         broad = pick(kind, x, y) + rng.normal(0, 0.15) > 0.30
-        dead = rng.random() < 0.10 + 0.32 * max(0.0, brown - 0.55) / 0.45
-        long = rng.uniform(0.035, 0.085) * (0.75 + 0.45 * thick) * (1.0 if broad else 0.9)
+        dead = rng.random() < 0.09 + 0.12 * max(0.0, brown - 0.55) / 0.45
+        long = rng.uniform(0.035, 0.085) * (0.9 + 0.2 * thick) * (1.0 if broad else 0.9)
         wide = rng.uniform(0.0045, 0.0078) if broad else rng.uniform(0.0018, 0.0032)
         table = DEAD if dead else GREENS
         colour = (table[rng.integers(4)] * 0.6 + table[rng.integers(4)] * 0.4) * rng.uniform(0.75, 1.25)
@@ -124,7 +124,7 @@ def draw(side: int = 2048, seed: int = 5, blades: int = BLADES) -> tuple[np.ndar
         todo.append((start, _blade, (x, y, rng.uniform(0, math.tau), rng.normal(0, 0.6), rng.uniform(0.008, 0.035), rng.uniform(0.0012, 0.0040), start, 0.001, DEAD[rng.integers(4)] * rng.uniform(0.35, 1.3), 2)))
     for x, y in rng.uniform(0, SIZE, (int(blades * 0.55), 2)):
         weedy = pick(herbs, x, y)
-        if weedy > 0.86 or rng.random() < 0.012:
+        if weedy > 0.95 and rng.random() < 0.6 or rng.random() < 0.05:
             height = rng.uniform(0.012, 0.050)
             if pick(kind, x, y) > 0.5:
                 todo.append((height, _trefoil, (rng, x, y, rng.uniform(0.005, 0.0095), height)))
@@ -154,6 +154,10 @@ def sheets(side: int = 2048) -> list[np.ndarray]:
     # Bare places between the tufts lie as open as these: only what is lower than its neighbours counts as a gap.
     height = height - 0.8 * ndimage.gaussian_filter(height, 0.05 * side / SIZE, mode="wrap")
     low, high = np.percentile(height, [0.5, 99.5])
-    colour = neutral(encode(np.clip(colour * (0.55 + 0.45 * open_[..., None]) * 3, 0, 1)).astype(np.float32) / 255, 0.85)
+    colour = colour * (0.55 + 0.45 * open_[..., None])
+    # Patches larger than a hand would show as the same spots every two metres; ground.gdshader spreads its own.
+    wide = np.stack([ndimage.gaussian_filter(colour[..., k], 0.07 * side / SIZE, mode="wrap") for k in range(3)], 2)
+    colour = colour * (wide.mean((0, 1)) / wide)
+    colour = neutral(encode(np.clip(colour * 3, 0, 1)).astype(np.float32) / 255, 0.6)
     height = np.clip((height - low) / (high - low), 0.02, 1)
     return [np.dstack([colour, (height * 255).astype(np.uint8)]), (np.dstack([normal[..., :2], open_, normal[..., 2].clip(0.4, 1)]) * 255 + 0.5).astype(np.uint8)]

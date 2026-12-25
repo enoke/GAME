@@ -8,7 +8,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from . import kit as K
 from .buildings import ASH, GRID, SHEET, TABLE, WARD, raise_block
-from .north import _curtain, _floor, _half
+from .north import _curtain, _floor, _half, _stepped
 
 RAW = (0.232, 0.248, 0.236)  # concrete with a green tone, still new
 
@@ -47,9 +47,8 @@ def reactor(m: K.Campus, shape: Polygon) -> None:
 def life_science_one(m: K.Campus, shape: Polygon) -> None:
     """生命科學一館, 1986: a white, curved slab."""
     base = _floor(m, shape) + 0.3
-    _, top = K.block(m, shape, 7, 3.5, base=base, simplify=0.1, **dict(GRID, wall=(0.64, 0.635, 0.61), surface="tiles", bay=3.2, pier=0.9, sill=1.1, head=0.6, corner=0.3, units=0.06))
-    K.entrance(m, shape, -398, -70, base, 3.5, 6.0, 3.0, 3.0, sign="生命科學一館")
-    K.roof_boxes(m, top, [(-392, -83, 8, 8, 3.4, 0)])
+    sh, _ = _stepped(m, shape, "生命科學一館", base, simplify=0.1, **dict(GRID, wall=(0.64, 0.635, 0.61), surface="tiles", bay=3.2, pier=0.9, sill=1.1, head=0.6, corner=0.3, units=0.04))
+    K.entrance(m, shape, -398, -70, base, sh, 6.0, 3.0, min(3.0, sh - 0.2), sign="生命科學一館")
 
 
 def green_energy(m: K.Campus, shape: Polygon) -> None:
@@ -80,25 +79,25 @@ def green_energy(m: K.Campus, shape: Polygon) -> None:
 def system_science(m: K.Campus, shape: Polygon) -> None:
     """工科館, 1985: four long white storeys with three tall bays of dark glass in the middle."""
     base = _floor(m, shape) + 0.4
-    K.block(m, shape, 4, 3.8, base=base, **dict(GRID, wall=(0.64, 0.635, 0.61), surface="tiles", bay=2.5, pier=1.1, sill=1.2, head=0.9, depth=0.5))
+    sh, _ = _stepped(m, shape, "工科館", base, **dict(GRID, wall=(0.64, 0.635, 0.61), surface="tiles", bay=2.5, pier=1.1, sill=1.3, head=1.2, depth=0.5))
     a, b = K.front(shape, 180, 1.0)
     wide = float(np.hypot(*(b - a)))
-    c = wide / 2
-    frame = box(c - 17, base - 1.4, c + 17, base + 15.6)
+    c, tall, attic = wide / 2, base + 3 * sh - 1.0, base + 3 * sh + 0.4
+    frame = box(c - 17, base - 1.4, c + 17, base + 4 * sh + 0.5)
     for s in (-1, 0, 1):
-        frame = frame.difference(box(c + 11 * s - 4.7, base, c + 11 * s + 4.7, base + 10.2)).difference(box(c + 11 * s - 4.7, base + 11.4, c + 11 * s + 4.7, base + 14.0))
-        for low, high in ((base, base + 10.2), (base + 11.4, base + 14.0)):
+        frame = frame.difference(box(c + 11 * s - 4.7, base, c + 11 * s + 4.7, tall)).difference(box(c + 11 * s - 4.7, attic, c + 11 * s + 4.7, attic + 3.0))
+        for low, high in ((base, tall), (attic, attic + 3.0)):
             K.plate(m, a, b, box(c + 11 * s - 4.7, low, c + 11 * s + 4.7, high), 0.25, 0.0, "glass", (0.018, 0.02, 0.022))
             for x in np.linspace(-4.7, 4.7, 7):
                 K.plate(m, a, b, box(c + 11 * s + x - 0.05, low, c + 11 * s + x + 0.05, high), 0.35, 0.25, "painted_metal", K.DARK, solid=False)
     K.plate(m, a, b, frame, 1.6, 0.0, "tiles", (0.64, 0.635, 0.61))
-    K.entrance(m, shape, *((a + b) / 2 + (0, -5)), base, 3.8, 6.0, 3.0, 3.0, posts_=False, sign="工科館")
+    K.entrance(m, shape, *((a + b) / 2 + (0, -5)), base, sh, 6.0, 3.0, 3.0, posts_=False, sign="工科館")
 
 
 def humanities(m: K.Campus, shape: Polygon) -> None:
     """人文社會學院, 1990: grey and pink wings that climb the hill around a court, and a bell tower 80 m high (from the map) that opens at the top."""
     wall, grey = (0.455, 0.365, 0.345), (0.36, 0.355, 0.335)
-    look = dict(wall=wall, surface="tiles", bay=3.9, pier=1.0, sill=1.1, head=0.8, depth=0.5, split=2, mullion=0.25, units=0.14, stripes=((0.62, 0.98, grey),))
+    look = dict(wall=wall, surface="tiles", bay=3.9, pier=1.0, sill=1.1, head=0.8, depth=0.5, split=2, mullion=0.25, units=0.08, stripes=((0.62, 0.98, grey),))
     ring = Polygon(shape.exterior.coords, [h.coords for h in shape.interiors])
     yard = Polygon(shape.interiors[0]) if shape.interiors else Point(-531, -67).buffer(18)
     corners = K.corners(Polygon(yard.exterior), 1.0)
@@ -153,10 +152,9 @@ def humanities(m: K.Campus, shape: Polygon) -> None:
 def life_science_two(m: K.Campus, shape: Polygon) -> None:
     """生命科學二館, 1995: a ring of eight storeys on the slope, white with bands of orange and pink."""
     level = _floor(m, shape)
-    look = dict(WARD, wall=(0.62, 0.61, 0.585), surface="tiles", bay=4.2, pier=1.4, band=(0.43, 0.30, 0.255), split=2, units=0.08)
-    _, top = K.block(m, shape, 6, 3.6, base=level, simplify=0.8, **look)
-    K.roof_boxes(m, top, [(-466, -128, 8, 8, 5.5, 45)])
-    K.entrance(m, shape, -474, -120, level, 3.6, 7.0, 5.0, 3.2, (0.62, 0.61, 0.585), "tiles", sign="生命科學二館")
+    look = dict(WARD, wall=(0.62, 0.61, 0.585), surface="tiles", bay=4.2, pier=1.4, band=(0.43, 0.30, 0.255), split=2, units=0.05)
+    sh, _ = _stepped(m, shape, "生命科學二館", level, simplify=0.8, **look)
+    K.entrance(m, shape, -474, -120, level, sh, 7.0, 5.0, 3.2, (0.62, 0.61, 0.585), "tiles", sign="生命科學二館")
 
 
 def tsmc_hall(m: K.Campus, shape: Polygon) -> None:
@@ -405,13 +403,13 @@ def courtyard_house(m: K.Campus, shape: Polygon) -> None:
     K.slab(m, shape, base - 1.6, base, "stone_blocks", (0.24, 0.22, 0.19))
     middle = (west + east) / 2
     with m.house("三合院　正廳", box(west, north - 5.4, east, north), "house"):
-        gabled(m, middle, north - 2.8, east - west - 0.6, 5.2, 0, base, 3.1, 4.7)
+        gabled(m, middle, north - 2.8, east - west - 0.6, 5.2, 0, base, 3.1, 4.7, doors=(-0.1, 0.1))  # between the wings
     for x, turn, side in ((west + 2.6, 270, "西"), (east - 2.6, 90, "東")):  # their doors look into the yard
         with m.house(f"三合院　{side}廂房", box(x - 2, south, x + 2, north - 6), "house"):
             gabled(m, x, (south + north) / 2 - 2.6, north - south - 6.2, 4.4, turn, base, 2.7, 4.1)
 
 
-def gabled(m: K.Campus, x: float, y: float, w: float, d: float, heading: float, z: float, eaves: float, ridge: float, wall=(0.30, 0.10, 0.065), surface: str = "brick", tiles=(0.30, 0.10, 0.065), over: float = 0.6) -> None:
+def gabled(m: K.Campus, x: float, y: float, w: float, d: float, heading: float, z: float, eaves: float, ridge: float, wall=(0.30, 0.10, 0.065), surface: str = "brick", tiles=(0.30, 0.10, 0.065), over: float = 0.6, doors=(-0.3, 0.3)) -> None:
     """A small house with a saddle roof along its width."""
     body = K.rect(x, y, w, d, heading)
     m.prism(body, z - 0.4, z + eaves, surface, wall)
@@ -429,7 +427,7 @@ def gabled(m: K.Campus, x: float, y: float, w: float, d: float, heading: float, 
         m.quad(*(q if s < 0 else q[::-1]), "roof_tiles", tiles)
         under = [(px, py, pz - 0.16) for px, py, pz in q]
         m.quad(*(under[::-1] if s < 0 else under), "wood", K.TIMBER_DARK)
-        for t in (-0.3, 0.3):
+        for t in doors:
             K.door(m, *(c + u * w * t + v * s * d / 2), heading + (180 if s < 0 else 0), 1.0, z, 2.05, K.TIMBER_DARK, 2, real=s < 0 and t < 0)
     for t, p in ((-1, body[3:4]), (1, body[1:2])):
         end = c + u * t * w / 2

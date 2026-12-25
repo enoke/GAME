@@ -1,12 +1,20 @@
 shader_type spatial;
 render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never, depth_test_disabled, shadows_disabled, blend_premul_alpha;
-// Lays the haze over everything solid in the finished picture, by its distance, and darkens corners.
+// Lays the shade of clouds and the haze over everything solid in the finished picture, and darkens corners.
 
 #include "air.gdshaderinc"
 
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 uniform float corners = 0.0;  // how dark they get
 uniform float reach = 1.6;  // metres from which something still takes light away
+uniform sampler2D heaps : filter_linear_mipmap, repeat_enable;  // the clouds, see clouds.gdshaderinc
+uniform vec4 kind = vec4(0.0);
+uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
+uniform vec2 moved = vec2(0.0);
+uniform float base = 1500.0;
+uniform float thick = 1100.0;
+uniform float span = 28000.0;
+uniform float shaded = 1.0;  // what is left of the light where a cloud hides the sun
 
 varying flat mat4 to_world;
 varying flat mat4 to_view;
@@ -49,6 +57,17 @@ float corner(vec2 uv, vec2 pixel, vec2 e) {
 	return 1.0 - clamp(hidden * corners, 0.0, 0.85) * smoothstep(160.0, 90.0, -p.z);
 }
 
+// Light on the land under broken clouds. Nearby the sun always shines, as if one had waited for it, since shade is dark there already and must not get darker.
+float clouded(vec3 p, float away) {
+	float up = base + 0.15 * thick - p.y;
+	if (shaded > 0.99 || up < 0.0 || away < 250.0) {
+		return 1.0;
+	}
+	vec2 over = p.xz + to_sun.xz / max(to_sun.y, 0.06) * up - moved;
+	float high = dot(textureLod(heaps, over / span, 1.0).rgb, kind.rgb) * thick;
+	return mix(1.0, shaded, smoothstep(30.0, 330.0, high) * smoothstep(250.0, 1100.0, away));
+}
+
 void fragment() {
 	// On an edge the far side counts: its haze is the thicker one. The sky needs none, but a ridge before it does.
 	float depth = textureLod(depth_texture, SCREEN_UV, 0.0).r;
@@ -61,7 +80,9 @@ void fragment() {
 		discard;
 	}
 	vec4 spot = to_view * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
-	vec4 air = air_between(to_world[3].xyz, (to_world * vec4(spot.xyz / spot.w, 1.0)).xyz);
+	vec3 eye = to_world[3].xyz, point = (to_world * vec4(spot.xyz / spot.w, 1.0)).xyz;
+	vec4 air = air_between(eye, point);
+	float left = (1.0 - air.w) * clouded(point, distance(eye, point));
 	ALBEDO = air.rgb;
-	ALPHA = corners > 0.0 ? 1.0 - (1.0 - air.w) * corner(SCREEN_UV, floor(FRAGCOORD.xy), e) : air.w;
+	ALPHA = 1.0 - (corners > 0.0 ? left * corner(SCREEN_UV, floor(FRAGCOORD.xy), e) : left);
 }

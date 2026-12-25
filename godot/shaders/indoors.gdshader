@@ -56,6 +56,31 @@ vec2 to_house(vec2 p) {
 	return vec2(home.z * p.x - home.w * p.y, home.w * p.x + home.z * p.y);
 }
 
+// The pool of the reactor, eight metres deep: walls that fade into the blue, the tower that goes down from the bridge,
+// and the glow around the core. p lies on the surface, across the pool and along it, way goes down from there (z up).
+vec3 reactor(vec2 p, vec3 way, float wide, out vec3 inner) {
+	const float DEPTH = 7.6, CORE = 6.3;
+	vec3 at = vec3(p, 0.0), core = vec3(0.0, 3.5, -CORE);
+	vec2 wall = mix(vec2(-0.5 * wide, 0.0), vec2(0.5 * wide, 3.2 * wide), step(vec2(0.0), way.xy));
+	vec2 to_wall = (wall - p) / (abs(way.xy) + 1e-4) * sign(way.xy + vec2(1e-6));
+	float far = min(min(to_wall.x, to_wall.y), DEPTH / max(-way.z, 0.05));
+	vec3 hit = at + way * far;
+	vec2 cell = to_wall.x < to_wall.y ? hit.yz : hit.xz;
+	vec3 colour = vec3(0.30, 0.38, 0.36) * (hit.z < -DEPTH + 0.05 ? 0.55 + 0.3 * noise(hit.xy * 1.7) : mix(0.82, 1.0, smoothstep(0.01, 0.03, abs(fract(cell.x / 1.45) - 0.5))) * (0.85 + 0.3 * noise(cell * 0.9)));
+	colour *= (0.05 + 0.95 * exp(hit.z * 0.34));
+	float near = dot(core - at, way), closest = length(at + way * clamp(near, 0.0, far) - core);
+	vec3 light = vec3(0.03, 0.30, 1.0) * (1.1 * exp(-closest * closest * 0.55) + 0.30 / (1.0 + closest * closest * 0.9)) + vec3(0.25, 0.6, 1.0) * 1.5 * exp(-closest * closest * 7.0);
+	float shade = 1.0;
+	for (int k = 0; k < 4; k++) {  // the legs of the tower
+		vec2 leg = core.xy + vec2(k % 2 == 0 ? -0.5 : 0.5, k < 2 ? -0.5 : 0.5) - p, side = normalize(way.xy + vec2(1e-5));
+		float reach = dot(leg, side) / max(length(way.xy), 1e-4);
+		shade = min(shade, mix(1.0, smoothstep(0.03, 0.07, abs(leg.x * side.y - leg.y * side.x)), step(0.0, reach) * step(-CORE, way.z * reach) * step(reach, far)));
+	}
+	vec3 water = exp(-min(far, 9.0) * vec3(0.46, 0.075, 0.045));
+	inner = light * mix(0.45, 1.0, shade) * exp(-clamp(near, 0.0, far) * vec3(0.30, 0.06, 0.03)) * 0.9;
+	return colour * water * mix(0.25, 1.0, shade) + vec3(0.002, 0.030, 0.045);
+}
+
 void vertex() {
 	paint = CUSTOM0;
 	place = VERTEX;
@@ -114,7 +139,7 @@ vec3 light_on(vec3 p, vec3 w) {
 }
 
 // What a surface shows of the room in the direction r: lamps on the ceiling, windows, and walls in the light they get.
-vec3 mirrored(vec3 p, vec3 r, float rough, float most, float grain) {
+vec3 mirrored(vec3 p, vec3 r, float rough, bool level, float grain) {
 	vec3 around = light_on(p + r * 1.2, vec3(0.0, 1.0, 0.0)) * 0.45;
 	if (rough > 0.5) {
 		return around * 0.6;
@@ -130,9 +155,13 @@ vec3 mirrored(vec3 p, vec3 r, float rough, float most, float grain) {
 	}
 	around += LAMP_COLOUR * lamplight * 6.5 * sharp * lamps * 0.25;
 	// Near a window the chart is bright: go to where the ray has the height of one and see whether it is.
-	float far = min(1.2 / max(r.y, 0.03), most);
+	float far = min(1.2 / max(r.y, 0.03), level ? 14.0 : 4.0);
 	float window = 0.5 * (light_at(p.xz + r.xz * far, 0.0).r + light_at(p.xz + r.xz * far * (0.35 + 0.4 * grain), 0.0).r);
-	return around + skylight * smoothstep(0.35, 1.0, window) * 1.2 * sharp;
+	// Only on the side from where the light comes. At the height of the eyes a window shows trees and houses, darker than the sky.
+	vec2 way = light_at(p.xz, 1.0).rg * 2.0 - 1.0;
+	float lean = min(length(way), 1.0);
+	float aim = mix(0.4, max(dot(normalize(r.xz + 1e-4), vec2(way.x, -way.y) / max(lean, 0.02)), 0.0), lean);
+	return around + skylight * smoothstep(0.35, 1.0, window) * aim * (level ? 1.1 : 0.55) * sharp;
 }
 
 void fragment() {
@@ -143,6 +172,7 @@ void fragment() {
 	vec2 along = level ? place.xz : vec2(abs(n.x) > abs(n.z) ? place.z : place.x, place.y);
 	float height = place.y;
 	float rough = 0.75, shine = 0.35, glow = 0.0, metal = 0.0;
+	vec3 inner = vec3(0.0);  // light out of the pool of the reactor
 	if (material == PAINT || material == BAND) {
 		colour *= 0.97 + 0.05 * noise(along * 0.9);
 		if (material == BAND) {
@@ -248,7 +278,7 @@ void fragment() {
 			vec2 way = vec2(cos(turn), sin(turn));
 			wave += way * cos(dot(place.xz, way) * long + TIME * sqrt(9.8 * long) * 0.8 + 3.0 * noise(place.xz * 0.35 + float(k))) * 0.011;
 		}
-		vec3 up = normalize(vec3(wave.x, 1.0, wave.y)), ray = refract(normalize(spot - eye), up, 0.75);
+		vec3 up = normalize(vec3(wave.x, 1.0, wave.y) * (paint.b < 0.004 ? vec3(0.3, 1.0, 0.3) : vec3(1.0))), ray = refract(normalize(spot - eye), up, 0.75);
 		float path = 1.45 / max(-ray.y, 0.3), wide = paint.b * 25.5;
 		vec2 shift = ray.xz * path, q = place.xz + shift, over = normalize(across.xz + vec2(1e-5));
 		float lane = paint.r * wide + dot(shift, over);
@@ -260,6 +290,9 @@ void fragment() {
 		float net = abs(noise(q * 2.6 + wave * 40.0 + TIME * 0.25) - 0.5) * abs(noise(q * 3.4 - TIME * 0.21) - 0.5);  // where the waves gather the light
 		colour *= 0.78 + 0.55 * exp(-net * 60.0);
 		colour *= exp(-path * vec3(0.42, 0.055, 0.040));
+		if (paint.b < 0.004) {
+			colour = reactor(vec2(paint.r - 0.5, paint.g * 3.2) * length(across.xz) * 20.0, vec3(dot(ray.xz, over), dot(ray.xz, vec2(-over.y, over.x)), ray.y), length(across.xz) * 20.0, inner);
+		}
 		vec2 lean = vec2(home.z * up.x + home.w * up.z, -home.w * up.x + home.z * up.z);
 		NORMAL = normalize((VIEW_MATRIX * vec4(lean.x, up.y, lean.y, 0.0)).xyz);
 		rough = 0.05;
@@ -315,11 +348,11 @@ void fragment() {
 	METALLIC = metal;
 	IRRADIANCE = vec4(light_on(spot, normalize(front)), 1.0);
 	vec3 r = (INV_VIEW_MATRIX * vec4(reflect(-VIEW, NORMAL), 0.0)).xyz;
-	RADIANCE = vec4(mirrored(spot, normalize(vec3(to_house(r.xz), r.y).xzy), rough, front.y > 0.7 ? 14.0 : 4.0,
+	RADIANCE = vec4(mirrored(spot, normalize(vec3(to_house(r.xz), r.y).xzy), rough, front.y > 0.7,
 			fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))))), 1.0);
 	if (material == MIRROR) {  // the light on what stands a few steps away from it
 		vec3 back = normalize(vec3(to_house(r.xz), r.y).xzy);
 		RADIANCE.rgb = light_on(spot + back * 3.5, -back) * 0.42;
 	}
-	EMISSION += glow * colour * lamplight * 14.0;
+	EMISSION += glow * colour * lamplight * 14.0 + inner * lamplight;
 }

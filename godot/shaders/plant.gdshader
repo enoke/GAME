@@ -7,13 +7,14 @@ render_mode cull_disabled;
 global uniform vec3 viewer;
 global uniform vec3 sunward;
 global uniform vec3 open_light;  // of sun and sky on open ground
+global uniform vec3 skylight;
 global uniform vec3 wind;  // x and z push, y is the strength of gusts
 uniform sampler2DArray leaves : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray forms : filter_linear_mipmap, repeat_disable;  // red, green: where the leaf faces on the picture, blue: light that gets through, alpha: gloss
 uniform sampler2DArray bark : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray crust : filter_linear_mipmap, repeat_enable;  // red, green: direction, blue: hollows
 uniform vec2 span = vec2(-1.0, 60.0);  // shown from this distance to that distance
-uniform float casts = 70.0;  // up to here it throws shadows
+uniform float casts = 45.0;  // up to here it throws shadows
 uniform vec2 soft = vec2(7.0);  // over this distance one model takes over from the other, at the near and at the far end
 uniform bool fine = true;  // false for the simplest model, whose leaves are too small to be told apart
 
@@ -42,7 +43,7 @@ void vertex() {
 	float away = distance(foot, viewer);
 	// Both are there for the middle fifth of the way, or the tree would be thin in between.
 	gone = vec2(1.0 - smoothstep(span.x - soft.x, span.x - 0.4 * soft.x, away), smoothstep(span.y - 0.6 * soft.y, span.y, away));
-	if (IN_SHADOW_PASS) {  // only the simplest model throws shadows, for the finer ones as well
+	if (IN_SHADOW_PASS) {  // a model of its own throws the shadows of all the others
 		gone = vec2(0.0, smoothstep(casts - 5.0, casts, away));
 	}
 	rise = VERTEX.y * length(MODEL_MATRIX[1].xyz);
@@ -71,8 +72,8 @@ void vertex() {
 void fragment() {
 	float layer = round(COLOR.r * 64.0);
 	bool leafy = COLOR.a > 0.5;
-	// Leaves come and go in small groups, each at its own time. A pattern of dots on the screen would show in a picture.
-	float grain = leafy ? hash(floor(UV * 22.0) + floor(COLOR.gb * 200.0)) : speckle(FRAGCOORD.xy);
+	// Twigs come and go as a whole, each at its own time. Single dots of leaves would look like dust in the air.
+	float grain = leafy ? hash(vec2(floor(COLOR.b * 255.0 + 0.5), layer)) : speckle(FRAGCOORD.xy);
 	if (grain < gone.y || grain > 1.0 - gone.x) {
 		discard;
 	}
@@ -91,20 +92,19 @@ void fragment() {
 	seen = min(seen, mix(1.0, 0.22 + 0.78 * smoothstep(0.3, 0.95, level), crowd));
 	seen = min(seen, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * (INV_VIEW_MATRIX * vec4(crown, 0.0)).xyz));  // in front of the crown
 	if (leafy) {
-		vec4 leaf = texture(leaves, vec3(UV, layer), -0.6);
 		// Where leaves are smaller than pixels, the picture only knows what share of a spot they cover. Each spot then decides by a dice
 		// whether it is leaf or gap, so that a twig stays a loose thing and does not turn into a plate.
+		// How small follows from the room a pixel takes on the picture and not from its longer side, or slanting twigs would be smeared to strokes.
 		vec2 size = vec2(textureSize(leaves, 0).xy);
-		vec2 dx = ux * size, dy = uy * size;
-		float small = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+		float small = max(0.0, 0.5 * log2(abs(turn) * size.x * size.y + 1e-6));
+		vec4 leaf = textureLod(leaves, vec3(UV, layer), small - 0.6);
 		float dice = hash(floor(UV * size / exp2(floor(small))) + layer * 7.0);
 		if (IN_SHADOW_PASS) {
-			// The model that throws the shadow is made of few large boughs. Sunbeams find their way between leaves, and dapple the ground.
-			if (noise(UV * 13.0 + COLOR.gb * 200.0) < 0.42) {
+			if (noise(UV * 13.0 + COLOR.gb * 200.0) < 0.3) {  // small spots of light between the leaves
 				discard;
 			}
-		} else if (abs(dot(normalize(cross(across, down)), VIEW)) < 0.06 + 0.26 * hash(vec2(dice, layer))) {
-			discard;  // a picture seen from its edge would be a blade and not a twig
+		} else if (abs(dot(normalize(cross(across, down)), VIEW)) < 0.10 + 0.36 * hash(vec2(small > 0.5 ? dice : COLOR.b, layer))) {
+			discard;  // a picture seen from its edge would be a blade and not a twig. Close up it goes as a whole, or its leaves would have square holes
 		}
 		// In a wood the lower branches die for want of light, so one looks far between the trunks.
 		if (level + 0.22 * dice < 0.62 * crowd && tall > 7.0) {
@@ -116,7 +116,7 @@ void fragment() {
 		vec4 form = vec4(0.5, 0.5, 0.75, 0.4);
 		vec3 face = crown;
 		if (fine) {
-			form = texture(forms, vec3(UV, layer));
+			form = textureLod(forms, vec3(UV, layer), small);
 			vec3 front = normalize(cross(across, down));
 			front *= sign(dot(front, VIEW) + 1e-6);
 			vec2 lean = form.xy * 2.0 - 1.0;
@@ -127,13 +127,16 @@ void fragment() {
 		// A crown is round, but nobody sees a leaf from behind its own edge: glancing leaves would shine like water.
 		NORMAL = normalize(face + VIEW * max(0.0, 0.45 - dot(face, VIEW)));
 		ALBEDO = leaf.rgb * tint;
+		if (!fine) {  // no shadows of single twigs any more: the gaps between the boughs are dark by themselves, as in plant_far.gdshader
+			ALBEDO *= mix(0.6, 1.25, smoothstep(0.2, 0.9, COLOR.g));
+		}
 		// Here and there a bough has put out young leaves, pale and a little yellow.
 		float young = hash(vec2(floor(COLOR.b * 255.0 + 0.5), tint.r * 91.0));
-		ALBEDO *= mix(vec3(1.0), vec3(1.75, 1.5, 1.35), smoothstep(0.90, 0.97, young) * smoothstep(0.4, 0.9, COLOR.g));
+		ALBEDO *= mix(vec3(1.0), vec3(1.55, 1.40, 1.15), smoothstep(0.90, 0.97, young) * smoothstep(0.4, 0.9, COLOR.g) * (fine ? 1.0 : 0.5));
 		// Light that passes through a leaf is as strong as what it throws back, and yellower. The engine multiplies it with ALBEDO.
-		BACKLIGHT = vec3(0.95, 1.2, 0.42) * form.b;
-		ROUGHNESS = mix(0.76, 0.36, form.a) + 0.045 * min(small, 4.0);
-		SPECULAR = 0.5 * seen * seen;
+		BACKLIGHT = vec3(0.85, 1.0, 0.42) * form.b;
+		ROUGHNESS = mix(0.76, 0.42, form.a) + 0.045 * min(small, 4.0);
+		SPECULAR = (fine ? 0.36 : 0.2) * seen * seen;  // leaves shine one by one, a whole bough does not
 	} else {
 		vec3 relief = texture(crust, vec3(UV, layer)).rgb;
 		vec2 lean = relief.xy * 2.0 - 1.0;
@@ -150,9 +153,12 @@ void fragment() {
 		seen *= relief.b * mix(0.5, 1.0, smoothstep(0.0, 0.6, rise));
 		ROUGHNESS = 0.92;
 		SPECULAR = 0.3 * seen;
+		EMISSION = wood * open_light * (vec3(0.02, 0.022, 0.016) + vec3(1.05, 1.0, 0.75) * ground_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, (INV_VIEW_MATRIX * vec4(crown, 0.0)).xyz));
 	}
-	// Leaves and the ground around throw light into every shadow.
-	EMISSION = ALBEDO * open_light * (leafy ? vec3(0.075, 0.095, 0.04) : vec3(0.05, 0.055, 0.04)) * mix(1.0, 0.45, crowd);
+	if (leafy) {  // Leaves around throw light into every shadow, and the sky sends some through a leaf from behind. Seen from below, that is most of its light.
+		EMISSION = ALBEDO * open_light * vec3(0.055, 0.070, 0.030) * mix(1.0, 0.45, crowd);
+		EMISSION += ALBEDO * BACKLIGHT * skylight * seen * (0.3 - 0.3 * (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y);
+	}
 	AO = seen;
 	AO_LIGHT_AFFECT = 0.0;
 }

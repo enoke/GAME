@@ -4,12 +4,12 @@ extends Node3D
 ## See roads.py, walks.py and street.py in worldgen/compose.
 
 ## How far each thing is seen, how strongly its lamps shine after dark.
-const FURNITURE := {"lamp": [900.0, 9.0], "pole": [700.0, 9.0], "wire": [420.0, 0.0], "signal": [700.0, 6.0], "scooter": [170.0, 0.6], "car": [380.0, 0.8], "hatch": [380.0, 0.8], "suv": [380.0, 0.8], "van": [380.0, 0.8], "truck": [380.0, 0.8],
-	"hydrant": [160.0, 0.0], "mirror": [260.0, 0.0], "cone": [140.0, 0.0], "bicycle": [120.0, 0.0], "rental": [150.0, 0.3], "dock": [120.0, 0.6], "hoop": [90.0, 0.0]}
+const FURNITURE := {"lamp": [900.0, 9.0], "post": [400.0, 8.0], "pole": [700.0, 9.0], "wire": [420.0, 0.0], "signal": [700.0, 6.0], "scooter": [170.0, 0.6], "car": [380.0, 0.8], "hatch": [380.0, 0.8], "suv": [380.0, 0.8], "van": [380.0, 0.8], "truck": [380.0, 0.8],
+	"hydrant": [160.0, 0.0], "mirror": [260.0, 0.0], "cone": [140.0, 0.0], "bicycle": [120.0, 0.0], "rental": [150.0, 0.3], "dock": [120.0, 0.6], "hoop": [90.0, 0.0], "bus": [450.0, 0.8], "escooter": [120.0, 0.5], "stand": [100.0, 0.0]}
 const CLOSE := 38.0  ## metres to a vehicle within which it is drawn in detail
 const CLOSE_CELL := 32.0
-const LAMPS := 20
-const HEADS := {"lamp": Vector3(2.15, 7.9, 0), "pole": Vector3(1.35, 5.8, 0)}
+const LAMPS := 40
+const HEADS := {"lamp": Vector3(2.15, 7.9, 0), "post": Vector3(0.36, 4.35, 0), "pole": Vector3(1.35, 5.8, 0)}
 const WALKS := 1500.0  ## metres within which footpaths are seen
 
 var road := ShaderMaterial.new()
@@ -146,6 +146,7 @@ func follow(spot: Vector3) -> void:
 			lamp.light_color = Color(1.0, 0.80, 0.56)
 			lamp.rotation.x = -PI / 2.0
 			lamp.shadow_enabled = false
+			lamp.distance_fade_enabled = true
 			add_child(lamp)
 			_lamps.append(lamp)
 	var found := []
@@ -159,7 +160,11 @@ func follow(spot: Vector3) -> void:
 					var head: Vector3 = holder.position + place * HEADS[entry[0]]
 					found.append([head.distance_squared_to(spot), head])
 		found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	# The farthest have faded away before others take their place, so none is seen to go on or off.
+	var reach := maxf(sqrt(found[LAMPS][0]) - 8.0, 20.0) if found.size() > LAMPS else 300.0
 	for i in _lamps.size():
+		_lamps[i].distance_fade_begin = reach * 0.6
+		_lamps[i].distance_fade_length = reach * 0.4
 		_lamps[i].visible = i < found.size()
 		if _lamps[i].visible:
 			_lamps[i].position = found[i][1]

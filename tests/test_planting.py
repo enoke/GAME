@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import shapely
 
 from worldgen.compose import planting
 from worldgen.geo import Grid
@@ -83,3 +84,23 @@ def test_a_record_keeps_what_the_game_needs():
     assert planting.RECORD.itemsize == 12 and records["look"].max() < 2 * len(KINDS)
     assert np.isclose(np.sort((records["size"] / 255.0) ** 2 * planting.TALLEST).max(), trees["height"].max(), atol=0.3)
     assert records["crowd"].mean() > 100  # deep in a wood
+
+
+def test_a_wood_consists_of_the_trees_that_the_map_names():
+    ring = [[-200, -200], [0, -200], [0, 200], [-200, 200], [-200, -200]]
+    leaves = np.full((SIDE, SIDE), 12.0, np.float32)
+    grove = {"kind": "landuse", "type": "forest", "shape": "area", "points": ring, "tags": {"name": "松林", "leaf_type": "needleleaved", "height": "20"}}
+    trees = plant(leaves, cover=lc.TREE, material="forest", features=[grove])
+    big = trees["height"] > 5
+    inside = (trees["x"] > -195) & (trees["x"] < -5) & (np.abs(trees["y"]) < 195)
+    pines = trees["kind"] == NAMES.index("pine")
+    assert pines[big & inside].mean() > 0.75 and pines[big & ~inside].mean() < 0.2
+    assert np.median(trees["height"][big & inside]) > 15 > np.median(trees["height"][big & ~inside])
+
+
+def test_no_trunk_stands_on_a_road():
+    road = {"kind": "highway", "type": "residential", "shape": "line", "points": [[-210.0, -150.0], [0.0, 13.0], [210.0, 40.0]], "tags": {"lanes": "2"}}
+    row = {"kind": "natural", "type": "tree_row", "shape": "line", "points": [[-100.0, -100.0], [100.0, 100.0]], "tags": {}}
+    trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=lc.TREE, material="forest", features=[road, row])
+    away = shapely.distance(shapely.LineString(road["points"]), shapely.points(trees["x"], trees["y"]))
+    assert len(away) > 1000 and away.min() > 4.1 + 0.75

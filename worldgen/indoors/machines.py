@@ -995,21 +995,21 @@ def counter(p):
         p.b(x - 0.06, x + 0.06, -0.33, -0.315, 0.60, 0.615, STEEL, "metal")
 
 
-def _wheel(p, y, r) -> None:
+def _tyre(p, y, r) -> None:
     a = np.linspace(0, 2 * np.pi, 22, endpoint=False)
     rows = [[(x, y + k * np.cos(t), r + k * np.sin(t)) for t in a] for x, k in ((-0.045, r * 0.66), (-0.05, r * 0.85), (-0.03, r * 0.97), (0.0, r), (0.03, r * 0.97), (0.05, r * 0.85), (0.045, r * 0.66))]
-    p.skin(rows[::-1], 0.0, (0.028, 0.028, 0.03), "rubber", closed=True)
+    p.skin(rows[::-1], 0.0, (0.028, 0.028, 0.03), "rubber", closed=True, inside=False)
     for s in (-1, 1):
-        p.skin([[(s * x, y + k * np.cos(t), r + k * np.sin(t)) for t in (a if s < 0 else a[::-1])] for x, k in ((0.046, r * 0.68), (0.028, r * 0.60), (0.035, r * 0.18), (0.05, 0.004))], 0.0, (0.30, 0.305, 0.31), "metal", closed=True)
+        p.skin([[(s * x, y + k * np.cos(t), r + k * np.sin(t)) for t in (a if s < 0 else a[::-1])] for x, k in ((0.046, r * 0.68), (0.028, r * 0.60), (0.035, r * 0.18), (0.05, 0.004))], 0.0, (0.30, 0.305, 0.31), "metal", closed=True, inside=False)
 
 
 @piece(0.72, 1.85, 1.1)
 def scooter(p):
-    """It looks along +y, on its stand."""
+    """It looks along +y, on its stand. Hundreds of them stand in one hall, so none may be heavy."""
     paint = (ANY, "gloss", 1)
-    _wheel(p, 0.66, 0.225)
-    _wheel(p, -0.60, 0.225)
-    across = np.linspace(-1, 1, 9)
+    _tyre(p, 0.66, 0.225)
+    _tyre(p, -0.60, 0.225)
+    across = np.linspace(-1, 1, 7)
     shell = lambda rows, thick, *look: p.skin([[(w * u, y - bend * u * u, z - drop * u * u) for u in across] for y, z, w, bend, drop in rows], thick, *look)
     shell([(0.90, 0.36, 0.055, 0.0, 0.05), (0.80, 0.47, 0.075, 0.0, 0.07), (0.64, 0.50, 0.085, 0.0, 0.08), (0.50, 0.44, 0.08, 0.0, 0.07)][::-1], 0.008, *paint)  # over the front wheel
     shell([(0.40, 0.30, 0.18, 0.05, 0.0), (0.46, 0.45, 0.21, 0.10, 0.0), (0.44, 0.65, 0.20, 0.11, 0.0), (0.38, 0.82, 0.15, 0.09, 0.0), (0.33, 0.93, 0.11, 0.05, 0.0)], 0.02, *paint)

@@ -15,7 +15,7 @@ from .http import request_json
 SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.openstreetmap.fr/api/interpreter"]
 KEYS = ("waterway", "natural", "highway", "building", "landuse", "leisure", "amenity", "tourism", "building:part", "man_made", "historic", "barrier", "railway", "power")
 TAGS = KEYS + ("lanes", "oneway", "highspeed", "sidewalk", "ref", "name", "ruins", "historic", "religion", "surface", "width", "height", "building:levels", "intermittent", "water", "wetland", "bridge", "tunnel", "layer", "location", "building:part", "building:material", "building:colour", "building:facade:colour", "building:facade:material",
-               "building:min_level", "min_height", "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "wikidata", "name:en", "species", "genus", "species:zh", "taxon", "leaf_type", "sport")
+               "building:min_level", "min_height", "roof:shape", "roof:height", "roof:levels", "roof:colour", "roof:material", "wikidata", "name:en", "species", "genus", "species:zh", "taxon", "leaf_type", "sport", "area")
 # Large areas are relations. Woods are left out: theirs can cover a whole mountain range.
 RELATIONS = "water|sand|beach|shingle|scree|bare_rock|glacier|wetland"
 CREDIT = {"source": "OpenStreetMap", "license": "ODbL 1.0", "credit": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright"}
@@ -112,5 +112,7 @@ def read(frame: LocalFrame, elements: list[dict]) -> list[dict]:
             if not points:
                 continue
             closed = shape == "line" and len(points) > 3 and points[0] == points[-1]
+            if closed and kind == "highway" and element["type"] == "way" and tags[kind] not in ("pedestrian", "platform") and tags.get("area") != "yes":
+                closed = False  # a path once around a block of houses, not a square as large as the block
             features.append({"kind": kind, "type": tags[kind], "shape": "area" if closed else shape, "tags": tags, "points": points, **({"holes": holes} if holes else {})})
     return features

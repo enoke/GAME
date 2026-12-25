@@ -174,6 +174,8 @@ func _lifts(house: Dictionary) -> int:
 				var touch := player.get_last_slide_collision()
 				print("    out of the lift: (%.2f, %.2f) height %.2f, storeys %s, touching %s" % [spot.x, -spot.z, spot.y, house.storeys.keys(), touch.get_collider().get_path() if touch != null and touch.get_collider() != null else "nothing"])
 		_press(KEY_W, false)
+		for i in 3:
+			await get_tree().process_frame
 		var at: Vector3 = house.back * player.position
 		if absf(at.y - float(about.levels[int(lift.stops[-1])].z)) > 0.5 or (at - door).dot(out) < 0.4:
 			bad += 1
@@ -231,6 +233,8 @@ func _indoors() -> void:
 				player.position = goal + Vector3.UP * 0.05
 				player.velocity = Vector3.ZERO
 		_press(KEY_W, false)
+		for i in 3:
+			await get_tree().process_frame  # the key is up with the next frame, that is many steps later here
 		stuck += await _lifts(house)
 		bad += 1 if stuck > 0 else 0
 	Engine.time_scale = 1.0
@@ -256,6 +260,8 @@ func _routes(start: Vector2) -> Array:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var options := []
+	var ball := SphereShape3D.new()
+	ball.radius = 0.4  # low walls stop a walker as well
 	for i in 36:
 		var way := Vector2.from_angle(i * TAU / 36)
 		var steepest := 0.0
@@ -263,14 +269,19 @@ func _routes(start: Vector2) -> Array:
 		for d in range(0, 120, 2):
 			var a := start + way * d
 			var b := a + way * 2.0
+			if d % 16 == 0:  # only trees around the player are solid
+				main.world.trees.solidify(Vector3(a.x, 0.0, a.y))
+				await get_tree().physics_frame
 			var steep := absf(main.world.ground(b.x, b.y) - main.world.ground(a.x, a.y)) / 2.0
-			for side: float in [-0.5, 0.5]:
+			for side: float in [-0.55, 0.0, 0.55]:  # as wide as a walker who turned round half a metre too early
 				var shift := way.orthogonal() * side
-				for tall: float in [0.55, 1.2]:  # low walls stop a walker as well
-					var from := Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + tall, a.y + shift.y)
-					var to := Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + tall, b.y + shift.y)
-					if space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 0xFFFFFFFF, [main.player.get_rid()])):
-						steep = 9.0  # a wall is in the way
+				var path := PhysicsShapeQueryParameters3D.new()
+				path.shape = ball
+				path.exclude = [main.player.get_rid()]
+				path.transform.origin = Vector3(a.x + shift.x, main.world.ground(a.x, a.y) + 0.95, a.y + shift.y)
+				path.motion = Vector3(b.x + shift.x, main.world.ground(b.x, b.y) + 0.95, b.y + shift.y) - path.transform.origin
+				if space.cast_motion(path)[0] < 1.0:
+					steep = 9.0  # a wall, a trunk or a lamp is in the way
 			# The player climbs 52 degrees. A path across a steeper side is no path either.
 			var aside := way.orthogonal() * 1.0
 			var across := absf(main.world.ground(b.x + aside.x, b.y + aside.y) - main.world.ground(b.x - aside.x, b.y - aside.y)) / 2.0
@@ -324,7 +335,7 @@ func _walk() -> void:
 				worst_note = "at (%.1f, %.1f): body %.2f, ground() %.2f, collision surface %.2f, floor angle %.0f" % [
 					spot.x, spot.z, spot.y, spot.y - depth, hit.position.y if hit else NAN, rad_to_deg(player.get_floor_angle())]
 			here = Vector2(player.position.x, player.position.z)
-			if here.distance_to(goal) < 1.5:
+			if here.distance_to(goal) < 0.5:
 				break
 		_check("walked to (%d, %d), stopped %.1f m away" % [goal.x, goal.y, here.distance_to(goal)], here.distance_to(goal) < 4.0)
 		if here.distance_to(goal) >= 4.0:

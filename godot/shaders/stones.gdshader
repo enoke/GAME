@@ -11,6 +11,7 @@ uniform float reach = 70.0;
 uniform int rock = 0;
 uniform int moss = 0;
 
+varying flat float kept;  // how much grows on it
 varying flat vec3 tint;
 varying flat vec3 plants;
 varying flat float wet;
@@ -40,6 +41,7 @@ void vertex() {
 		// Among plants lie pieces of the rock below them.
 		tint = paint[grows[material].y > 0.12 ? rock : material].rgb * local_tint.rgb * (0.70 + 0.65 * hash(spot * 19.0)) * mix(vec3(1.06, 0.99, 0.90), vec3(0.95, 1.0, 1.07), hash(spot * 43.0));
 		plants = paint[moss].rgb * local_tint.rgb;
+		kept = cushions * 0.8 * land_sheltered(land.w, bamboo_from);
 		wet = clamp(1.0 - local_tint.a * 1.992, 0.0, 1.0);
 		float c = cos(dice * TAU), s = sin(dice * TAU);
 		// It lies on its flat side along the slope.
@@ -59,7 +61,7 @@ void vertex() {
 void fragment() {
 	vec3 n = normalize(skyward);
 	Skin skin = rock_skin(wall.x, local / 1.3, n);
-	float grown = smoothstep(0.55, 0.80, n.y * 0.55 + noise(local.xz * 9.0) * 0.45 + (skin.colour.a - 0.5) * 0.3) * cushions * 0.8;
+	float grown = smoothstep(0.55, 0.80, n.y * 0.55 + noise(local.xz * 9.0) * 0.45 + (skin.colour.a - 0.5) * 0.3) * kept;
 	ALBEDO = tint * skin.colour.rgb / 0.30;
 	ALBEDO = mix(ALBEDO, plants * (0.5 + skin.colour.a), grown) * mix(1.0, 0.5, wet * (1.0 - 0.5 * grown));
 	float foot = smoothstep(-0.02, 0.13, above + (skin.colour.a - 0.5) * 0.06);

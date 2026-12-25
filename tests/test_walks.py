@@ -2,11 +2,11 @@
 
 import numpy as np
 import pytest
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point, box
 
 from worldgen.compose import ground, roads, street, terrain, walks
-from worldgen.geo import Grid
-from worldgen.sources import landcover as lc
+from worldgen.geo import Grid, LocalFrame
+from worldgen.sources import landcover as lc, osm
 
 GRID = Grid(256, 2.0)
 FLAT = np.zeros((256, 256), np.float32)
@@ -136,3 +136,77 @@ def test_a_green_patch_seen_from_space_becomes_a_lawn_in_a_square():
     laid = found.pieces[0].shape
     assert found.pieces[0].style == walks.GRANITE and not laid.contains(Point(0, 20)) and laid.contains(Point(0, -20)) and laid.contains(Point(38, 38))
     assert 300 < 6400 - laid.area < 1300
+
+
+def test_a_running_track_has_round_ends_and_a_red_floor_beside_the_field():
+    ring = np.asarray(LineString([(-42, 0), (42, 0)]).buffer(46, quad_segs=4).exterior.coords)
+    track = {"kind": "leisure", "type": "track", "shape": "area", "tags": {}, "points": ring.tolist(), "holes": []}
+    field = area("leisure", "pitch", -50, -30, 50, 30, sport="soccer")
+    found = [p for p in lay([track, field]).pieces if p.style == walks.RUNNING]
+    lanes, ends = [p for p in found if p.line is not None], [p for p in found if p.line is None]
+    assert len(lanes) == 1 and len(ends) == 2 and not any(p.shape.contains(Point(0, 0)) for p in found)
+    assert np.abs(np.hypot(*(lanes[0].line[lanes[0].line[:, 0] > 43] - (42, 0)).T) - 46).max() < 0.3
+    walks.build(walks.Plan(pieces=found), FLAT, GRID, DRY)
+
+
+def test_a_dark_red_square_is_laid_with_small_stones_and_a_pale_one_with_slabs():
+    square = area("highway", "pedestrian", -40, -40, 40, 40, surface="paving_stones")
+    kind = lambda colour: walks.plan([square], FLAT, GRID, np.zeros((256, 256), bool), np.ones((256, 256)), seen=np.full((256, 256, 3), colour, np.float32)).pieces[0]
+    assert kind((0.13, 0.12, 0.09)).style == walks.PAVERS and int(kind((0.13, 0.12, 0.09)).seed * 3.99) == 2
+    assert kind((0.12, 0.12, 0.11)).style == walks.PAVERS and int(kind((0.12, 0.12, 0.11)).seed * 3.99) == 0
+    assert kind((0.20, 0.19, 0.15)).style == walks.GRANITE
+
+
+def test_a_path_around_a_block_is_not_a_square_as_large_as_the_block():
+    nodes = [{"lat": 24.79 + a, "lon": 120.99 + b} for a, b in ((0, 0), (0, 0.001), (0.001, 0.001), (0.001, 0), (0, 0))]
+    read = lambda **tags: osm.read(LocalFrame(24.79, 120.99), [{"type": "way", "id": 1, "tags": tags, "geometry": nodes}])[0]["shape"]
+    assert read(highway="footway") == "line" and read(highway="footway", area="yes") == "area" and read(highway="pedestrian") == "area" and read(building="yes") == "area"
+
+
+def test_no_ground_comes_through_a_strip():
+    rough = (HILL + np.random.default_rng(1).normal(0, 0.10, HILL.shape)).astype(np.float32)
+    strips = roads.build(roads.lines([way("tertiary", [[-150, -150], [150, 160]])], 200), rough, GRID, 200)
+    ground = walks._Ground(rough, GRID, DRY)
+    def least(vertex):
+        middle = vertex[strips["index"].reshape(-1, 3)].mean(1).astype(float)
+        return (middle[:, 1] - ground.top(middle[:, 0], -middle[:, 2])).min()
+    assert least(strips["vertex"]) < 0 < least(walks.lift(strips["vertex"], strips["index"], rough, GRID))
+
+
+def test_a_path_leads_around_a_porch_and_ends_before_the_steps():
+    grid = Grid(256, 2.0)
+    ground = walks._Ground(np.zeros((256, 256), np.float32), grid, np.zeros((256, 256), bool))
+    doors = np.array([[0.0, 0.0, 0.0, 1.0, 5.0, 0.32]])  # it opens to the north, two steps up
+    porch = box(-2.9, 0.0, 2.9, 5.2)
+    along = LineString(walks._around(np.array([[-20.0, 2.0], [20.0, 2.0]]), doors, ground))
+    assert not along.intersects(porch) and along.length < 50
+    assert along.coords[0] == (-20.0, 2.0) and along.coords[-1] == (20.0, 2.0)
+    to_door = LineString(walks._around(np.array([[-20.0, 2.0], [0.0, 2.0], [0.0, 0.5]]), doors, ground))
+    x, y = to_door.coords[-1]
+    assert abs(x) < 0.1 and 4.5 < y < 5.5  # at the foot of the steps
+    away = np.array([[-20.0, 12.0], [20.0, 12.0]])
+    assert np.allclose(walks._around(away, doors, ground), away)
+    behind = np.array([[0.5, -10.0], [0.5, 20.0]])  # through the house
+    assert np.allclose(walks._around(behind, doors, ground), behind)
+
+
+def test_nothing_stands_on_a_footpath():
+    path, crossing = LineString([[-50, 0], [50, 0]]).buffer(1.0, cap_style="flat"), LineString([[0, -50], [0, 50]]).buffer(1.2, cap_style="flat")
+    places, free = walks.aside([path, crossing], [[-20, 0.4], [-20, 1.1], [-20, 3], [0.2, 0.3], [20, 0.0]], 0.3)
+    assert np.allclose(places[:3], [[-20, 1.3], [-20, 1.3], [-20, 3]], atol=0.02) and free.all()
+    assert min(shape.distance(Point(p)) for shape in (path, crossing) for p in places) > 0.27
+    inside, _ = walks.aside([path], [[-20, 0.4], [-20, 0.9]], -0.3)  # lamps of a road stay on the pavement, at its edge
+    assert np.allclose(inside, [[-20, 0.7], [-20, 0.9]], atol=0.02)
+    rows = street._matrix([-20, -10], [0.1, 9.0], [0, 0], np.array([[1.0, 0.0], [1.0, 0.0]]), (1, 1, 1))
+    left = street.off_paths({"scooter": rows, "lamp": rows, "pole": rows}, [path], FLAT, np.full(FLAT.shape, 5.0), GRID)
+    assert len(left["scooter"]) == 1 and len(left["lamp"]) == len(left["pole"]) == 2
+    assert left["lamp"][0, 11] == pytest.approx(-0.7, abs=0.02) and np.allclose(left["pole"], rows)
+
+
+def test_a_gutter_runs_along_the_walls_that_a_house_really_has():
+    features = [area("amenity", "university", -200, -200, 200, 200), area("building", "university", -10, -10, 10, 10), area("highway", "pedestrian", -9.7, -9.7, 9.3, 9.3, **{ground.OWN: "campus"})]
+    walls = box(-10, -10, 9, 9)  # the model is a metre narrower than the map
+    laid = walks.plan(features, FLAT, GRID, DRY, TOWN, rooms=[np.asarray(walls.exterior.coords)])
+    gutter = [p.shape for p in laid.pieces if p.style == walks.POURED]
+    assert len(gutter) == 1 and gutter[0].distance(walls) < 0.02 and gutter[0].intersection(walls).area < 0.1
+    assert gutter[0].area == pytest.approx(21 * 21 - 19 * 19, rel=0.02) and len(laid.floors) == 1

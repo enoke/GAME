@@ -10,13 +10,12 @@ from __future__ import annotations
 import zlib
 
 import numpy as np
-from shapely import union_all
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
 from . import prints
 from .house import HALF, House, whole
-from .plan import FLIGHT, LANDING, PARAPET, TREAD, Level, Room, Shaft, Way
+from .plan import PARAPET, TREAD, Level, Room, Shaft, Way
 from .programme import ROOMS
 
 # Must match the list in godot/shaders/indoors.gdshader.
@@ -85,16 +84,18 @@ class Sheet:
         paint = np.c_[spot**2, np.full(6, {"paper": 0.0, "gloss": 0.25, "screen": 1.0}[how]), np.full(6, (MATERIALS.index("print") + 0.5) / 32.0)]
         self.parts.append((q, np.tile(normal / np.linalg.norm(normal), (6, 1)), np.full(6, 0.0 if k is not None else 1.0), paint))
 
-    def basin(self, ring, z: float) -> None:
-        """Water with lanes. ring runs along the first lane and back along the last. The shader draws the bottom: red says how far across a
+    def basin(self, ring, z: float, deep: bool = False) -> None:
+        """Water with lanes, or that of the reactor, 3.2 times as long as wide. ring runs along the first lane and back along the last. The shader draws the bottom: red says how far across a
         place is, green how far along, blue holds the width in decimetres, and in place of the normal stands the way across."""
         q = np.c_[np.asarray(ring, float), np.full(4, z)]
+        if deep and np.cross((q[3] - q[0])[:2], (q[1] - q[0])[:2]) > 0:  # the shader takes the way along for the right hand of the way across
+            q = q[[3, 2, 1, 0]]
         across = q[3] - q[0]
         width = np.linalg.norm(across)
         spots = np.array([(0, 0), (0, 1), (1, 1), (1, 0)], float)
         k = [0, 1, 2, 0, 2, 3] if np.cross(q[1] - q[0], q[2] - q[0])[2] > 0 else [0, 2, 1, 0, 3, 2]
-        paint = np.c_[spots, np.full(4, (width * 10 / 255) ** 2), np.full(4, (MATERIALS.index("water") + 0.5) / 32.0)][k]
-        self.parts.append((q[k], np.tile(across / width, (6, 1)), np.zeros(6), paint))
+        paint = np.c_[spots, np.full(4, 0.0 if deep else (width * 10 / 255) ** 2), np.full(4, (MATERIALS.index("water") + 0.5) / 32.0)][k]
+        self.parts.append((q[k], np.tile(across / (20 if deep else width), (6, 1)), np.zeros(6), paint))
 
     def block(self, quad) -> None:
         """A face that stops the player and does not show."""
@@ -122,19 +123,19 @@ class Sheet:
             q = quads[s][::-1] if flip else quads[s]
             self.quad(*p[list(q)], colour, material, tint, solid=solid)
 
-    def arrays(self) -> dict[str, np.ndarray]:
+    def arrays(self, steps: int = 512) -> dict[str, np.ndarray]:
         """Vertices without repeats, and the triangles that use them. Turned to the axes of the game: y up, -z north.
 
-        A vertex is its place, the colour with the material in its alpha, and the normal with the mark of what takes a colour.
+        A vertex is its place in steps of a metre, the colour with the material in its alpha, and the normal with the mark of what takes a colour.
         """
         if not self.parts:
             return {}
         v, n, mark, c = (np.concatenate([p[i] for p in self.parts]) for i in range(4))
-        place = np.round(np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1) * 512).astype(np.int32)  # in 2 mm, which packs well
+        place = np.round(np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1) * steps).astype(np.int32)  # 2 mm pack well
         tint = np.round(np.clip(np.c_[np.sqrt(c[:, :3]), c[:, 3]], 0, 1) * 255).astype(np.int32)  # the root keeps dark tones apart
         way = np.round(np.stack([n[:, 0], n[:, 2], -n[:, 1], np.clip(mark, 0, 1)], 1) * 127).astype(np.int32)
         unique, index = np.unique(np.concatenate([place, tint, way], 1), axis=0, return_inverse=True)
-        return {"vertex": (unique[:, :3] / 512).astype("<f4"), "colour": unique[:, 3:7].astype("u1"), "normal": unique[:, 7:11].astype("i1"), "index": index.reshape(-1, 3)[:, ::-1].reshape(-1).astype("<i4")}
+        return {"vertex": (unique[:, :3] / steps).astype("<f4"), "colour": unique[:, 3:7].astype("u1"), "normal": unique[:, 7:11].astype("i1"), "index": index.reshape(-1, 3)[:, ::-1].reshape(-1).astype("<i4")}
 
 
 def _cut(shape) -> np.ndarray:
@@ -235,7 +236,7 @@ class Storey:
         self.house, self.level, self.windows = house, level, windows
         self.sheet = Sheet()
         self.leaves: list[tuple] = []  # hinge x, y, direction of the closed leaf, width, side to which it opens, kind
-        self.lamps: list[tuple] = []  # x, y, z, wide, long, turn
+        self.lamps: list[tuple] = []  # x, y, z, piece, turn
         self.signs: list[dict] = []
         self.inner: list[Polygon] = []
         self.high: list[float] = []
@@ -318,7 +319,7 @@ class Storey:
         elif shaft is not None:
             o, u, v = self._frame(shaft)
             c = o + u * shaft.landing / 2 + v * (shaft.width / 2 - HALF)
-            self.lamps.append((*c, high - 0.02, 0.3, 1.2, float(np.arctan2(v[1], v[0]))))
+            self.lamps.append((*c, high - 0.02, "batten_lamp", float(np.arctan2(v[1], v[0]))))
 
     def look(self, room: Room) -> dict:
         """What a room is made of. A house may have wishes of its own: looks = {kind or storey: dict(floor, ceiling, wall)}."""
@@ -476,7 +477,7 @@ class Storey:
     @staticmethod
     def _leaf(room: Room) -> str:
         return {"classroom": "glazed", "lecture": "glazed", "computer": "glazed", "lab": "glazed", "wetlab": "glazed", "cleanlab": "glazed", "workshop": "steel", "storage": "steel", "plant": "steel", "dorm": "wood", "guest": "wood", "toilet": "wood",
-                "court": "steel", "store": "steel", "hallroom": "steel", "theatre": "wood", "auditorium": "wood", "bedroom": "wood", "bath": "wood"}.get(room.kind, "plain")
+                "court": "steel", "store": "steel", "hallroom": "steel", "reactor": "steel", "control": "steel", "theatre": "wood", "auditorium": "wood", "bedroom": "wood", "bath": "wood"}.get(room.kind, "plain")
 
     def _floor_look(self, i: int) -> tuple:
         floor = self.look(self.level.rooms[i]).get("floor", "terrazzo") if i >= 0 else "terrazzo"
@@ -484,12 +485,22 @@ class Storey:
 
     # -------------------------------------------------------- lamps
 
+    def _lamp(self, room: Room, high: float) -> str:
+        """At home hangs a round one, under a bare ceiling a pair of tubes, and some houses have been fitted with flat ones since."""
+        if high > 4.4:
+            return "bay_lamp"
+        if self.house.kind in ("house", "flats") or room.kind in ("guest", "bedroom", "bath"):
+            return "dome_lamp"
+        part = zlib.crc32(f"lamp{self.house.key}".encode()) % 3
+        if self.look(room).get("ceiling", "paint") == "grid":
+            return "flat_lamp" if part == 0 else "panel_lamp"
+        return "panel_lamp" if part == 1 else "batten_lamp"
+
     def _lamps(self, room: Room, inner: Polygon, high: float) -> None:
         """Fittings in rows, about as many as the area needs."""
         from .plan import fill
-        big = high > 4.4
-        step = 5.5 if big else 3.6 if room.group == "corridor" else 3.0
-        wide, long = (0.7, 0.7) if big else (0.3, 1.2)
+        lamp = self._lamp(room, high)
+        step = 5.5 if lamp == "bay_lamp" else 3.6 if room.group == "corridor" or lamp == "dome_lamp" else 3.0
         if room.group == "corridor":
             for line in self.level.lines:
                 path = line.path.intersection(inner)
@@ -499,7 +510,7 @@ class Storey:
                     count = max(1, round(piece.length / step))
                     for k in range(count):
                         p, q = (np.array(piece.interpolate(np.clip((k + 0.5) / count * piece.length + d, 0, piece.length)).coords[0]) for d in (-0.2, 0.2))
-                        self.lamps.append((*((p + q) / 2), high - 0.02, wide, long, float(np.arctan2(*(q - p)[::-1])) - np.pi / 2))
+                        self.lamps.append((*((p + q) / 2), high - 0.02, lamp, float(np.arctan2(*(q - p)[::-1])) - np.pi / 2))
             return
         for x0, y0, x1, y1 in fill(inner, 1.5, 0.9, 3 if inner.area < 300 else 9, merge=0.2, fresh=True):
             nx, ny = max(1, round((x1 - x0) / step)), max(1, round((y1 - y0) / step))
@@ -507,7 +518,7 @@ class Storey:
                 continue
             for i in range(nx):
                 for j in range(ny):
-                    self.lamps.append((x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny, high - 0.02, wide, long, 0.0 if y1 - y0 > x1 - x0 else np.pi / 2))
+                    self.lamps.append((x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny, high - 0.02, lamp, 0.0 if y1 - y0 > x1 - x0 else np.pi / 2))
 
     # -------------------------------------------------------- stairs
 

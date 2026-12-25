@@ -31,7 +31,9 @@ def furnish(m: K.Campus) -> None:
         near = (high[:, 0] > x0) & (low[:, 0] < x1) & (high[:, 1] > y0) & (low[:, 1] < y1) & (high[:, 2] > top + 0.2) & (low[:, 2] < top + 7.0)
         lines = m.campus(corners[near][:, [0, 1, 2, 0], :2].reshape(-1, 2)).reshape(-1, 4, 2)
         solid = shapely.union_all(shapely.buffer(shapely.convex_hull(shapely.multipoints(lines)), 0.35, quad_segs=1))
-        room = free.buffer(-2.4).difference(solid)
+        exits = [d for d in house.doors if d.roof and abs(d.z - top) < 0.3]
+        ways = [Polygon(K.rect(*(d.place + K.outward(d.heading) * 2.0), 2.0, 4.0, d.heading)) for d in exits]
+        room = free.buffer(-2.4).difference(shapely.union_all([solid, *ways]))
         if room.is_empty:
             continue
         shapely.prepare(room)
@@ -53,7 +55,7 @@ def furnish(m: K.Campus) -> None:
                     return p
             return None
 
-        head = np.array(house.spec["head"][0]) if "head" in house.spec else None
+        head = np.array(house.spec["head"][0]) if exits else None
         over = top + 3.04  # the lid of the little house over the stairs, see shell._head()
         if head is None or not shape.contains(Point(head)):
             head = place(6.2, 4.6) if shape.area > 300 and top - min(v.base for v in house.volumes) > 9 else None

@@ -15,7 +15,7 @@ TARGET = ROOT / "godot" / "assets" / "sky" / "clouds.land"
 SIZE = (96, 48, 96)  # z, y (up), x of the noise for falling water and spray
 LUMPS = 96
 MAP, SPAN = 1024, 28000.0  # pixels and metres of the maps of heaps
-ICE = 1024
+ICE = 2048
 
 
 def _waves(cells: int, dice) -> np.ndarray:
@@ -95,27 +95,30 @@ def _layer(dice) -> np.ndarray:
     return _even(total)
 
 
-def _ice(dice):
-    """High clouds of ice: tufts from which threads are drawn out by the wind, here in one direction and there in another, in loose fields with blue between."""
-    row, column = np.mgrid[0:ICE, 0:ICE].astype(float)
-    field = lambda cells: gaussian_filter(dice.standard_normal((ICE, ICE)), ICE / cells / 2.5, mode="wrap")
+def _ice() -> np.ndarray:
+    """High clouds of ice: tufts from which threads are drawn out by the wind, in loose fields with blue between. The threads lie in a soft veil of their own."""
+    dice = np.random.default_rng(5)
+    row, column = np.mgrid[0:ICE, 0:ICE].astype(np.float32)
+    field = lambda cells: gaussian_filter(dice.standard_normal((ICE, ICE)).astype(np.float32), ICE / cells / 2.5, mode="wrap")
     unit = lambda a: (a - a.mean()) / a.std()
-    turn = unit(field(3)) * 0.55 + unit(field(9)) * 0.20 + unit(field(40)) * 0.04
-    bend = [unit(field(16)) * 6 + unit(field(70)) * 0.8 for _ in range(2)]
-    total = np.zeros((ICE, ICE))
-    for cells, long, share in ((60, 100, 1.0), (150, 70, 0.9), (380, 40, 0.6)):
+    wide = lambda a, share: gaussian_filter(a, share * ICE, mode="wrap")
+    turn = unit(field(3)) * 0.34 + unit(field(9)) * 0.13 + unit(field(40)) * 0.05
+    bend = [(unit(field(16)) * 5 + unit(field(70)) * 0.8) * ICE / 1024 for _ in range(2)]
+    threads = np.zeros((ICE, ICE), np.float32)
+    for cells, long, share in ((70, 0.083, 0.8), (190, 0.063, 1.0), (520, 0.039, 0.8)):
         fields = np.clip(unit(field(5)) * 0.8 + unit(field(17)) * 0.6 - 0.35, 0, None)
         heads = np.clip(unit(field(cells)) - 0.7, 0, None) * fields
-        y, x, light = row + bend[0], column + bend[1], np.zeros((ICE, ICE))
-        for step in range(long):
-            age = step / long
+        y, x, light = row + bend[0], column + bend[1], np.zeros((ICE, ICE), np.float32)
+        steps = int(long * ICE)
+        for step in range(steps):
+            age = step / steps
             light += map_coordinates(heads, [y, x], order=1, mode="grid-wrap") * np.exp(-2.2 * age)
-            way = map_coordinates(turn, [y, x], order=1, mode="grid-wrap") * (1.0 + 1.6 * age)
+            way = map_coordinates(turn, [y, x], order=1, mode="grid-wrap") * (1.0 + 0.9 * age)
             y, x = y - np.sin(way), x - np.cos(way)
-        total += light / light.std() * share
+        threads += light / light.std() * share
     veil = np.clip(unit(field(6)) * 0.6 + unit(field(18)) * 0.35 + unit(field(60)) * 0.12 - 0.3, 0, None)
-    total = total + veil * 0.8
-    return np.clip(total / np.percentile(total, 99.7), 0, 1) ** 0.9
+    total = threads * (0.35 + 0.5 * np.clip(unit(field(28)) * 0.5 + 0.7, 0, 2)) + wide(threads, 0.004) * 0.5 + wide(threads, 0.014) * 0.45 + veil * 0.5
+    return np.clip(total / np.percentile(total, 99.7), 0, 1)
 
 
 def make(target: Path = TARGET) -> Path:
@@ -136,6 +139,6 @@ def make(target: Path = TARGET) -> Path:
         _heaps(700, (260, 1700), 0.6, 0.75, dice) / high,
         _layer(dice)], -1)
     print("share of the sky:", (heaps[..., :3] > 0.02).mean((0, 1)).round(2))
-    files.write(target, {"noise": np.stack([pack(shape), pack(detail)], -1), "lumps": np.stack([pack(lumps / lumps.max()), pack(_even(soft))], -1), "heaps": pack(heaps), "ice": pack(_ice(dice))},
+    files.write(target, {"noise": np.stack([pack(shape), pack(detail)], -1), "lumps": np.stack([pack(lumps / lumps.max()), pack(_even(soft))], -1), "heaps": pack(heaps), "ice": pack(_ice())},
                 {"size": [SIZE[2], SIZE[1], SIZE[0]], "lumps": LUMPS, "map": MAP, "span": SPAN, "high": high, "ice": ICE})
     return target

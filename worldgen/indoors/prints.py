@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from . import paintings
+
 UNIT, SIDE = 16, 256
 # kind: width and height of a cell in units, and how many there are.
 KINDS = {"chart": (40, 28, 6), "poster": (18, 25, 28), "board": (62, 20, 4), "chalk": (62, 20, 4), "spines": (56, 16, 8), "goods": (56, 16, 4), "art": (20, 16, 13), "cloth": (16, 16, 6),
@@ -556,37 +558,6 @@ def _chart(k: int, w: int, h: int, turn) -> Image.Image:
     return im
 
 
-def _art(k: int, w: int, h: int, turn) -> Image.Image:
-    """Paintings: fields of colour, landscapes and ink."""
-    a, b, c = (np.array(v, float) for v in PALETTES[(k * 3 + 1) % 10])
-    y, x = np.mgrid[0:h, 0:w] / (h, w)[0]
-    if k % 4 == 0:
-        v = np.clip(y[..., None] * 1.0, 0, 1)
-        im = a * (1 - v) + b * v
-        for i in range(5):
-            line = 0.35 + 0.13 * i + 0.05 * np.sin(x * turn.uniform(4, 11) + i) + 0.02 * np.sin(x * 40 + i)
-            im = np.where((y > line)[..., None], im * 0.6 + a * (0.35 - 0.05 * i), im)
-    elif k % 4 == 1:
-        im = np.broadcast_to(c, (h, w, 3)).copy()
-        for i in range(12):
-            u, s, r, t = turn.uniform(0, 1.2), turn.uniform(0, 1), turn.uniform(0.05, 0.3), [a, b, a * 0.5, b * 0.7 + 60][i % 4]
-            m = np.hypot(x - u, y - s) < r if i % 2 else (abs(x - u) < r) & (abs(y - s) < r * 0.6)
-            im[m] = im[m] * 0.15 + t * 0.85
-    elif k % 4 == 2:  # ink
-        im = np.broadcast_to(np.array((232, 226, 210.0)), (h, w, 3)).copy()
-        for i in range(4):
-            line = 0.75 - 0.15 * i + 0.16 * np.abs(np.sin(x * (3 + i) + turn.uniform(0, 6))) * (-1) + 0.03 * np.sin(x * 31 + i)
-            m = np.clip((y - line) * 9, 0, 1) * np.clip(1 - (y - line) * 2.4, 0, 1)
-            im = im * (1 - 0.6 * m[..., None]) + np.array((36, 40, 46)) * 0.6 * m[..., None]
-    else:
-        v = sum(np.sin(x * turn.uniform(3, 22) + y * turn.uniform(-20, 20) + i) for i in range(5)) / 5
-        v = (v[..., None] + 1) / 2
-        im = a * (1 - v) + b * v
-        im = np.where(np.abs(v - 0.5) < 0.05, c, im)
-    im = im + turn.normal(0, 5, (h, w, 1)) + np.repeat(turn.normal(0, 4, (h, w // 6 + 1, 1)), 6, 1)[:, :w]
-    return Image.fromarray(np.clip(im, 0, 255).astype(np.uint8))
-
-
 def _cloth(k: int, w: int, h: int, turn) -> Image.Image:
     a, b, c = PALETTES[[4, 1, 8, 9, 5, 6][k]]
     if k == 1:  # peonies on red, as on old blankets
@@ -700,7 +671,7 @@ def _label(k: int, w: int, h: int, turn) -> Image.Image:
 
 def draw() -> Image.Image:
     sheet = Image.new("RGB", (SIDE * UNIT, SIDE * UNIT), (120, 120, 120))
-    make = {"chart": _chart, "poster": _poster, "spines": _spines, "goods": _goods, "art": _art, "cloth": _cloth, "paper": _paper, "cover": _cover, "screen": _screen, "menu": _menu, "sign": _sign, "clock": _clock, "exit": _exit, "keys": _keys, "label": _label,
+    make = {"chart": _chart, "poster": _poster, "spines": _spines, "goods": _goods, "art": paintings.draw, "cloth": _cloth, "paper": _paper, "cover": _cover, "screen": _screen, "menu": _menu, "sign": _sign, "clock": _clock, "exit": _exit, "keys": _keys, "label": _label,
             "board": lambda *a: _writing(*a, chalk=False), "chalk": lambda *a: _writing(*a, chalk=True)}
     for number, (kind, (w, h, _)) in enumerate(KINDS.items()):
         for k, (x, y) in enumerate(CELLS[kind]):

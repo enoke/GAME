@@ -29,6 +29,15 @@ static func open(name: String) -> ScenePackage:
 	return package
 
 
+## How many ordinary buildings stand in it.
+func houses() -> int:
+	var count: int = info.get("town", {}).get("count", 0)
+	for entry: Dictionary in info.get("models", []):
+		if entry.name == "建物":
+			count += int(entry.count)
+	return count
+
+
 func height_image(layer: String) -> Image:
 	return raw_image(info[layer].file, int(info[layer].size))
 

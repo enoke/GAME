@@ -8,6 +8,8 @@ const DROP := 45.0
 const LEAF := ["leaf_plain", "leaf_steel", "leaf_wood", "leaf_glazed", "leaf_lift"]
 const SWING := 1.75  # radians that a door opens
 const SIGNS := 10
+const HEAP := 4500  # corners in one piece of what is solid: the physics sorts the triangles when they are added, 60 ms for a whole storey
+const WORK := 3000  # microseconds in one step for all houses together, so that nobody notices how a storey is put together
 const QUIET := {"panel_lamp": true, "bay_lamp": true, "notice_board": true, "notice_board_b": true, "notice_board_c": true, "computer": true, "extinguisher": true, "projector": true, "whiteboard": true, "blackboard": true, "picture": true, "books": true, "papers": true, "mug": true, "drink": true, "bottle": true, "laptop": true, "desk_lamp": true, "pens": true, "tray": true, "tissue": true}  # throw no shadow
 const ACCENTS := [Color(0.45, 0.58, 0.55), Color(0.46, 0.53, 0.64), Color(0.66, 0.58, 0.44), Color(0.55, 0.60, 0.46), Color(0.62, 0.48, 0.42), Color(0.52, 0.53, 0.55)]  # the band along the walls
 
@@ -26,6 +28,8 @@ var _mutex := Mutex.new()
 var _results: Array = []
 var _jobs: Array[int] = []
 var _shader: Shader
+var _prints: Texture2D  # kept, because it would be read from the disk again for the next house
+var _until := 0  # when the work of this step has to stop
 var _boards: Array[Label3D] = []
 var _hint := Label.new()  # what one can do in a lift
 var _barrier := CollisionShape3D.new()  # stands in the door of a lift under way
@@ -34,6 +38,7 @@ var _spot := Vector3.ZERO
 
 func _ready() -> void:
 	_shader = load("res://shaders/indoors.gdshader")
+	_prints = load("res://assets/indoors/prints.png")
 	if _pieces.is_empty():
 		var file := LandFile.open("res://assets/indoors/pieces.land")
 		for kind: String in file.about.pieces:
@@ -83,7 +88,7 @@ func add(folder: String, at: Vector3) -> void:
 		var box := Rect2(entry.box[0], -entry.box[3], entry.box[2] - entry.box[0], entry.box[3] - entry.box[1])
 		var outline := _ring(entry.outline)
 		houses.append({"entry": entry, "path": folder.path_join(entry.key + ".land"), "place": place, "back": place.affine_inverse(), "box": box, "outline": outline, "middle": place * Vector3(box.get_center().x, 0, box.get_center().y),
-			"head": _ring(entry.get("head", [])), "reach": box.size.length() / 2.0, "plans": {}, "storeys": {}, "file": null, "node": null, "waiting": {}})
+			"head": _ring(entry.get("head", [])), "halls": entry.get("halls", []).map(func(hall: Array) -> Array: return [hall[0], _ring(hall[1])]), "reach": box.size.length() / 2.0, "plans": {}, "storeys": {}, "file": null, "node": null, "waiting": {}})
 	_warm_up()
 
 
@@ -130,6 +135,7 @@ func follow(spot: Vector3, at_once := false) -> void:
 	if at_once or spot.distance_squared_to(_checked) > 16.0:
 		_checked = spot
 		_near = houses.filter(func(house: Dictionary) -> bool: return house.node != null or house.file != null or (house.middle as Vector3).distance_to(spot) < house.reach + DROP + house.entry.high)
+	_until = Time.get_ticks_usec() + (WORK if not at_once else 1 << 40)
 	for round in (8 if at_once else 1):
 		for house in _near:
 			_plan(house, spot)
@@ -168,8 +174,10 @@ func _plan(house: Dictionary, spot: Vector3) -> void:
 	var about: Array = house.file.about.levels
 	var wanted := {}
 	var at: Vector3 = house.back * spot
+	var stands := -1
 	if _inside(house, at):
 		var k := _level(about, at.y - 0.9)
+		stands = k
 		if not house.storeys.has(k):
 			_insist(house, int(about[k].plan))
 		wanted = {k: 2}
@@ -196,12 +204,39 @@ func _plan(house: Dictionary, spot: Vector3) -> void:
 		if not house.plans.has(plan):
 			if not house.waiting.has(plan):
 				_start(house, plan, _read.bind(house.file, plan))
-		elif not house.storeys.has(k):
-			_put(house, k, wanted[k])
-			return  # one storey per step
-		elif house.storeys[k].full != (wanted[k] == 2):
-			house.storeys[k].full = wanted[k] == 2
-			house.storeys[k].furniture.visible = wanted[k] == 2
+			continue
+		if not house.storeys.has(k):
+			if Time.get_ticks_usec() > _until and k != stands:
+				return
+			_put(house, k)
+		house.storeys[k].furniture.visible = wanted[k] == 2
+		_finish(house, k, k == stands)
+
+
+## Add walls that stop the player, then furniture, as long as there is time. The player needs the floor under his feet in any case.
+func _finish(house: Dictionary, k: int, stands: bool) -> void:
+	var there: Dictionary = house.storeys[k]
+	var plan: Dictionary = house.plans[int(house.file.about.levels[k].plan)]
+	while there.solid < plan.heaps.size() and (stands or Time.get_ticks_usec() < _until):
+		var body := StaticBody3D.new()
+		var solid := CollisionShape3D.new()
+		solid.shape = plan.heaps[there.solid]
+		body.add_child(solid)
+		there.node.add_child(body)
+		there.solid += 1
+	while not there.missing.is_empty() and Time.get_ticks_usec() < _until:
+		_hang(there, there.missing.pop_back(), plan)
+
+
+## All copies of one piece of furniture on a storey.
+func _hang(there: Dictionary, kind: String, plan: Dictionary) -> void:
+	var copies := MultiMeshInstance3D.new()
+	copies.multimesh = plan.pieces[kind]
+	copies.material_override = there.varnish
+	copies.layers = Daylight.ROOMS
+	if _quiet[kind]:
+		copies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	(there.node if kind.ends_with("_lamp") else there.furniture).add_child(copies)
 
 
 ## The storey on which the player stands cannot wait for its turn: without it there is no floor.
@@ -225,9 +260,17 @@ static func _level(about: Array, height: float) -> int:
 
 
 func _inside(house: Dictionary, at: Vector3) -> bool:
-	if at.y < -0.6 or at.y > float(house.entry.high) + 0.5 or not (house.box as Rect2).grow(0.6).has_point(Vector2(at.x, at.z)):
+	if at.y < -0.6 or at.y > _top(house, at) + 0.5 or not (house.box as Rect2).grow(0.6).has_point(Vector2(at.x, at.z)):
 		return false
 	return not on_roof(house, at)
+
+
+## Up to where the house has rooms at this place: a hall may rise above the storeys around it.
+static func _top(house: Dictionary, at: Vector3) -> float:
+	for hall: Array in house.halls:
+		if Geometry2D.is_point_in_polygon(Vector2(at.x, at.z), hall[1]):
+			return hall[0]
+	return house.entry.high
 
 
 ## Whether somebody stands on the roof beside the head of the stair. at is in metres of the house.
@@ -241,7 +284,7 @@ func _enter(spot: Vector3) -> void:
 		if house.node == null:
 			continue
 		var at: Vector3 = house.back * spot
-		if _inside(house, at) and at.y < float(house.entry.high) and Geometry2D.is_point_in_polygon(Vector2(at.x, at.z), house.outline):
+		if _inside(house, at) and at.y < _top(house, at) and Geometry2D.is_point_in_polygon(Vector2(at.x, at.z), house.outline):
 			found = house
 			storey = _level(house.file.about.levels, at.y - 0.9)
 	if found.is_empty() != here.is_empty() or not found.is_empty() and found.path != here.path:
@@ -251,7 +294,7 @@ func _enter(spot: Vector3) -> void:
 			var box: Rect2 = found.box
 			var middle: Vector3 = found.middle
 			place = Vector4(middle.x, middle.z, cos(found.entry.turn), sin(found.entry.turn))
-			size = Vector4(box.size.x / 2.0 + 2.5, box.size.y / 2.0 + 2.5, middle.y - 1.0, middle.y + float(found.entry.high) + 1.0)
+			size = Vector4(box.size.x / 2.0 + 2.5, box.size.y / 2.0 + 2.5, middle.y - 1.0, middle.y + maxf(found.entry.high, found.halls.reduce(func(top: float, hall: Array) -> float: return maxf(top, hall[0]), 0.0)) + 1.0)
 		RenderingServer.global_shader_parameter_set("room_place", place)
 		RenderingServer.global_shader_parameter_set("room_size", size)
 	here = found
@@ -449,11 +492,11 @@ static func _many(kind: String, rows: PackedFloat32Array) -> MultiMesh:
 
 static func _read(file: LandFile, plan: int) -> Dictionary:
 	var name := "p%d" % plan
-	var shape := ConcavePolygonShape3D.new()
+	var solid: PackedVector3Array
 	var pieces := {}
 	var mesh: ArrayMesh
 	if file.has(name + ".solid"):  # a file from before the arrays were kept as steps
-		shape.set_faces(file.raw(name + ".solid").to_vector3_array())
+		solid = file.raw(name + ".solid").to_vector3_array()
 		for kind: String in file.about.plans[plan].pieces:
 			if _pieces.has(kind):
 				pieces[kind] = _many(kind, file.raw("%s.f.%s" % [name, kind]).to_float32_array())
@@ -461,21 +504,23 @@ static func _read(file: LandFile, plan: int) -> Dictionary:
 	else:
 		var stops := _places(file.raw(name + ".stops").to_int32_array())
 		var faces := _corners(file.raw(name + ".faces").to_int32_array())
-		var corners := PackedVector3Array()
-		corners.resize(faces.size())
+		solid.resize(faces.size())
 		for i in faces.size():
-			corners[i] = stops[faces[i]]
-		shape.set_faces(corners)
+			solid[i] = stops[faces[i]]
 		pieces = _furniture(file.about.plans[plan].pieces, file.raw(name + ".pieces").to_int32_array())
 		mesh = _faces(_places(file.raw(name + ".vertex").to_int32_array()), file.raw(name + ".colour"), file.raw(name + ".normal"), _corners(file.raw(name + ".index").to_int32_array()))
+	var heaps: Array[ConcavePolygonShape3D] = []
+	for i in range(0, solid.size(), HEAP):
+		heaps.append(ConcavePolygonShape3D.new())
+		heaps[-1].set_faces(solid.slice(i, i + HEAP))
 	var picture := Image.new()
 	picture.load_webp_from_buffer(file.raw(name + ".light"))
-	return {"mesh": mesh, "shape": shape, "pieces": pieces, "light": ImageTexture.create_from_image(picture), "light_place": file.about.plans[plan].light, "leaves": file.raw(name + ".leaves").to_float32_array() if file.has(name + ".leaves") else PackedFloat32Array(), "signs": file.about.plans[plan].signs}
+	return {"mesh": mesh, "heaps": heaps, "pieces": pieces, "light": ImageTexture.create_from_image(picture), "light_place": file.about.plans[plan].light, "leaves": file.raw(name + ".leaves").to_float32_array() if file.has(name + ".leaves") else PackedFloat32Array(), "signs": file.about.plans[plan].signs}
 
 
 # ---------------------------------------------------------------- putting a storey in its place
 
-func _put(house: Dictionary, k: int, wanted: int) -> void:
+func _put(house: Dictionary, k: int) -> void:
 	if house.node == null:
 		house.node = Node3D.new()
 		house.node.transform = house.place
@@ -485,30 +530,15 @@ func _put(house: Dictionary, k: int, wanted: int) -> void:
 	var plan: Dictionary = house.plans[int(about.plan)]
 	var paint := _look(house, about, plan, false)
 	var varnish := _look(house, about, plan, true)
-	if house.gate_look == null or is_equal_approx(house.entry.doors[0].z, about.z):
-		house.gate_look = varnish
-		house.gate_leaves.material_override = varnish
 	var node := Node3D.new()
 	node.position.y = about.z
 	var rooms := MeshInstance3D.new()
 	rooms.mesh = plan.mesh
 	rooms.material_override = paint
+	rooms.layers = Daylight.ROOMS
 	node.add_child(rooms)
-	var body := StaticBody3D.new()
-	var solid := CollisionShape3D.new()
-	solid.shape = plan.shape
-	body.add_child(solid)
-	node.add_child(body)
 	var furniture := Node3D.new()
-	furniture.visible = wanted == 2
 	node.add_child(furniture)
-	for kind: String in plan.pieces:
-		var copies := MultiMeshInstance3D.new()
-		copies.multimesh = plan.pieces[kind]
-		copies.material_override = varnish
-		if _quiet[kind]:
-			copies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		(node if kind.ends_with("_lamp") else furniture).add_child(copies)
 	var doors := []
 	var rows := {}
 	for i in range(0, plan.leaves.size(), 6):
@@ -523,10 +553,17 @@ func _put(house: Dictionary, k: int, wanted: int) -> void:
 		var copies := MultiMeshInstance3D.new()
 		copies.multimesh = _many(kind, rows[kind])
 		copies.material_override = varnish
+		copies.layers = Daylight.ROOMS
 		node.add_child(copies)
 		leaves[kind] = copies.multimesh
 	house.node.add_child(node)
-	house.storeys[k] = {"node": node, "furniture": furniture, "full": wanted == 2, "doors": doors, "leaves": leaves, "signs": plan.signs, "words": about.signs}
+	var there := {"node": node, "furniture": furniture, "varnish": varnish, "missing": [], "solid": 0, "doors": doors, "leaves": leaves, "signs": plan.signs, "words": about.signs}
+	house.storeys[k] = there
+	for kind: String in plan.pieces:
+		if kind.ends_with("_lamp"):
+			_hang(there, kind, plan)
+		else:
+			there.missing.append(kind)
 
 
 ## The materials of one storey, which know how light falls there.
@@ -537,7 +574,7 @@ func _look(house: Dictionary, about: Dictionary, plan: Dictionary, furniture: bo
 	var place: Array = plan.light_place
 	look.set_shader_parameter("furniture", furniture)
 	look.set_shader_parameter("accent", ACCENTS[hash(house.entry.key) % ACCENTS.size()].srgb_to_linear())
-	look.set_shader_parameter("prints", load("res://assets/indoors/prints.png"))
+	look.set_shader_parameter("prints", _prints)
 	look.set_shader_parameter("chart", plan.light)
 	look.set_shader_parameter("chart_place", Vector4(place[0], place[1], 1.0 / float(place[2]), 1.0 / float(place[3])))
 	look.set_shader_parameter("home", Vector4(at.x, at.z, cos(house.entry.turn), sin(house.entry.turn)))
@@ -564,20 +601,18 @@ func _hang_gates(house: Dictionary) -> void:
 	var many := MultiMesh.new()
 	many.transform_format = MultiMesh.TRANSFORM_3D
 	many.use_colors = true
-	many.mesh = _pieces["leaf_entrance"]
+	many.mesh = Models.gate()
 	var glass: Array = house.entry.doors.filter(func(door: Dictionary) -> bool: return not door.has("roof"))  # the one on the roof is of steel and belongs to its storey
 	many.instance_count = glass.size() * 2
 	for i: int in glass.size():
 		var door: Dictionary = glass[i]
 		var out := Vector3(cos(door.face), 0, -sin(door.face))
 		house.gates.append({"door": door, "out": out, "at": Vector3(door.place[0], door.z, -door.place[1]) - out * 0.12, "open": 0.0, "many": many, "index": i * 2})
-		many.set_instance_color(i * 2, Color(1, 1, 1, 0.2))
-		many.set_instance_color(i * 2 + 1, Color(1, 1, 1, 0.2))
+		many.set_instance_color(i * 2, Color(0.22, 0.225, 0.23, 0.0))
+		many.set_instance_color(i * 2 + 1, Color(0.22, 0.225, 0.23, 1.0))
 		_slide(house.gates[-1])
 	var copies := MultiMeshInstance3D.new()
 	copies.multimesh = many
-	house.gate_leaves = copies
-	house.gate_look = null
 	copies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	house.node.add_child(copies)
 

@@ -3,6 +3,7 @@ extends Node3D
 ## Builds the landscape of one scene package.
 
 const BACKDROP_CHUNKS := 8
+const Town := preload("res://scripts/town.gd")
 
 var package: ScenePackage
 var terrain: Terrain3D
@@ -10,6 +11,8 @@ var models: Models
 var lakes: Lakes
 var streams: Streams
 var streets: Streets
+var skyline: Skyline
+var town: Town  # ordinary houses, where they have been surveyed
 var trees: Trees
 var cover: GroundCover
 var rock_look := {}  # what stones need to look like the walls, see rock_skin.gdshaderinc
@@ -43,7 +46,19 @@ func build(source: ScenePackage) -> bool:
 		add_child(streets)
 		streets.put(streets.read(LandFile.open(package.folder.path_join(package.info.streets.file))), streets)
 		_draw_borders(package.picture(package.info.streets.borders))
+	if package.info.has("skyline"):
+		var houses := LandFile.open(package.folder.path_join(package.info.skyline.file))
+		var reach := float(houses.about.reach)
+		var part := float(houses.about.cell)
+		skyline = Skyline.new()
+		add_child(skyline)
+		skyline.put(Skyline.cells({"far": houses.raw("far"), "far.starts": houses.raw("far.starts")}, int(2.0 * reach / part), Vector2.ONE * -reach, part))
+	if package.info.has("town"):
+		town = Town.new()
+		add_child(town)
+		town.build(package.folder.path_join(package.info.town.file))
 	models = Models.new()
+	models.lamps.ground = ground
 	add_child(models)
 	models.build(package)
 	indoors = Indoors.new()
@@ -78,6 +93,10 @@ func follow(spot: Vector3, at_once := false) -> void:
 		streams.follow(spot)
 	if streets != null:
 		streets.follow(spot)
+	if skyline != null:
+		skyline.follow(Vector2(spot.x, spot.z), 100000 if at_once else 20)
+	if town != null:
+		town.follow(spot, at_once)
 	if cover != null:
 		cover.follow(spot, ground(spot.x, spot.z))
 
@@ -207,6 +226,8 @@ func _lay_materials(materials: Array) -> void:
 	terrain.material.set_shader_param("moss", keys.find("moss"))
 	terrain.material.set_shader_param("soil", keys.find("soil"))
 	terrain.material.set_shader_param("litter", keys.find("forest"))
+	terrain.material.set_shader_param("lawn", maxi(keys.find("lawn"), 0))
+	terrain.material.set_shader_param("bamboo_from", GroundCover.bamboo_line(package.info.lat, package.info.lon))
 	terrain.material.set_shader_param("litter_pictures", load("res://assets/terrain/turf.png"))
 	var green: Vector4 = paint[keys.find("moss")]
 	var cushions := smoothstep(0.95, 1.08, green.y / green.x)  # not in dry country

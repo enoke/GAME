@@ -14,7 +14,7 @@ from .ground import ROAD_WIDTH, road_width
 from .terrain import _along, sample
 
 # What the shader draws on a strip.
-LANE, STREET, AVENUE, ONEWAY, TRACK, SIDEWALK, CAMPUS = range(7)
+LANE, STREET, AVENUE, ONEWAY, TRACK, SIDEWALK, CAMPUS, MEDIAN = range(8)
 WIDE_ENOUGH = 3.5
 STEP = 4.0
 LIFT = 0.05
@@ -22,6 +22,8 @@ PAVEMENT, KERB = 2.4, 0.13  # width and height of a pavement for walkers
 STONE = 0.18  # width of a kerb without a pavement
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
 CROSSED = {"trunk", "primary", "secondary", "tertiary", "residential", "unclassified"}
+DIVIDED = CROSSED | {"motorway"}
+ISLAND = 0.7  # least width of what divides two carriageways
 
 
 def _style(item: dict, width: float) -> int:
@@ -86,8 +88,32 @@ def lines(features: list[dict], limit: float) -> list[dict]:
     return result
 
 
-def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: np.ndarray | None = None, urban: np.ndarray | None = None) -> dict[str, np.ndarray] | None:
-    """Strips over the middle of a square, from lines(). Position (game axes), place across and along in metres, width, distance to the next junction and style."""
+def _opposite(roads: list[dict], number: int, paved: shapely.STRtree) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What lies to the left of every point of a carriageway: metres to the edge of the one that leads back (inf if there is none), its number, and metres to its next junction."""
+    road, count = roads[number], len(roads[number]["line"])
+    gap, whose, open_road = np.full(count, np.inf), np.full(count, -1), np.full(count, 99.0)
+    divided = lambda r: r["item"]["kind"] == "highway" and r["item"]["type"] in DIVIDED and (r["item"]["tags"].get("oneway") == "yes" or r["item"]["type"] == "motorway")
+    if divided(road):
+        points = shapely.points(road["line"])
+        for k, other in zip(*paved.query(points, predicate="dwithin", distance=25.0)):
+            if other == number or not divided(roads[other]):
+                continue
+            far = roads[other]["line"] - road["line"][k]
+            q = int(np.hypot(*far.T).argmin())
+            if roads[other]["ahead"][q] @ road["ahead"][k] < -0.9 and far[q] @ road["side"][k] > 0:
+                free = shapely.distance(points[k], paved.geometries[other]) - (road["width"] + roads[other]["width"]) / 2
+                if free < gap[k]:
+                    gap[k], whose[k], open_road[k] = free, other, roads[other]["away"][q]
+    return gap, whose, open_road
+
+
+def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: np.ndarray | None = None, urban: np.ndarray | None = None, lots=()) -> dict[str, np.ndarray] | None:
+    """Strips over the middle of a square, from lines(). Position (game axes), place across and along in metres, width, distance to the next junction and style.
+
+    lots are parking places with a floor of their own: lanes that lead over one end at its edge.
+    """
+    lots = shapely.union_all(lots)
+    shapely.prepare(lots)
     parts = defaultdict(list)
     count = 0
     cell = lambda p: tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(p[:, 0], p[:, 1]))
@@ -112,6 +138,9 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
         i = np.nonzero((np.abs(middle) < limit).all(1))[0]
         if wet is not None and len(i):
             i = i[~wet[cell(middle[i])]]
+        if item["type"] == "service":
+            on_lot = shapely.contains_xy(lots, line)
+            i = i[~(on_lot[i] & on_lot[i + 1])]
         if not len(i):
             continue
         z = [sample(height, grid, line[:, 0] + side[:, 0] * s, line[:, 1] + side[:, 1] * s) for s in (width / 2, width / 4, 0.0, -width / 4, -width / 2)]
@@ -121,6 +150,20 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
         n = len(line)
         strip([np.column_stack([line + side * s, e]) for s, e in zip((width / 2, 0, -width / 2), edges)], (-width / 2, 0.0, width / 2), run,
               np.column_stack([np.full(n, width), np.clip(away, -9, 99), np.full(n, kind), np.full(n, float(item["type"] in CROSSED or kind == CAMPUS))]), i)
+        gap, whose, open_road = _opposite(roads, number, paved)
+        divided = (gap > -2.0) & (gap < 8.0)
+        # Only one of the two carriageways brings what stands between them. A side road from the right does not break it.
+        j = i[(divided & (whose > number) & (np.maximum(away, open_road) > 4.4))[[i, i + 1]].all(0)] if len(i) else i
+        if len(j):
+            wall = item["type"] in ("motorway", "trunk")  # concrete, else a low kerb around a bed of plants
+            half = np.where(divided, np.maximum(gap, ISLAND), ISLAND) / 2
+            half = np.minimum(half, 0.3) if wall else half
+            at = line + side * (width / 2 + np.where(divided, gap, 0.0) / 2)[:, None]
+            foot = np.maximum(edges[0], sample(height, grid, *(at + side * half[:, None]).T) + LIFT)
+            shape = [(1.0, -0.3), (0.95, 0.10), (0.45, 0.35), (0.35, 0.90)] if wall else [(1.0, -0.3), (0.98, KERB), (0.0, KERB + 0.02)]
+            profile = shape + [(-s, up) for s, up in reversed(shape[:-1] if not wall else shape)]
+            strip([np.column_stack([at + side * (half * s)[:, None], foot + up]) for s, up in profile], [half * s for s, _ in profile], run,
+                  np.column_stack([half * 2, np.full(n, 99.0), np.full(n, MEDIAN), np.full(n, float(not wall))]), j)
         if urban is None or not (kind == CAMPUS or width >= 9 and item["type"] in CROSSED):
             continue
         broad = STONE if kind == CAMPUS else PAVEMENT
@@ -128,8 +171,10 @@ def build(roads: list[dict], height: np.ndarray, grid: Grid, limit: float, wet: 
             walk = line + side * hand * (width / 2 + broad / 2)
             free = (away > 0.5) & (urban[cell(walk)] > (-1.0 if kind == CAMPUS else 0.2))
             spot, other = paved.query(shapely.points(walk), predicate="dwithin", distance=12.0)
-            gap = shapely.distance(shapely.points(walk[spot]), paved.geometries[other]) - halves[other] - broad / 2
-            free[spot[(gap < -0.1) & (other != number)]] = False
+            room = shapely.distance(shapely.points(walk[spot]), paved.geometries[other]) - halves[other] - broad / 2
+            free[spot[(room < -0.1) & (other != number)]] = False
+            if hand > 0:
+                free &= ~divided
             j = i[free[i] & free[i + 1]]
             if not len(j):
                 continue

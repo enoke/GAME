@@ -21,7 +21,6 @@ uniform float fringe = 0.0;  // how high the trees around a small water stand ab
 uniform int search = 26;  // steps in the search for mirrored land
 uniform int taps = 8;
 
-global uniform vec3 open_light;
 
 const vec2 WIND = vec2(7.0, 5.2);  // where it blows, as for the clouds
 

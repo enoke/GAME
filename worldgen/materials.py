@@ -57,14 +57,14 @@ MATERIALS = [
     Material("gravel", "rock_ground_02", "礫石", 3.0, (0.115, 0.110, 0.102), relief=0.03, gaps=0.7, mate="cobbles", share=0.4, damp=0.45),
     Material("sand", "coast_sand_04", "沙", 3.9, (0.300, 0.240, 0.160), variety=0.35, relief=0.01, gaps=0.3, damp=0.3),
     Material("path", "rocky_trail", "步道", 2.2, (0.160, 0.145, 0.120), relief=0.02, gaps=0.6, mate="soil", share=0.3, damp=0.1),
-    Material("soil", "brown_mud_03", "泥土", 1.8, (0.095, 0.072, 0.048), relief=0.04, gaps=0.6, mate="gravel", share=0.25, damp=0.3),
+    Material("soil", "dirt_floor", "泥土", 2.07, (0.095, 0.072, 0.048), relief=0.02, gaps=0.5, damp=0.3),
     Material("snow", "snow_02", "雪", 5.0, (0.800, 0.830, 0.870), relief=0.02, gaps=0.1),
     Material("forest", "forest_leaves_03", "林地", 2.3, (0.070, 0.058, 0.038), relief=0.03, gaps=0.8, mate="litter", share=0.5),
     Material("asphalt", "asphalt_pit_lane", "柏油", 2.0, (0.075, 0.075, 0.078), variety=0.2, relief=0.003, gaps=0.2),
     Material("paving", "precast_stone_paving", "鋪面", 2.24, (0.200, 0.185, 0.165), variety=0.4, relief=0.008, gaps=0.5, laid=1),
     Material("sett", "cobblestone_05", "石塊路", 2.4, (0.100, 0.095, 0.085), variety=0.3, relief=0.03, gaps=0.8, laid=1),
     Material("lawn", "", "草坪", 2.0, (0.068, 0.094, 0.030), variety=0.85, alive=0.5, relief=0.025, gaps=0.5),
-    Material("paddy", "brown_mud_03", "水田", 1.8, (0.070, 0.095, 0.030), texture="soil", alive=0.6, relief=0.04, gaps=0.6, damp=0.5),
+    Material("paddy", "dirt_floor", "水田", 2.07, (0.070, 0.095, 0.030), texture="soil", alive=0.6, relief=0.04, gaps=0.6, damp=0.5),
 ]
 # Textures that only lie in patches between the materials above.
 MATES = [

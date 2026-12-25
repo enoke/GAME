@@ -5,8 +5,10 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import shapely
 from PIL import Image, ImageChops, ImageDraw
 from scipy import ndimage
+from shapely.geometry import Polygon
 
 from ..colour import encode, luminance
 from ..geo import Grid
@@ -24,6 +26,7 @@ KIN = (("grass", "moss", "forest", "lawn", "paddy"), ("rock", "scree", "gravel",
 YARD = [0.118, 0.114, 0.106]  # old concrete, grey from dust and rain
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
+OWN = "worldgen:floor"  # floors that a landmark lays itself, see kit.py of the campus of 清華
 LOOSE = {"gravel", "fine_gravel", "compacted", "pebblestone", "ground", "dirt", "earth", "unpaved", "grass"}
 ROAD_WIDTH = {"motorway": 14, "trunk": 9, "primary": 8, "secondary": 7, "tertiary": 6, "motorway_link": 6, "trunk_link": 6, "primary_link": 6, "secondary_link": 5, "tertiary_link": 5, "living_street": 4, "unclassified": 5, "residential": 5, "service": 4, "track": 3}
 AREAS = {("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "bare_rock"): "rock", ("natural", "rock"): "rock",
@@ -112,7 +115,11 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
         if id(item) in laid and not (item["type"] in ROAD_WIDTH and shape == "line"):
             continue
         points = cells(item["points"])
-        if shape == "area" and (item["kind"], item["type"]) in AREAS:
+        if shape == "area" and OWN in tags and len(points) > 3:  # its edges are straight, so the paint stays well inside
+            for part in shapely.get_parts(Polygon(points).buffer(-2.4 / grid.spacing)):
+                if not part.is_empty:
+                    pen("floor").polygon(list(part.exterior.coords), fill=255)
+        elif shape == "area" and (item["kind"], item["type"]) in AREAS:
             name = AREAS[item["kind"], item["type"]]
             if name == "parking" and tags.get("surface"):
                 name = "road" if tags["surface"] in PAVED else "gravel" if tags["surface"] in LOOSE else "paving"
@@ -125,7 +132,7 @@ def _draw(features: list[dict], grid: Grid, laid: set = frozenset()) -> dict[str
                 sheets[name] = ImageChops.lighter(sheets[name], area)
         elif item["kind"] == "highway" and shape == "area" and item["type"] in ("pedestrian", "footway", "service", "platform"):
             pen("sett" if tags.get("surface") in SETTS else "paving" if item["type"] != "service" else "road").polygon(points, fill=255)
-        elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel") and tags.get("bridge", "no") == "no":
+        elif item["kind"] == "highway" and shape != "point" and not tags.get("tunnel") and tags.get("bridge", "no") == "no" and not str(tags.get("layer", "0")).startswith("-"):
             width = road_width(item) if item["type"] in ROAD_WIDTH else 2
             surface = tags.get("surface", "")
             hard = surface in PAVED or (not surface and width > 4)
@@ -195,13 +202,14 @@ def rice_grows(lat: float, lon: float) -> bool:
     return -11 < lat < 39 and (88 < lon < 146 or 73 < lon and lat < 27)
 
 
-def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0, town=None, rice: bool = False, laid: set = frozenset(), leaves: np.ndarray | None = None, lakes: np.ndarray | None = None) -> np.ndarray:
+def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarray, features: list[dict], resolution: float = 2.0, town=None, rice: bool = False, laid: set = frozenset(), leaves: np.ndarray | None = None, lakes: np.ndarray | None = None, tree_line: float = np.inf) -> np.ndarray:
     """How much of each material lies at every vertex. Shape (materials, size, size), summing to one.
 
     resolution is the real detail of the height data in metres. town, 0 to 1, says how urban the place is;
     without it the share of built-up land in this square decides. rice: flat fields are paddies.
     laid: ids of the features that are not painted, because walks.py and roads.py lay them.
     leaves: height of the leaves above the ground, from sources/canopy.py. lakes: where still water stands.
+    tree_line: metres above the sea, see planting.tree_line().
     """
     slope = slope_degrees(ndimage.gaussian_filter(height, 1.0) if grid.spacing < 10 else height, grid.spacing)
     green = fill(vegetation_index(reflect), 0.55)
@@ -251,6 +259,11 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     # Weak green under "trees" means scrub with stones between it, as above the tree line.
     scrub = trees * (1 - ramp(green + rough * 0.05, 0.42, 0.58))
     trees = trees - scrub
+    # What the satellite takes for woods up there is juniper between broken stones.
+    high = trees * ramp(height, tree_line - 120, tree_line + 120) if tree_line < height.max() + 120 else zero
+    trees = trees - high
+    out[INDEX["scree"]] += high * 0.75
+    out[INDEX["moss"]] += high * 0.25
     out[INDEX["forest"]] += trees * 0.93
     out[INDEX["moss"]] += trees * 0.07 + scrub * 0.55
     out[INDEX["scree"]] += scrub * 0.45
@@ -268,8 +281,9 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
     out[INDEX["snow"]] += part(lc.SNOW)
 
     marks = _draw(features, grid, laid) if grid.spacing < 10 else {}
-    if "campus" in marks:  # between the houses of schools lie lawns
-        for name, tended in (("paving", ramp(green + rough * 0.08, 0.20, 0.38)), ("grass", 1 - ramp(slope, 14, 22))):
+    if "campus" in marks:  # between the houses of schools lie lawns, and nobody paves the ground under trees
+        crowns = 0 if leaves is None else ndimage.gaussian_filter((np.nan_to_num(leaves) > 4).astype(np.float32), 1.0)
+        for name, tended in (("paving", np.maximum(ramp(green + rough * 0.08, 0.20, 0.38), 0.85 * crowns)), ("grass", 1 - ramp(slope, 14, 22))):
             yard = out[INDEX[name]] * marks["campus"] * tended
             out[INDEX[name]] -= yard
             out[INDEX["lawn"]] += yard
@@ -306,7 +320,7 @@ def weights(height: np.ndarray, grid: Grid, cover: np.ndarray, reflect: np.ndarr
         marks["road"] = np.maximum(marks.get("road", 0), marks["lane"] * street)
     if "road" in marks and np.any(street > 0):  # asphalt reaches up to the houses
         marks["road"] = np.maximum(marks["road"], ndimage.grey_dilation(marks["road"], size=(5, 5)) * street)
-    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None)):
+    for name, target, paved in (("stream", "gravel", "paving"), ("paving", "paving", None), ("path", "path", "paving"), ("gravel_road", "path", "asphalt"), ("sett", "sett", None), ("road", "asphalt", None), ("floor", "asphalt", None)):
         if name in marks:
             strength = marks[name] * 0.95
             hard = lived if name == "gravel_road" else street

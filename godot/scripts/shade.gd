@@ -7,9 +7,9 @@ extends Node3D
 const SPAN := 384.0  ## metres
 const SIZE := 768
 const STEP := 32.0  ## the player may go so far before the next picture
-const AGE := 4.0  ## seconds, because land and trees arrive bit by bit
+const AGE := 4.0  ## seconds, because land and trees arrive bit by bit; five times as many for who stands still
 const CELLS := 48  ## the bare ground is asked for at the corners of so many cells
-const ROWS := 7  ## in one frame
+const ROWS := 3  ## in one frame
 const DEEP := 500.0  ## metres above and below the player that count
 
 var ground := Callable()  ## height of the land, from x and z
@@ -67,7 +67,8 @@ func _process(delta: float) -> void:
 		return
 	if _row < 0:
 		var spot := camera.global_position
-		if _age < AGE and spot.distance_to(_next) < STEP:
+		var gone := spot.distance_to(_next)
+		if gone < STEP and (_age < AGE or gone < 5.0 and _age < 5.0 * AGE):
 			return
 		var jump := not _next.is_finite()
 		_next = spot.snapped(Vector3.ONE * SPAN / SIZE)

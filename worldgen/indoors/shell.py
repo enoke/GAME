@@ -145,7 +145,7 @@ def _doorway(m, house: House, since: dict, door: Door) -> None:
     out, side = np.array([np.sin(a), np.cos(a)]), np.array([-np.cos(a), np.sin(a)])
     p, w, deep = door.place, door.width / 2, house.depth + 0.02
     ring = lambda x, y0, y1: [p - side * x + out * y0, p + side * x + out * y0, p + side * x + out * y1, p - side * x + out * y1]
-    carve(m, since, Polygon(turn(ring(w, 0.62, -deep))), door.z + 0.03, door.z + door.high)
+    carve(m, since, Polygon(turn(ring(w, 0.62, -deep - 0.25))), door.z + 0.03, door.z + door.high)  # deeper than the wall: panes may stand back, and walls run a little askew
     frame, wall = door.frame, (0.42, 0.415, 0.39)
     e, z0, z1 = 0.0, door.z, door.z + door.high
     q = [p - side * w + out * e, p + side * w + out * e, p + side * w - out * deep, p - side * w - out * deep]
@@ -153,9 +153,9 @@ def _doorway(m, house: House, since: dict, door: Door) -> None:
     m.quad((*q[3], z1), (*q[2], z1), (*q[1], z1), (*q[0], z1), "plaster", wall)
     m.quad((*q[1], z0), (*q[1], z1), (*q[2], z1), (*q[2], z0), "plaster", wall)
     m.quad((*q[0], z1), (*q[0], z0), (*q[3], z0), (*q[3], z1), "plaster", wall)
-    # The leaves hang here in the game; from far away one dark pane stands for them.
-    s = p - out * 0.12
-    m.quad((*(s - side * w), z0), (*(s + side * w), z0), (*(s + side * w), z1), (*(s - side * w), z1), "doorway", (0.03, 0.036, 0.04), solid=False)
+    # The leaves hang here in the game; from far away one pane stands for them, on which the shader draws n leaves to both sides of the middle.
+    s, n = p - out * 0.12, max(1, round(w / 1.15))
+    m.quad((*(s - side * w), z0), (*(s + side * w), z0), (*(s + side * w), z1), (*(s - side * w), z1), "doorway", (0.22, 0.225, 0.23), solid=False, uv=[(-n * 2.8, 0), (n * 2.8, 0), (n * 2.8, 3.3), (-n * 2.8, 3.3)])
     for x in (-w, w):
         m.box((*(p + side * x * (1 + 0.045 / w) + out * 0.03), z0), (0.10, 0.16, door.high + 0.1), "painted_metal", frame, heading=door.heading, solid=False)
     m.box((*(p + out * 0.03), z1), (door.width, 0.16, 0.10), "painted_metal", frame, heading=door.heading, solid=False)

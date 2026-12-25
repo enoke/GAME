@@ -1,16 +1,9 @@
 """Walk through a finished storey on paper: which rooms can be reached, and along which way.
 
 Uses the same faces that stop the player in the game, so it finds furniture in front of doors as well as walls without one.
-
-python -m worldgen.indoors.check nthu|nycu [NAME...]: which parts of the outer shells stand in the rooms of a campus.
 """
 
 from __future__ import annotations
-
-import os
-import pickle
-import sys
-from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
@@ -160,84 +153,3 @@ def flights(storey, shaft) -> list[tuple[float, float, float]]:
     start, end = shaft.landing, shaft.landing + (n - 1) * TREAD
     spots = [(lane / 2, start - 0.55, 0.0), (lane / 2, end + 0.62, high / 2), (wide - lane / 2, end + 0.62, high / 2), (wide - lane / 2, start - 0.55, high)]
     return [(*(o + v * x + u * y), z) for x, y, z in spots]
-
-
-# ---------------------------------------------------------------- outer faces inside rooms
-
-def _spaces(blob: bytes) -> list[tuple]:
-    """The rooms of a house: storey, kind, label, outline a little inside the walls in metres of its builder, floor and ceiling."""
-    from .plan import lay_out
-    house = pickle.loads(blob)
-    try:
-        lay_out(house)
-    except Exception:  # noqa: BLE001  the insides tell what is wrong with it
-        return []
-    result = []
-    for level in house.levels:
-        for room in level.rooms:
-            for part in getattr(room.shape.buffer(-0.4), "geoms", [room.shape.buffer(-0.4)]):
-                if part.area > 0.2:
-                    result.append((level.index, room.kind, room.label, house.outside(part.exterior.coords), level.z, level.z + level.high * room.tall))
-    return result
-
-
-def strangers(m, names=(), workers: int = 6) -> list[dict]:
-    """Faces of a finished model that stand in the middle of a room, by house, storey, room and material, largest first."""
-    from shapely.geometry import Polygon
-    from .shell import subtract
-    houses = [h for h in m.houses if not names or h.name in names]
-    faces, marks = [], []
-    for k, ((surface, colour, *_), parts) in enumerate(m.groups.items()):
-        for v, *_ in parts:
-            faces.append(np.asarray(v, float).reshape(-1, 3, 3))
-            marks.append(np.full(len(faces[-1]), k))
-    faces, marks = np.concatenate(faces), np.concatenate(marks)
-    low, high, keys = faces.min(1), faces.max(1), list(m.groups)
-    area = lambda c: float(np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1).sum() / 2)
-    found = {}
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-    with ProcessPoolExecutor(min(workers, max(len(houses), 1))) as pool:
-        for house, spaces in zip(houses, pool.map(_spaces, [pickle.dumps(h) for h in houses])):
-            if not spaces:
-                continue
-            corners = np.concatenate([m.scene(np.asarray(v.shape.exterior.coords)[:, :2]) for v in house.volumes])
-            (x0, y0), (x1, y1) = corners.min(0), corners.max(0)
-            near = np.flatnonzero((low[:, 0] < x1) & (high[:, 0] > x0) & (low[:, 1] < y1) & (high[:, 1] > y0))
-            for storey, kind, label, ring, z0, z1 in spaces:
-                shape = Polygon(m.scene(np.asarray(ring)[:, :2]))
-                x0, y0, x1, y1 = shape.bounds
-                at = near[(low[near, 0] < x1) & (high[near, 0] > x0) & (low[near, 1] < y1) & (high[near, 1] > y0) & (low[near, 2] < z1 - 0.5) & (high[near, 2] > z0 + 0.1)]
-                for k in np.unique(marks[at]):
-                    c = faces[at[marks[at] == k]]
-                    blank = np.zeros((len(c) * 3, 5))
-                    left = subtract(c.reshape(-1, 3), blank[:, :3], blank[:, 3:], shape, z0 + 0.1, z1 - 0.5)[0].reshape(-1, 3, 3)
-                    much = area(c) - area(left)
-                    if much > 0.05:
-                        entry = found.setdefault((house.name, storey, kind, label, keys[k][0], keys[k][1]), [0.0, 0.0])
-                        entry[0] += much
-                        entry[1] = max(entry[1], float(np.clip(c[..., 2].max(), z0, z1) - z0))
-    rows = [dict(zip(("house", "storey", "kind", "label", "surface", "colour"), key), area=round(v[0], 2), top=round(v[1], 2)) for key, v in found.items()]
-    return sorted(rows, key=lambda r: -r["area"])
-
-
-def _campus(which: str):
-    """The finished shells of a campus, on the ground of its built scene."""
-    import importlib
-    import json
-    from ..compose import terrain
-    from ..config import SCENES_DIR
-    from ..geo import Grid, LocalFrame
-    from ..landmarks.nthu import kit
-    model = importlib.import_module(f"worldgen.landmarks.{which}")
-    folder = SCENES_DIR / "清華大學與交通大學"
-    scene, features = (json.loads((folder / f"{name}.json").read_text("utf-8")) for name in ("scene", "features"))
-    grid = Grid(scene["near"]["size"], scene["near"]["spacing"])
-    near = np.fromfile(folder / "near.r32", "<f4").reshape(grid.size, grid.size)
-    if hasattr(model, "amend"):
-        model.amend(features)
-    return model.build(LocalFrame(scene["lat"], scene["lon"]), lambda x, y: terrain.sample(near, grid, x, y), features)
-
-
-if __name__ == "__main__":
-    for r in strangers(_campus(sys.argv[1]), sys.argv[2:]):
-        print(f"{r['house']}  storey {r['storey']}  {r['kind']} {r['label']}  {r['surface']} {tuple(round(c, 2) for c in r['colour'])}  {r['area']} m2, up to {r['top']} m above the floor")

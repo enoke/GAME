@@ -135,13 +135,17 @@ static func pond() -> ShaderMaterial:
 
 
 ## Water mirrors the clouds that the sky shows in other mirrors. Mornings and evenings are calm, afternoons windy.
+## Clouds are slow and a campus has dozens of ponds, so every frame tells only some of them.
 static func follow_sky(from: Node, materials: Array[ShaderMaterial]) -> void:
 	var lights := from.get_tree().get_nodes_in_group("sun")
-	if lights.is_empty() or not lights[0].get_parent() is Daylight:
+	if materials.is_empty() or lights.is_empty() or not lights[0].get_parent() is Daylight:
 		return
 	var daylight: Daylight = lights[0].get_parent()
 	var wind := (0.35 + 0.65 * smoothstep(6.5, 12.0, daylight.hour) * smoothstep(19.5, 16.5, daylight.hour)) * (0.4 if daylight.weather == 4 else 1.0)
-	for water in materials:
+	var count := materials.size() if materials[-1].get_shader_parameter("map_a") == null else ceili(materials.size() / 8.0)
+	var first := Engine.get_process_frames() * count
+	for i in count:
+		var water := materials[(first + i) % materials.size()]
 		water.set_shader_parameter("breeze", wind)
 		water.set_shader_parameter("search", [16, 26, 48][Quality.level])
 		water.set_shader_parameter("taps", [3, 8, 20][Quality.level])

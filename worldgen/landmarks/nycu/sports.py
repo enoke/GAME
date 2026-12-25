@@ -15,10 +15,10 @@ RAISED = 1.5  # the floor of the gymnasium above the ground
 
 
 def arena(m: K.Campus, shape: Polygon, ground) -> float:
-    """A flat vault on white walls, carried by arched ribs that stand out above the roof. Heights estimated from aerial photos."""
+    """A flat vault on white walls, carried by arched ribs that stand out above the roof. Heights from the national 3D map."""
     floor, foot = P.levels(m, shape, ground)
-    eaves, rise = floor + 11.0, 4.0
-    K.block(m, shape, 3, 11.0 / 3, floor, foot, P.WHITE, wall=P.WHITE, bay=5.2, pier=2.2, sill=1.5, head=0.7, depth=0.35, parapet=0.0)
+    eaves, rise = floor + 13.5, 5.0
+    K.block(m, shape, 3, 4.5, floor, foot, P.WHITE, wall=P.WHITE, bay=5.2, pier=2.2, sill=1.5, head=0.7, depth=0.35, parapet=0.0)
     west, south, east, north = P.shrink(shape, 0.2).bounds
     t = np.linspace(0, 1, 15)
     arc = lambda y, lift=0.0: np.c_[west + (east - west) * t, np.full(15, y), eaves + lift + rise * np.sin(np.pi * t) ** 0.8]

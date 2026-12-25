@@ -5,6 +5,8 @@ render_mode cull_disabled, specular_schlick_ggx;
 #include "land.gdshaderinc"
 #include "shade.gdshaderinc"
 
+global uniform vec3 sunward;
+
 uniform sampler2DArray leaves : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap_anisotropic, repeat_disable;  // two plants beside each other in every layer, see worldgen/turf.py
 uniform vec4 herbs[32];  // two per material: number of the plant or -1 for ferns, share of the places taken, metres high, size of its colonies
@@ -12,7 +14,6 @@ uniform float side = 32.0;
 uniform float plants = 1600.0;
 uniform float reach = 80.0;
 uniform float fern_layer = 11.0;
-uniform float bamboo_from = 1e9;  // metres above the sea where dwarf bamboo leaves little room for others
 
 const float PLUMES = 17.0;  // silvergrass in flower; the picture before it is the same without
 
@@ -47,9 +48,12 @@ void vertex() {
 			}
 		}
 	}
+	if (sort >= PLUMES - 1.0 && sort <= PLUMES && land_tended(spot)) {
+		size = 0.0;
+	}
 	vec4 land = size > 0.0 ? land_surface(spot) : vec4(0.0, 1.0, 0.0, -1e5);
 	if (sort == PLUMES) {
-		sort -= step(0.4, hash(spot * 23.0));
+		sort -= step(0.25, hash(spot * 23.0));
 	}
 	if (land.w < -9e4 || land.y < 0.6 || land.w > bamboo_from && (sort > PLUMES || dice > 0.3)) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
@@ -79,13 +83,14 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	ALBEDO = leaf.rgb * bright;
 	if (sort == PLUMES) {
-		ALBEDO /= 1.0 + 2.0 * max(dot(leaf.rgb, vec3(0.333)) - 0.16, 0.0);  // threads of a plume shade each other
+		float pale = max(dot(leaf.rgb, vec3(0.333)) - 0.16, 0.0);
+		ALBEDO *= mix(vec3(1.0), vec3(1.0, 0.92, 0.78), min(pale * 5.0, 1.0)) / (1.0 + 5.0 * pale);  // threads of a plume shade each other
 	}
-	BACKLIGHT = vec3(0.42, 0.50, 0.14);  // the engine multiplies it with the colour
+	BACKLIGHT = vec3(0.42, 0.50, 0.14) * sun_reach(1.0 - UV.y, sunward);  // the engine multiplies it with the colour
 	AO = mix(1.0, 0.4, UV.y * UV.y);
 	AO_LIGHT_AFFECT = 0.5;
 	ROUGHNESS = 0.6;
-	SPECULAR = 0.3;
+	SPECULAR = 0.3 * land_shine((INV_VIEW_MATRIX * vec4(-VIEW, 0.0)).xyz, sunward);
 	NORMAL = normalize((VIEW_MATRIX * vec4(skyward, 0.0)).xyz);
 	float sky_seen = sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, vec3(0.0));
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only

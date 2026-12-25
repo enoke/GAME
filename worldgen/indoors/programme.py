@@ -80,7 +80,7 @@ ROOMS: dict[str, dict] = {
     "booth": dict(name="小吃攤", floor="tiles", ceiling="paint"),
     "guard": dict(name="警衛室", floor="vinyl", ceiling="paint"),
 }
-VIEWS = {"court", "badminton", "pool", "tennis", "hallroom", "atrium", "games", "practice"}  # halls that upper storeys look into
+VIEWS = {"court", "badminton", "pool", "tennis", "hallroom", "atrium", "gym", "practice"}  # halls that upper storeys look into
 CLOSED = {"toilet", "bath", "shower", "lift", "stairs", "changing"}  # nobody walks through these into another room
 
 BASE = dict(corridor=2.4, least=5.4, single=9.6, ring=25.5, room=8.6, alone=70.0, lobby=6.0)
@@ -184,7 +184,7 @@ def _deep(room, strip, t0: float, t1: float, spec: dict, house: House) -> list:
     from .plan import Room
     x = (np.asarray(room.shape.exterior.coords)[:, :2] - strip.a) @ strip.n
     deep, wide = float(x.max()), t1 - t0
-    most = {"office": 8.6, "dorm": 9.4, "guest": 9.4, "storage": 6.5, "clinic": 7.0, "bedroom": 6.5, "bath": 3.4, "living": 9.0, "dining": 7.0, "music": 5.5, "club": 9.5, "laundry": 7.5}.get(room.kind, 13.5)
+    most = {"office": 8.6, "dorm": 10.6, "guest": 9.4, "storage": 6.5, "clinic": 7.0, "bedroom": 6.5, "bath": 3.4, "living": 9.0, "dining": 7.0, "music": 5.5, "club": 9.5, "laundry": 7.5}.get(room.kind, 13.5)
     if deep <= most:
         return [room]
     front = min(most * 0.8, deep - 3.0)
@@ -192,7 +192,7 @@ def _deep(room, strip, t0: float, t1: float, spec: dict, house: House) -> list:
     before = whole(room.shape.intersection(strip.cell(t0 - 1, t1 + 1, -1.0, front)), 1.0)
     if not behind or not before:
         return [room]
-    kind = {"dorm": "dorm", "guest": "guest", "office": "storage", "bedroom": "bedroom", "bath": "bath", "living": "bedroom", "dining": "storage", "club": "storage"}.get(room.kind, back_room(behind[0].area, spec))
+    kind = {"dorm": "bath", "guest": "bath", "office": "storage", "bedroom": "bedroom", "bath": "bath", "living": "bedroom", "dining": "storage", "club": "storage"}.get(room.kind, back_room(behind[0].area, spec))
     if room.kind in CLOSED:  # a bath is no way through
         return [Room(whole(room.shape)[0], "bedroom" if house.kind in ("house", "flats") else "storage", beside=room.beside)]
     return [Room(before[0], room.kind, beside=room.beside), Room(behind[0], kind, beside=room.beside)]
@@ -275,14 +275,18 @@ def carve(house: House, levels: list, spec: dict, entries: list) -> None:
 def name_rooms(house: House, spec: dict) -> None:
     """Numbers as on Taiwanese campuses: the storey, then two digits along the corridor."""
     lowest = min((lv.index for lv in house.levels), default=0)
-    own = spec.get("names", {})
+    own, given = spec.get("names", {}), {}
     for level in house.levels:
         floor = level.index - lowest + 1
         level.floor = floor
         rooms = sorted((r for r in level.rooms if r.group in ("room", "hall")), key=lambda r: (round(r.shape.centroid.y / 9.0), r.shape.centroid.x) if spec.get("rows") else (round(r.shape.centroid.x / 2.0), r.shape.centroid.y))
         for i, room in enumerate(rooms):
             room.number = f"{floor}{i + 1:02d}"
-            room.label = own.get((floor, room.kind)) or own.get(room.kind) or ROOMS[room.kind]["name"]
+            label = own.get((floor, room.kind)) or own.get(room.kind) or ROOMS[room.kind]["name"]
+            if isinstance(label, tuple):  # several names, one after the other through the house
+                given[room.kind] = given.get(room.kind, -1) + 1
+                label = label[given[room.kind] % len(label)]
+            room.label = label
         sexes = 0
         for room in level.rooms:
             if room.kind == "toilet":

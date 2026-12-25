@@ -24,7 +24,6 @@ ROOMS = {
     "dorm_food": dict(STANDARD["canteen"], name="女二餐", door="double"),
     "food_hall": dict(STANDARD["canteen"], name="學生餐廳"),
     "club_hall": dict(STANDARD["lounge"], name="社團廣場"),
-    "games": dict(STANDARD["court"], name="綜合球場"),
     "practice": dict(STANDARD["badminton"], name="綜合練習場"),
 }
 
@@ -446,18 +445,6 @@ def concert(p):
             _balcony(p, side, 10, gallery[0][3], red)
 
 
-def games(p):
-    from . import furnish as F
-    F.court(p)
-    # A second set of markings for the volleyball team on the main court.
-    if min(p.wide, p.deep) < 37 and max(p.wide, p.deep) > 21:
-        x, y = (p.x0 + p.x1) / 2, (p.y0 + p.y1) / 2
-        flat = p.wide > p.deep
-        lines = [(q, -4.5, q + 0.05, 4.5) for q in (-3, 0, 3)]
-        F._lines(p, x, y, 18 if flat else 9, 9 if flat else 18, RUST, lines if flat else [(b, a, d, c) for a, b, c, d in lines])
-    p.row("bench", "door", 1.4, most=4, gap=0.4)
-
-
 def practice(p):
     from . import furnish as F
     F.badminton(p)
@@ -466,5 +453,5 @@ def practice(p):
 
 MAKE = {"code_lab": lab, "circuits": lab, "wafer_lab": wafer_lab, "chalk_hall": chalk_hall,
         "studio_stage": concert, "concert": concert, "food_hall": food, "dorm_food": food, "club_hall": gathering,
-        "commons_dorm": gathering, "haoran": haoran, "night_study": night_study, "games": games, "practice": practice}
+        "commons_dorm": gathering, "haoran": haoran, "night_study": night_study, "practice": practice}
 SPREAD = {"food_hall", "dorm_food", "night_study"}

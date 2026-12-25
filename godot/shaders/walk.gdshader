@@ -14,7 +14,7 @@ uniform sampler2D wear : filter_linear_mipmap_anisotropic, repeat_enable;  // se
 const int SLABS = 0, PAVERS = 1, WAVES = 2, PEBBLES = 3, GRANITE = 4, TURFSTONE = 5, POURED = 6, TAR = 7, SETTS = 8, LEAVES = 9;
 const int CARS = 10, SCOOTERS = 11, RUNNING = 12, COURT = 13, SOFT = 14;
 const float TILES[10] = {1.8, 2.0, 2.5, 1.56, 2.0, 1.8, 4.0, 2.0, 2.4, 2.3};
-const vec3 GREY = vec3(0.200, 0.192, 0.176), SAND = vec3(0.225, 0.190, 0.150), RED = vec3(0.190, 0.088, 0.062), DARK = vec3(0.118, 0.115, 0.108);
+const vec3 GREY = vec3(0.200, 0.192, 0.176), SAND = vec3(0.225, 0.190, 0.150), RED = vec3(0.168, 0.090, 0.069), DARK = vec3(0.118, 0.115, 0.108);
 
 varying flat vec4 kind;
 varying vec3 world;
@@ -151,8 +151,8 @@ void fragment() {
 		soft = hole;
 	} else if (layer == TAR) {
 		float old = 0.4 + 0.6 * seed;
-		colour = picture * mix(vec3(0.070, 0.070, 0.073), vec3(0.128, 0.126, 0.120), old) * (0.80 + 0.40 * close.g);
-		float crack = close.r * smoothstep(0.45, 0.8, old + patches.g * 0.4 - 0.2);
+		colour = picture * mix(vec3(0.056, 0.057, 0.060), vec3(0.094, 0.092, 0.089), old) * (0.86 + 0.28 * close.g);  // as in road.gdshader
+		float crack = close.r * smoothstep(0.84, 0.95, texture(land_fields, flat_ / 97.0).g) * smoothstep(0.5, 0.7, old);
 		colour *= 1.0 - 0.55 * crack;
 		rough = mix(rough, 0.95, old * 0.5);
 		if (fract(seed * 13.0) < 0.35 && style == TAR) {  // some paths are painted red
@@ -205,10 +205,11 @@ void fragment() {
 		colour *= 1.0 - (0.45 * oil * smoothstep(0.35, 0.8, close.g) + 0.10 * smoothstep(0.2, 0.0, abs(back - deep - 1.4) - 0.4)) * float(layer == TAR);
 	} else if (style == RUNNING) {
 		colour = mix(vec3(0.62), picture, 0.35) * vec3(0.265, 0.068, 0.042) * (0.86 + 0.28 * patches.g) * (0.93 + 0.14 * close.g);
-		paint = band(mod(UV.x + 0.61, 1.22) - 0.61, 0.025, grain) * step(0.03, UV.x);
+		float lanes = 1.0 - kind.z;  // the ends of the field have the same floor without lanes
+		paint = band(mod(UV.x + 0.61, 1.22) - 0.61, 0.025, grain) * step(0.03, UV.x) * lanes;
 		rough = 0.92;
 		lean *= 0.5;
-		colour = mix(colour, vec3(0.21, 0.13, 0.10), 0.35 * smoothstep(kind.y - 2.6, kind.y - 0.8, UV.x) * smoothstep(0.3, 0.7, fine.r));  // everybody runs on the inner lane
+		colour = mix(colour, vec3(0.21, 0.13, 0.10), 0.35 * smoothstep(kind.y - 2.6, kind.y - 0.8, UV.x) * smoothstep(0.3, 0.7, fine.r) * lanes);  // everybody runs on the inner lane
 	} else if (style == COURT) {
 		int which = int(fract(kind.x) * 100.0 + 0.5);
 		vec2 size = kind.yz, court = floor(UV / size);
@@ -238,7 +239,7 @@ void fragment() {
 	// ---- what rain, plants and feet leave behind
 	float sports = float(style >= RUNNING);
 	float shaded = 1.0 - sky_seen, age = 0.35 + 0.65 * fract(seed * 5.0);
-	colour *= mix(1.10, 0.70, smoothstep(0.35, 0.85, patches.g * 0.55 + patches.a * 0.2 + close.g * 0.25) * (1.0 - 0.5 * sports));
+	colour *= mix(1.05, 0.80, smoothstep(0.35, 0.85, patches.g * 0.55 + patches.a * 0.2 + close.g * 0.25) * (1.0 - 0.5 * sports));
 	// Moss in the joints where it stays damp, and in a line along walls.
 	float at_wall = smoothstep(0.45, 0.0, -border.y - 0.25 * fine.a) * step(-3.9, border.y);
 	float damp = clamp(shaded * 0.75 + at_wall * 0.7 + (patches.r - 0.5) * 0.8, 0.0, 1.0) * age * (1.0 - 0.8 * sports);
@@ -250,7 +251,8 @@ void fragment() {
 	float soil = (1.0 - 0.6 * wall) * smoothstep(0.035, -0.02, edge - 0.17 * max(fine.a - 0.38, 0.0) * age - 0.05 * close.b) * (1.0 - 0.7 * sports);
 	colour = mix(colour, mix(vec3(0.075, 0.058, 0.038), vec3(0.052, 0.062, 0.022), smoothstep(0.4, 0.7, patches.a)) * (0.6 + 0.8 * close.b), soil);
 	// Fallen leaves: whole drifts where the wind leaves them, along the edges and under trees.
-	float drift = smoothstep(0.9, 0.0, edge) * 0.16 + shaded * 0.34 * step(border.y, -0.4) + (fine.r - 0.5) * 0.35 + (patches.a - 0.5) * 0.25 - sports * 0.2;
+	float drift = smoothstep(0.9, 0.0, edge) * 0.12 + shaded * 0.30 * step(border.y, -0.4) - sports * 0.2;
+	drift += ((fine.r - 0.5) * 0.35 + (patches.a - 0.5) * 0.25) * clamp(1.6 * shaded + smoothstep(1.5, 0.3, edge), 0.0, 1.0);  // the wind sweeps open squares
 	vec2 fallen = world.xz / TILES[LEAVES];
 	vec4 leaf = textureGrad(pictures, vec3(fallen, float(LEAVES)), wx.xz / TILES[LEAVES], wy.xz / TILES[LEAVES]);
 	float covered = smoothstep(0.0, 0.10, leaf.a - 1.02 + clamp(drift, 0.0, 0.75)) * smoothstep(0.7, 0.9, face.y);

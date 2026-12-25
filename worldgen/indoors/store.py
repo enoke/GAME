@@ -121,7 +121,7 @@ def _raise(house: House, path: Path, made: str) -> dict:
             k = seen[mark] = len(plans)
             storey = Storey(house, level, windows, style)
             items = furnish(storey, _seed(house.key, mark.hex()), style)
-            items += [("bay_lamp" if wide > 0.5 else "panel_lamp", x, y, z, turn, 1, 1, 1, 1, 1, 1) for x, y, z, wide, _, turn in storey.lamps]
+            items += [(lamp, x, y, z, turn, 1, 1, 1, 1, 1, 1) for x, y, z, lamp, turn in storey.lamps]
             for part in _lid(house, level):
                 flat(storey.sheet, part, level.high - 0.03, (0.3, 0.3, 0.3), "paint", True)
             storey.finish()
@@ -157,7 +157,7 @@ def _raise(house: House, path: Path, made: str) -> dict:
     box = [round(float(v), 2) for v in np.concatenate([np.min([lv.shape.bounds for lv in house.levels], 0)[:2], np.max([lv.shape.bounds for lv in house.levels], 0)[2:]])]
     about = {"kind": "indoors", "name": house.name, "made": made, "levels": storeys, "plans": plans, "lifts": _lifts(house), "tour": tour}
     files.write(path, sections, about)
-    return {"key": house.key, "name": house.name, "use": house.kind, "z": round(z0, 3), "turn": round(house.turn, 5), "box": box, "high": round(house.levels[-1].z + house.levels[-1].high - z0, 2), "storeys": sum(not lv.roof for lv in house.levels), "rooms": rooms, **_head(house),
+    return {"key": house.key, "name": house.name, "use": house.kind, "z": round(z0, 3), "turn": round(house.turn, 5), "box": box, "high": round(house.levels[-1].z + house.levels[-1].high - z0, 2), "storeys": sum(not lv.roof for lv in house.levels), "rooms": rooms, **_head(house), **_halls(house),
             "area": round(sum(lv.shape.area for lv in house.levels)), "doors": doors, "lost": lost, "bytes": path.stat().st_size, "outline": [[round(float(v), 1) for v in p] for p in outline.simplify(0.3).exterior.coords]}
 
 
@@ -185,6 +185,13 @@ def _head(house: House) -> dict:
     """Where the head of the stair stands on the roof: its height above the lowest floor and its outline."""
     top = house.levels[-1]
     return {"roof": round(top.z - house.levels[0].z, 2), "head": [[round(float(v), 2) for v in p] for p in top.shape.buffer(house.depth, join_style="mitre").exterior.coords]} if top.roof else {}
+
+
+def _halls(house: House) -> dict:
+    """Halls that rise above the storeys around them: height of their ceiling above the lowest floor and outline."""
+    z0, top = house.levels[0].z, house.levels[-1].z + house.levels[-1].high
+    tall = [(level.z + level.high * r.tall, r.shape) for level in house.levels for r in level.rooms if level.z + level.high * r.tall > top + 0.3]
+    return {"halls": [[round(high - z0, 2), [[round(float(v), 2) for v in p] for p in shape.exterior.coords]] for high, shape in tall]} if tall else {}
 
 
 def _seen(house: House) -> dict[int, list[int]]:

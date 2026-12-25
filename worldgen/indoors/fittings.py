@@ -5,8 +5,6 @@ from __future__ import annotations
 import numpy as np
 from shapely.geometry import Point
 
-from .programme import ROOMS
-
 TEACH, WORK, HOME = {"classroom", "lecture", "seminar", "meeting", "computer"}, {"lab", "wetlab", "cleanlab", "workshop"}, {"dorm", "guest", "bedroom", "living"}
 WET = {"toilet", "shower", "changing", "bath", "laundry", "pool"}
 DESKS = {"office", "graduate", "admin", "clinic"}
@@ -15,10 +13,10 @@ PAPER = {"classroom": (("sheet", 0, 2), ("poster", 0, 2)), "lecture": (("sheet",
          "lab": (("wall_chart", 0, 2), ("warning", 1, 2), ("sheet", 1, 4), ("poster", 0, 2), ("coats", 0, 1), ("first_aid", 1, 1)), "wetlab": (("wall_chart", 0, 2), ("warning", 1, 3), ("sheet", 1, 3), ("coats", 1, 1), ("first_aid", 1, 1)),
          "cleanlab": (("warning", 1, 3), ("sheet", 0, 2)), "workshop": (("warning", 1, 3), ("wall_chart", 0, 1), ("first_aid", 1, 1), ("sheet", 0, 2)), "graduate": (("poster", 1, 4), ("sheet", 1, 5), ("calendar", 1, 1), ("wall_shelf", 0, 1)),
          "office": (("calendar", 0, 1), ("small_picture", 0, 2), ("wall_shelf", 0, 1), ("sheet", 0, 2), ("poster", 0, 1)), "admin": (("calendar", 1, 1), ("sheet", 1, 4), ("small_picture", 0, 1)), "lounge": (("framed_poster", 1, 3), ("small_picture", 0, 2)),
-         "study": (("warning", 1, 1), ("poster", 0, 2)), "dorm": (("poster", 1, 5), ("mirror", 0, 1), ("towels", 1, 1), ("calendar", 0, 1), ("wall_shelf", 0, 1)), "club": (("poster", 3, 7), ("sheet", 2, 6), ("wall_shelf", 1, 2), ("calendar", 0, 1)),
+         "study": (("warning", 1, 1), ("poster", 0, 2)), "dorm": (("poster", 0, 2), ("mirror", 0, 1), ("towels", 0, 1)), "club": (("poster", 3, 7), ("sheet", 2, 6), ("wall_shelf", 1, 2), ("calendar", 0, 1)),
          "music": (("poster", 1, 3), ("sheet", 0, 1)), "art": (("small_picture", 2, 5), ("poster", 1, 3), ("sheet", 1, 3)), "guest": (("small_picture", 1, 2), ("mirror", 1, 1)), "bedroom": (("small_picture", 0, 2), ("calendar", 0, 1), ("poster", 0, 1)),
          "living": (("small_picture", 1, 3), ("calendar", 0, 1)), "canteen": (("framed_poster", 1, 5), ("warning", 0, 2)), "cafe": (("framed_poster", 1, 4), ("small_picture", 1, 3)), "kitchen": (("warning", 1, 2), ("sheet", 1, 3), ("first_aid", 1, 1)),
-         "laundry": (("warning", 1, 1), ("sheet", 1, 2)), "shower": (("towels", 1, 2),), "clinic": (("wall_chart", 1, 1), ("sheet", 1, 3), ("first_aid", 1, 1)), "fitness": (("framed_poster", 1, 3), ("warning", 0, 1), ("mirror", 1, 3)), "dance": (("poster", 0, 2),),
+         "laundry": (("warning", 1, 1), ("sheet", 1, 2)), "shower": (("towels", 1, 2),), "clinic": (("poster", 1, 2), ("sheet", 1, 3), ("first_aid", 1, 1)), "fitness": (("framed_poster", 1, 3), ("warning", 0, 1), ("mirror", 1, 3)), "dance": (("poster", 0, 2),),
          "court": (("warning", 1, 2), ("sheet", 1, 2)), "storage": (("sheet", 0, 1),), "guard": (("sheet", 1, 3), ("calendar", 1, 1)), "library_desk": (("framed_poster", 0, 3),), "commons": (("framed_poster", 0, 3),), "shop": (("poster", 1, 4),)}
 SHADES = [(0.64, 0.60, 0.50), (0.42, 0.46, 0.48), (0.58, 0.58, 0.56), (0.38, 0.44, 0.40), (0.60, 0.50, 0.36)]
 CURTAINS = [(0.30, 0.34, 0.42), (0.46, 0.40, 0.30), (0.20, 0.30, 0.28), (0.44, 0.24, 0.20), (0.56, 0.54, 0.50)]
@@ -47,6 +45,8 @@ def fit(p, kind: str) -> None:
         for thing, least, most in PAPER.get(kind, ()):
             for _ in range(round(p.turn.integers(least, most + 1) * more)):
                 p.hang(thing, p.style["cloth"])
+        for thing in () if corridor else p.walled:
+            p.hang(thing, p.style["cloth"])
     if p.high < 4.4 and p.room.group != "lift":
         _above(p, kind)
     elif whole and p.high > 5.5 and _ceiling(p) in ("truss", "louvres"):
@@ -60,7 +60,7 @@ def _ceiling(p) -> str:
 def _doors(p, kind: str) -> None:
     """A light switch where the hand looks for it, and the green sign above doors of rooms for many."""
     level, i = p.storey.level, p.storey.level.rooms.index(p.room)
-    many = p.shape.area > 55 and kind not in HOME
+    many = p.shape.area > 55 and p.storey.house.kind not in ("house", "flats") and kind not in HOME
     for w in level.ways:
         if i not in w.rooms or w.style not in ("leaf", "double", "entrance"):
             continue
@@ -161,7 +161,7 @@ def _along(p, ceiling: str) -> None:
         if i not in w.rooms:
             continue
         other = w.rooms[0] if w.rooms[1] == i else w.rooms[1]
-        if (other < 0 or level.rooms[other].group == "stairs") and p.high > w.high + 0.30:
+        if (other < 0 or level.rooms[other].group == "stairs") and p.high > w.high + 0.30 and p.storey.house.kind != "house":
             q, along = p._point(w.place), np.array([w.along @ p.u, w.along @ p.n])
             n = np.array([-along[1], along[0]])
             n = n if p.shape.buffer(0.01).contains(Point(q + n * 0.5)) else -n
@@ -172,7 +172,7 @@ def _along(p, ceiling: str) -> None:
         p.hang("emergency_light")
         p.hang("switch")
     for _ in range(int(p.shape.length / 10)):
-        p.hang(p.pick(["poster", "sheet", "framed_poster", "poster", "wall_chart" if ROOMS and p.storey.house.kind in ("science", "chemistry", "engineering") else "poster"]))
+        p.hang(p.pick([*p.walled, *p.walled, "sheet", "poster"]))
     lamps = [p._point(v[:2]) for v in p.storey.lamps]
     for line in level.lines:
         path = line.path.intersection(p.inner)

@@ -5,7 +5,7 @@ global uniform vec4 sky_state;  // depth in the table, strength, share of the sk
 global uniform vec4 sky_night;  // the same two for the moon, light over towns, what is left without any lamp
 global uniform vec3 sky_sun;  // towards the sun, also when it is below the horizon
 global uniform vec2 sky_high;  // share of the dustier third of the table, light of the zenith at this height above the sea
-global uniform vec4 air_state;  // what dust takes from light per metre at the sea, height in which it gets a third, light of thick fog, share of it
+global uniform vec3 air_state;  // what dust takes from light per metre at the sea, height in which it gets a third, 1 in a fog
 global uniform vec3 sunward;  // towards whatever lights the ground, sun or moon
 
 vec3 _sky_from(vec3 way, vec3 lamp, float depth) {
@@ -27,8 +27,8 @@ vec3 sky_light(vec3 way) {
 		light += _sky_from(way, sunward, sky_night.x) * sky_night.y;
 	}
 	float up = max(way.y, 0.0);
-	light += vec3(1.0, 0.72, 0.46) * sky_night.z * exp(-up * 5.0) + vec3(0.55, 0.72, 1.0) * sky_night.w;
+	light += vec3(1.0, 0.78, 0.56) * sky_night.z * exp(-up * 2.2) + vec3(0.55, 0.72, 1.0) * sky_night.w;
 	// A closed layer of cloud is brightest overhead, inside a fog all directions are nearly the same.
-	float more = mix(2.0, 0.5, air_state.w);
+	float more = mix(2.0, 0.5, air_state.z);
 	return mix(light, vec3(0.96, 1.0, 1.05) * sky_state.w * (1.0 + more * up) / (1.0 + more * 0.667), sky_state.z);
 }

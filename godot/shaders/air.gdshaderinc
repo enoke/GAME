@@ -5,6 +5,7 @@
 #include "sky_light.gdshaderinc"
 
 global uniform vec4 air_mist;  // the same for mist that lies on low land: strength, its top above the sea, how softly it ends there
+global uniform vec3 open_light;  // what a white sheet on open ground gives back
 
 // Metres of air as dense as at the sea, on the way between two heights.
 float _air_path(float from, float to, float away, float scale) {
@@ -20,19 +21,27 @@ float _air_below(float from, float to, float level, float soft) {
 	return abs(a - b) < 1e-3 ? 1.0 / (1.0 + exp(-clamp(a, -30.0, 30.0))) : (fa - fb) / (a - b);
 }
 
+// Light of thick mist, and in w the share of what is behind that still comes through. Drops throw most of the light on in the same direction.
+vec4 air_misted(vec3 eye, vec3 point) {
+	vec3 way = point - eye;
+	float away = length(way);
+	float ahead = max(dot(way / max(away, 1e-3), sunward), 0.0) * (1.0 - sky_state.z);
+	// Land that lies much lower has a mist of its own or none.
+	float mist = air_mist.x > 0.0 ? air_mist.x * away * (_air_below(eye.y, point.y, air_mist.y, air_mist.z) - _air_below(eye.y, point.y, air_mist.y - 90.0, 20.0)) : 0.0;
+	return vec4(open_light * (0.7 + 1.3 * pow(ahead, 6.0)), exp(-max(mist, 0.0)));
+}
+
 // Light that the air adds, and in w the share of the light behind that it takes away.
 vec4 air_between(vec3 eye, vec3 point) {
 	vec3 way = point - eye;
 	float away = length(way);
 	// The first metres stand in the shade of trees and houses as often as not, and nobody sees haze there but in a fog.
-	away -= 60.0 * (1.0 - exp(-away / 60.0)) * (1.0 - air_state.w);
+	away -= 60.0 * (1.0 - exp(-away / 60.0)) * (1.0 - air_state.z);
 	vec3 lost = vec3(5.8e-6, 13.6e-6, 33.1e-6) * _air_path(eye.y, point.y, away, 8000.0) + air_state.x * _air_path(eye.y, point.y, away, air_state.y);
-	float mist = air_mist.x > 0.0 ? air_mist.x * away * _air_below(eye.y, point.y, air_mist.y, air_mist.z) : 0.0;
+	vec4 mist = air_misted(eye, point);
 	vec3 through = exp(-lost);
 	vec3 glow = sky_light(normalize(vec3(way.x, 0.0, way.z) + 1e-5)) * (1.0 - through);
-	float veil = exp(-mist);
-	glow = mix(vec3(0.97, 1.0, 1.03) * air_state.z, glow, veil);
-	return vec4(glow, 1.0 - dot(through, vec3(0.3, 0.45, 0.25)) * veil);
+	return vec4(mix(mist.rgb, glow, mist.w), 1.0 - dot(through, vec3(0.3, 0.45, 0.25)) * mist.w);
 }
 
 vec4 air_fog(vec3 eye, vec3 point) {

@@ -15,12 +15,19 @@ const ICE := [0.28, 0.4, 0.2, 0.0, 0.0]
 const LAND := 1  ## layers: everything that stands there; what only the camera from above sees, see shade.gd; and what it must not see
 const FROM_ABOVE := 2
 const LIGHT := 4
+const ROOMS := 8  ## the insides of houses, where no lamp of the street shines in
 const SENSITIVITY := 800.0  ## what Godot calls an average brightness of 1
-const ROOM := Vector2(0.03, 0.36)  ## how bright rooms are between which the camera makes up for the difference
+const ROOM := Vector2(0.03, 0.75)  ## how bright rooms are between which the camera makes up for the difference
 const LAMPLIGHT := 0.15  ## of the lamps in rooms on a floor. Real ones are weaker beside the sun, but no camera shows a lit room and the view from its window at once.
 const DUST_HIGH := 1400.0  ## metres in which the haze gets to a third
+## Cool air gathers on low land by night and is full of mist until the sun has warmed the ground: how much in which weather, and how thick it lies.
+const MISTY := [0.0010, 0.0015, 0.0006, 0.0004, 0.0]
+const MIST_DEEP := 16.0
+const LOWS := 15  ## places along each side of the square in which low land is looked for
+const LOW_STEP := 130.0  ## metres between them
 
 var latitude := 45.0
+var town := 0.0  ## 1 in a large city, whose lamps shine on the sky by night
 var month := 7
 var hour := 10.0
 var brightness := 1.0
@@ -39,6 +46,13 @@ var eye := CameraAttributesPractical.new()  ## opens up in woods and houses
 var indoors := false
 var _inside := 0.0  ## goes to 1 while the eye gets used to a room
 var _settling := 0  ## frames in which it does so at once
+var _glare := 0.0  ## 1 when one looks towards the sun
+var _asked := Vector3.INF  ## where low land was looked for the last time
+var _found := PackedFloat32Array()  ## heights that are known by now
+var _low := 0.0  ## height of the low land around
+var _flat := 0.0  ## 1 where cool air stays, 0 between mountains, where it flows away
+var _misty := 0.0  ## how much there would be of it on flat land
+var _mist := Vector4(0.0, 0.0, 7.0, 0.0)  ## see air_mist in air.gdshaderinc
 var sky_material := ShaderMaterial.new()
 var shadow_reach := 700.0
 var altitude := 0.0
@@ -46,7 +60,6 @@ var _exposure := DAY
 var _heights: Array  ## of the sun, in the table
 var _table := {}
 var grey := 0.0  ## share of the sky under one closed layer
-var ground_light := Color.BLACK  ## what the land throws back
 var _sky_light := [0.0, Color.BLACK, 0.0, 1.0]  ## strength of the table, colour of the clouds, light of a closed layer, thinness of the air
 var _sky_sheets: Array[Image]
 var _sky_table: ImageTexture3D  ## kept, because the renderer only knows its number
@@ -85,6 +98,7 @@ func _ready() -> void:
 	Clouds.cover_screen(air, load("res://shaders/air.gdshader"), -101)
 	add_child(air)
 	clouds.mirror = sky_material
+	clouds.land = air.material_override
 	add_child(clouds)
 	add_child(shade)
 	for thing: VisualInstance3D in [sun, air, clouds]:
@@ -151,6 +165,8 @@ func arrive(at_latitude: float) -> void:
 	brightness = 1.0
 	weather = 0
 	_arrived = true
+	_asked = Vector3.INF
+	_found.clear()
 	update()
 
 
@@ -211,15 +227,50 @@ func _process(delta: float) -> void:
 	_inside = move_toward(_inside, float(indoors), 1.0 if _settling > 0 else delta * 1.5)
 	_settling = maxi(_settling - 1, 0)
 	eye.auto_exposure_speed = 18.0 if _settling > 0 else 1.0
-	# In the open the exposure is fixed. Where the picture would come out dark, under trees, the camera opens up, by night a little.
+	# In the open update() has chosen the exposure. Where the picture would come out dark, under trees, the camera opens up, by night a little.
 	# In rooms it follows what is there, so that windows are brighter than the room by day and black by night.
 	var most := 0.19 / _exposure
-	eye.auto_exposure_scale = most * lerpf(1.0, 1.6, _inside)  # white walls shall come out white
+	eye.auto_exposure_scale = most * lerpf(_blinded(delta), 1.75, _inside)  # white walls shall come out white
 	eye.auto_exposure_max_sensitivity = lerpf(most, ROOM.y, _inside) * SENSITIVITY
-	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, 1.6, night()), ROOM.x, _inside) * SENSITIVITY
+	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, lerpf(1.6, 2.2, town), night()), ROOM.x, _inside) * SENSITIVITY
 	sun.directional_shadow_max_distance = lerpf(shadow_reach, 220.0, _inside)  # finer edges of the sun on the floor
-	sun.directional_shadow_pancake_size = lerpf(20.0, 0.0, _inside)  # with it the sun shines through the large walls of a house
+	sun.directional_shadow_pancake_size = lerpf(20.0, 90.0, _inside)  # a whole house has to fit: less squeezes or cuts large walls and roofs, and the sun shines through
 	darken_corners()
+	_find_low_land()
+
+
+## A few places per frame, again after a while of walking. A fifth of them lie lower than what counts as low.
+func _find_low_land() -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or not shade.ground.is_valid():
+		return
+	var spot := camera.global_position
+	if _found.is_empty() and Vector2(spot.x, spot.z).distance_to(Vector2(_asked.x, _asked.z)) > 300.0:
+		_asked = spot
+	elif _found.is_empty():
+		var goal := Vector4(_misty * _flat, _low + MIST_DEEP, _mist.z, 0.0)
+		if _mist != goal:
+			_mist = goal if _settling > 0 else Vector4(move_toward(_mist.x, goal.x, 1e-5), move_toward(_mist.y, goal.y, 0.05), goal.z, 0.0)
+			RenderingServer.global_shader_parameter_set("air_mist", _mist)
+		return
+	while _found.size() < LOWS * LOWS:
+		var at := Vector2(_found.size() % LOWS, _found.size() / LOWS) - Vector2.ONE * (LOWS - 1) * 0.5
+		_found.append(shade.ground.call(_asked.x + at.x * LOW_STEP, _asked.z + at.y * LOW_STEP))
+		if _found.size() % LOWS == 0 and _settling == 0:
+			return
+	_found.sort()
+	_low = _found[LOWS * LOWS / 5]
+	_flat = smoothstep(260.0, 110.0, _found[LOWS * LOWS * 4 / 5] - _found[LOWS * LOWS / 20])
+	_found.clear()
+
+
+## With the sun in the picture, or the glow where it has set, every camera closes by about two thirds of a stop.
+func _blinded(delta: float) -> float:
+	var camera := get_viewport().get_camera_3d()
+	var facing := -camera.global_basis.z.dot(sun_direction()) if camera != null else 0.0
+	var goal := smoothstep(0.55, 0.95, facing) * smoothstep(-9.0, -3.0, altitude) * (1.0 - grey)
+	_glare = move_toward(_glare, goal, 1.0 if _settling > 0 else delta * 0.8)
+	return lerpf(1.0, 0.62, _glare)
 
 
 ## Corners get dark from the depth of the picture alone, see air.gdshader, unless Godot does it, which is too slow for walking.
@@ -245,7 +296,8 @@ func update() -> void:
 	# From noon to night the light falls to a millionth. Exposure makes up for most of it, but not all: dusk may look like dusk.
 	var exposure := DAY * pow(NIGHT / DAY, smoothstep(12.0, -4.0, altitude))
 	# A grey card in the sun comes out half a stop brighter than the middle, as on most photographs of a fine day.
-	var goal := lerpf(2.35, 1.35, smoothstep(12.0, 0.0, altitude)) * lerpf(1.0, 0.06, smoothstep(0.0, -11.0, altitude))
+	# Around sunset the sky is many times brighter than the land, and one saves the sky.
+	var goal := lerpf(2.35, 1.35, smoothstep(12.0, 0.0, altitude)) * lerpf(1.0, 0.06, smoothstep(0.0, -11.0, altitude)) * (1.0 - 0.35 * smoothstep(4.0, -1.0, altitude) * smoothstep(-9.0, -5.0, altitude))
 	var strength := goal / (exposure * metered) if altitude > -14.0 else 0.0
 	var through := lerpf(now[2], 1.0, _above)
 	var layer := whole * strength * lerpf(1.0, 0.9, grey)
@@ -255,7 +307,7 @@ func update() -> void:
 	var moon := smoothstep(-5.0, -10.0, altitude)
 	var to_moon := Vector3(-to_sun.x, maxf(-to_sun.y, 0.35), -to_sun.z).normalized()
 	var moon_up := rad_to_deg(asin(to_moon.y))
-	var moonlight := MOON / _light("sun", moon_up).get_luminance() * moon
+	var moonlight := MOON * lerpf(1.0, 0.08, town) / _light("sun", moon_up).get_luminance() * moon  # exposed for street lamps, it is weak
 	if altitude < -5.0:
 		direct = _light("sun", moon_up) * moonlight
 		fill += _light("fill", moon_up) * moonlight
@@ -265,35 +317,39 @@ func update() -> void:
 	RenderingServer.global_shader_parameter_set("sky_sun", to_sun)
 	RenderingServer.global_shader_parameter_set("sky_high", Vector2(fposmod(_dust(), 1.0), thin_air))
 	RenderingServer.global_shader_parameter_set("sky_state", Vector4(_depth(altitude), strength * _light("fill", altitude).g, grey, layer))
-	RenderingServer.global_shader_parameter_set("sky_night", Vector4(_depth(moon_up), moonlight * _light("fill", moon_up).g, 0.004 * dark, 0.0012 * dark))
+	RenderingServer.global_shader_parameter_set("sky_night", Vector4(_depth(moon_up), moonlight * _light("fill", moon_up).g, lerpf(0.001, 0.035, town) * dark, 0.0012 * dark))
 	var glare := direct * lerpf(through, 0.0, grey)
-	# Under a closed layer half of the light still comes from above and not from all sides: soft shade under trees and eaves.
-	sun.light_angular_distance = lerpf(0.5, 14.0, grey)
+	# Under a closed layer a third of the light still comes from above and not from all sides: soft shade under trees and eaves.
+	sun.light_angular_distance = lerpf(0.5, 9.0, grey)
 	var from := lamp_way.slerp(Vector3.UP, 0.75 * grey).normalized()
 	sun.basis = Basis.looking_at(-from, Vector3.UP if absf(from.y) < 0.99 else Vector3.FORWARD)
-	_shine(glare + Color(0.96, 1.0, 1.05) * layer * 0.5 * grey)
+	_shine(glare + Color(0.96, 1.0, 1.05) * layer * 0.35 * grey)
 	fill = fill.lerp(Color(0.96, 1.0, 1.05) * layer, grey)
 	sky_material.set_shader_parameter("star_light", smoothstep(-6.0, -14.0, altitude) * 0.10 * (1.0 - grey))
 	sky_material.set_shader_parameter("disc", _vector(glare) * (900.0 if altitude > -5.0 else 14.0))
 	var open := _vector(glare * maxf(lamp_way.y, 0.0) + fill)
-	ground_light = Color(open.x * 0.10, open.y * 0.10, open.z * 0.075)
 	_sky_light = [strength * _light("fill", altitude).g, (direct * 0.45 + fill * 0.5) if altitude > -5.0 else fill, layer, thin_air]
-	sky_material.set_shader_parameter("ground", _vector(ground_light))
-	look.ambient_light_sky_contribution = lerpf(1.0, 0.55, grey)
+	var lamps := Vector3(1.0, 0.78, 0.56) * 0.035 * town * dark  # of a town, thrown back by its streets
+	sky_material.set_shader_parameter("ground", open * Vector3(0.10, 0.10, 0.075) + lamps)  # what the land throws back
+	look.ambient_light_sky_contribution = lerpf(1.0, 0.68, grey)
 	look.tonemap_exposure = exposure * brightness
 	_exposure = exposure
 	# At the far end 2 % of the contrast are left. Clean air alone takes 0.012 per kilometre.
 	var dust := maxf(3.9 / now[3] - 0.012, 0.001) / 1000.0
-	RenderingServer.global_shader_parameter_set("air_state", Vector4(dust, DUST_HIGH, layer * 0.8, smoothstep(5.0, 1.0, now[3])))
+	RenderingServer.global_shader_parameter_set("air_state", Vector3(dust, DUST_HIGH, smoothstep(5.0, 1.0, now[3])))
 	RenderingServer.global_shader_parameter_set("open_light", open)
+	var early := smoothstep(2.0, 4.5, hour) * smoothstep(22.0, 6.0, altitude) if hour < 12.0 else 0.0
+	_misty = MISTY[weather] * early
 	clouds.painting = grey < 1.0 and _above < 1.0
 	clouds.shape("kind", HEAPS[weather])
 	clouds.shape("to_sun", lamp_way)
+	var under := fill.get_luminance() * 1.3 / maxf(fill.get_luminance() + glare.get_luminance() * maxf(lamp_way.y, 0.15), 1e-6)  # white clouds beside it send light, too
+	air.material_override.set_shader_parameter("shaded", lerpf(clampf(under, 0.3, 1.0), 1.0, maxf(grey, _above)))
 	clouds.put("icy", ICE[weather])
 	clouds.put("sight", float(now[3]) * 700.0)
-	clouds.put("sunlight", _vector(direct))
+	clouds.put("sunlight", _vector(direct) * lerpf(1.0, 0.4, dark))
 	clouds.put("skylight", _vector(fill))
-	clouds.put("groundlight", open * 0.12)
+	clouds.put("groundlight", open * 0.12 + lamps)
 	# Windows see the sky, which is brighter low down than on the average, and the sunny land.
 	RenderingServer.global_shader_parameter_set("lamplight", LAMPLIGHT)
 	var white := _vector(fill) * 1.2 + open * 0.12

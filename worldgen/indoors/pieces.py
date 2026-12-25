@@ -33,6 +33,9 @@ class Piece(Sheet):
         self.size = size  # width and depth on the floor
         self.tall = solid  # height of the block that stops the player, 0 for none
 
+    def arrays(self, steps: int = 4096) -> dict[str, np.ndarray]:
+        return super().arrays(steps)  # a page lies half a millimetre above the next one
+
     @cached_property
     def reach(self) -> tuple[float, float]:
         """Its lowest and highest point."""
@@ -134,8 +137,8 @@ class Piece(Sheet):
             points, normals = rows(points - (0, y, z)) + (0, y, z), rows(normals)
         self.smooth(points, normals, faces, colour, material, tint)
 
-    def skin(self, grid, thick: float, colour, material="paint", tint: float = 0.0, closed: bool = False) -> None:
-        """A bent sheet through rows of points, seen from both sides. It shows its front where a row runs to the right and the next lies above."""
+    def skin(self, grid, thick: float, colour, material="paint", tint: float = 0.0, closed: bool = False, inside: bool = True) -> None:
+        """A bent sheet through rows of points, seen from both sides unless nobody can look inside. It shows its front where a row runs to the right and the next lies above."""
         p = np.asarray(grid, float)
         if closed:
             p = np.concatenate([p, p[:, :1]], 1)
@@ -143,12 +146,18 @@ class Piece(Sheet):
         if closed:
             a[:, 0] = a[:, -1] = (p[:, 1] - p[:, -2]) / 2
         n = np.cross(a, b)
-        n /= np.maximum(np.linalg.norm(n, axis=2), 1e-9)[..., None]
+        long = np.linalg.norm(n, axis=2)
+        n /= np.maximum(long, 1e-9)[..., None]
+        for i in np.flatnonzero((long < 1e-9).any(1)):  # rows drawn together in one point. A normal of length 0 blackens the pixel, and the eye of the camera with it
+            n[i, long[i] < 1e-9] = n[i - 1 if i else 1].mean(0) + (0, 0, 1e-6)
+            n[i] /= np.linalg.norm(n[i], axis=1)[:, None]
         rows, columns = p.shape[:2]
         k = (np.arange(rows - 1)[:, None] * columns + np.arange(columns - 1)).reshape(-1)
         faces = np.concatenate([np.c_[k, k + 1, k + columns + 1], np.c_[k, k + columns + 1, k + columns]])
         back = p - n * thick
         self.smooth(p, n, faces, colour, material, tint)
+        if not inside:
+            return
         self.smooth(back, -n, faces[:, ::-1], colour, material, tint)
         if thick < 0.004:
             return
@@ -161,8 +170,9 @@ class Piece(Sheet):
 
     def lathe(self, x, y, profile, colour, material="gloss", sides: int = 12, tint: float = 0.0) -> None:
         """Turned on a wheel: profile holds (radius, height) from the foot up."""
-        a = np.linspace(0, 2 * np.pi, sides, endpoint=False)
-        self.skin([[(x + r * np.cos(t), y + r * np.sin(t), z) for t in a] for r, z in profile], 0.0, colour, material, tint, closed=True)
+        a, radii = np.linspace(0, 2 * np.pi, sides, endpoint=False), [r for r, _ in profile]
+        open_ = radii[-1] > 0.03 or radii[0] == max(radii)  # one looks into a bowl from above and into a shade from below
+        self.skin([[(x + r * np.cos(t), y + r * np.sin(t), z) for t in a] for r, z in profile], 0.0, colour, material, tint, closed=True, inside=open_)
 
     def plate(self, ring, z0, z1, colour, material="paint", tint: float = 0.0) -> None:
         """A flat board of any outline, given against the clock."""
@@ -1294,13 +1304,6 @@ def picture(p):
     p.b(-0.95, -0.83, -0.03, -0.022, 1.30, 1.38, (0.66, 0.66, 0.64), "paint", sides="xXYzZ")
 
 
-@piece(0.7, 0.7, 1.2)
-def plinth(p):
-    p.b(-0.30, 0.30, -0.30, 0.30, 0, 0.95, WHITE, "paint")
-    p.round(0, 0, 0.95, 1.12, 0.14, ANY, "gloss", 1, sides=10, r1=0.20)
-    p.round(0, 0, 1.12, 1.38, 0.20, ANY, "gloss", 1, sides=10, r1=0.07)
-
-
 # ---------------------------------------------------------------- corridors, vehicles and fittings
 
 @piece(0.5, 0.5, 0.9)
@@ -1382,6 +1385,34 @@ def panel_lamp(p):
     p.b(-0.007, 0.007, -0.60, 0.60, -0.045, -0.004, silver, "metal", sides="xXz")
     for y in np.linspace(-0.5, 0.5, 9):
         p.b(-0.135, 0.135, y - 0.004, y + 0.004, -0.045, -0.015, silver, "metal", sides="yYz")
+
+
+@piece(0.6, 0.6)
+def flat_lamp(p):
+    """A sheet of light in the place of one tile of the ceiling."""
+    for x0, x1, y0, y1 in ((-0.30, -0.285, -0.30, 0.30), (0.285, 0.30, -0.30, 0.30), (-0.285, 0.285, -0.30, -0.285), (-0.285, 0.285, 0.285, 0.30)):
+        p.b(x0, x1, y0, y1, -0.012, 0.0, (0.62, 0.62, 0.61), "paint", sides="xXyYz")
+    p.quad((-0.285, 0.285, -0.008), (0.285, 0.285, -0.008), (0.285, -0.285, -0.008), (-0.285, -0.285, -0.008), (0.80, 0.82, 0.80), "lamp")
+
+
+@piece(0.20, 1.24)
+def batten_lamp(p):
+    """Two bare tubes on a white body, as they hang under every painted ceiling."""
+    white = (0.62, 0.62, 0.61)
+    p.skin([[(x, y, z) for x, z in ((-0.095, -0.012), (-0.045, -0.055), (0.045, -0.055), (0.095, -0.012))] for y in (-0.61, 0.61)], 0.0, white, "paint")
+    p.b(-0.095, 0.095, -0.62, -0.61, -0.075, 0.0, white, "paint"), p.b(-0.095, 0.095, 0.61, 0.62, -0.075, 0.0, white, "paint")
+    p.b(-0.095, 0.095, -0.61, 0.61, -0.012, 0.0, white, "paint", sides="xX")
+    for x in (-0.074, 0.074):
+        p.tube((x, -0.59, -0.055), (x, 0.59, -0.055), 0.013, (0.95, 0.97, 0.94), "lamp", 8)
+        for y in (-0.60, 0.60):
+            p.b(x - 0.012, x + 0.012, y - 0.012, y + 0.012, -0.072, -0.03, white, "paint")
+
+
+@piece(0.5, 0.5)
+def dome_lamp(p):
+    """A round lamp of milky plastic with a ring of wood, as in every living room."""
+    p.lathe(0, 0, [(0.235, -0.05), (0.25, -0.045), (0.25, 0.0)], (0.42, 0.26, 0.13), "timber", 26)
+    p.lathe(0, 0, [(0.0, -0.12), (0.09, -0.115), (0.17, -0.10), (0.22, -0.075), (0.235, -0.045)], (0.86, 0.80, 0.68), "lamp", 26)
 
 
 @piece(0.7, 0.7)

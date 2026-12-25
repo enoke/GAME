@@ -26,9 +26,9 @@ const WILD_SORT := [4, 0, 0.5, 0.8]
 ## What else grows in woods and meadows, from the poles to the tropics: number of the picture (two per layer of turf.py, -1 for ferns),
 ## share of the places, metres high, metres across a colony.
 const HERBS := [
-	[58.0, {"grass": [[20, 0.06, 0.24, 9.0], [22, 0.24, 0.60, 60.0]], "moss": [[24, 0.40, 0.24, 14.0], [25, 0.30, 0.22, 6.0]], "forest": [[-1, 0.30, 0.60, 9.0], [24, 0.30, 0.25, 9.0]], "lawn": [[21, 0.05, 0.10, 8.0]], "gravel": [[25, 0.03, 0.14, 9.0]]}],
-	[38.0, {"grass": [[20, 0.08, 0.34, 11.0], [21, 0.12, 0.24, 8.0]], "moss": [[24, 0.35, 0.28, 14.0], [20, 0.05, 0.26, 9.0]], "forest": [[-1, 0.60, 0.75, 9.0]], "lawn": [[21, 0.06, 0.11, 8.0]], "soil": [[19, 0.10, 0.35, 7.0]]}],
-	[0.0, {"grass": [[18, 0.16, 0.70, 8.0], [17, 0.07, 1.70, 16.0]], "moss": [[17, 0.16, 1.60, 14.0], [19, 0.12, 0.55, 8.0]], "forest": [[-1, 0.70, 0.90, 9.0]], "lawn": [[21, 0.05, 0.10, 8.0]], "soil": [[18, 0.12, 0.55, 7.0], [16, 0.05, 1.30, 12.0]], "gravel": [[16, 0.03, 1.10, 14.0]]}],
+	[58.0, {"grass": [[20, 0.06, 0.24, 9.0], [22, 0.24, 0.60, 60.0]], "moss": [[24, 0.40, 0.24, 14.0], [25, 0.30, 0.22, 6.0]], "forest": [[-1, 0.30, 0.60, 9.0], [24, 0.30, 0.25, 9.0]], "lawn": [[21, 0.02, 0.08, 8.0]], "gravel": [[25, 0.03, 0.14, 9.0]]}],
+	[38.0, {"grass": [[20, 0.08, 0.34, 11.0], [21, 0.12, 0.24, 8.0]], "moss": [[24, 0.35, 0.28, 14.0], [20, 0.05, 0.26, 9.0]], "forest": [[-1, 0.60, 0.75, 9.0]], "lawn": [[21, 0.03, 0.08, 8.0]], "soil": [[19, 0.10, 0.35, 7.0]]}],
+	[0.0, {"grass": [[18, 0.16, 0.70, 8.0], [17, 0.07, 1.70, 16.0]], "moss": [[17, 0.16, 1.60, 14.0], [19, 0.12, 0.55, 8.0]], "forest": [[-1, 0.70, 0.90, 9.0]], "lawn": [[21, 0.02, 0.08, 8.0]], "soil": [[18, 0.12, 0.55, 7.0], [16, 0.05, 1.30, 12.0]], "gravel": [[16, 0.03, 1.10, 14.0]]}],
 ]
 
 static var _meshes := {}
@@ -36,8 +36,14 @@ static var _meshes := {}
 var reach := 110.0
 var _terrain: Terrain3D
 var _layers: Array[Dictionary] = []
+var _vague := {}  # patches over land that has not been read yet
 var _last := Vector2.INF
 var _rock := -1
+
+
+## Dwarf bamboo covers the mountains of East Asia above the woods. Metres above the sea.
+static func bamboo_line(latitude: float, longitude: float) -> float:
+	return 2350.0 if longitude > 95.0 and longitude < 125.0 and latitude > 20.0 and latitude < 32.0 else 1e9
 
 
 func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: float, rock_look: Dictionary) -> void:
@@ -50,15 +56,11 @@ func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: flo
 	_layers[-1].steps = [14.0, 30.0]
 	turf.set_shader_parameter("pictures", pictures)
 	turf.set_shader_parameter("cards", float(CARDS))
-	# Dwarf bamboo covers the mountains of East Asia above the woods.
-	var bamboo := 2350.0 if longitude > 95.0 and longitude < 125.0 and latitude > 20.0 and latitude < 32.0 else 1e9
-	turf.set_shader_parameter("bamboo_from", bamboo)
 	if library != null:
 		var plants := _add("res://shaders/undergrowth.gdshader", PLANT_SIDE, _crosses(), 80.0)
 		plants.set_shader_parameter("leaves", library.leaves)
 		plants.set_shader_parameter("pictures", pictures)
 		plants.set_shader_parameter("plants", float(PLANTS))
-		plants.set_shader_parameter("bamboo_from", bamboo)
 	# Elephant ears and ginger grow in woods without frost.
 	var fronds := _add("res://shaders/fronds.gdshader", GRASS_SIDE, _rosettes(), 26.0)
 	_layers[-1].steps = [7.0]
@@ -108,6 +110,7 @@ func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: flo
 		layer.material.set_shader_parameter("sorts", sorts)
 		layer.material.set_shader_parameter("herbs", herbs)
 		layer.material.set_shader_parameter("side", layer.side)
+		layer.material.set_shader_parameter("bamboo_from", bamboo_line(latitude, longitude))
 	refresh()
 
 
@@ -167,7 +170,8 @@ func follow(spot: Vector3, ground: float) -> void:
 				nodes.erase(cell)
 		for cell: Vector2i in wanted:
 			var node: MeshInstance3D = nodes.get(cell)
-			if node == null:
+			var fresh := node == null
+			if fresh:
 				node = spare.pop_back() if not spare.is_empty() else null
 				if node == null:
 					node = MeshInstance3D.new()
@@ -176,15 +180,27 @@ func follow(spot: Vector3, ground: float) -> void:
 					add_child(node)
 				nodes[cell] = node
 				node.position = Vector3(cell.x * side, 0, cell.y * side)
-			var level := _terrain.data.get_height(Vector3((cell.x + 0.5) * side, 0, (cell.y + 0.5) * side))
-			node.custom_aabb = AABB(Vector3(-1, (level if not is_nan(level) else 0.0) - side * 1.5, -1), Vector3(side + 2, side * 3.0, side + 2))
-			if layer.has("steep"):
-				var span: Vector2 = layer.steep[cell]
-				node.custom_aabb = AABB(Vector3(-4, span.x - 6.0, -4), Vector3(side + 8, span.y - span.x + 12.0, side + 8))
-			var centre := Vector2(cell) * side + Vector2.ONE * side / 2.0
-			var gap := maxf(0.0, centre.distance_to(flat) - side * 0.71)
-			node.mesh = layer.mesh if layer.mesh is not Array else layer.mesh[layer.steps.reduce(func(sum: int, step: float) -> int: return sum + int(gap > step), 0)]
+			if fresh or _vague.has(node):  # asking for the height is slow, and a patch keeps its own
+				var level := _terrain.data.get_height(Vector3((cell.x + 0.5) * side, 0, (cell.y + 0.5) * side))
+				if is_nan(level):
+					level = 0.0
+					_vague[node] = true
+				else:
+					_vague.erase(node)
+				node.custom_aabb = AABB(Vector3(-1, level - side * 1.5, -1), Vector3(side + 2, side * 3.0, side + 2))
+				if layer.has("steep"):
+					var span: Vector2 = layer.steep[cell]
+					node.custom_aabb = AABB(Vector3(-4, span.x - 6.0, -4), Vector3(side + 8, span.y - span.x + 12.0, side + 8))
+			if layer.mesh is Array:
+				var gap := ((Vector2(cell) + Vector2.ONE * 0.5) * side).distance_to(flat) - side * 0.71
+				var step := 0
+				for limit: float in layer.steps:
+					step += int(gap > limit)
+				node.mesh = layer.mesh[step]
+			elif fresh:
+				node.mesh = layer.mesh
 		for node in spare:
+			_vague.erase(node)
 			node.queue_free()
 
 

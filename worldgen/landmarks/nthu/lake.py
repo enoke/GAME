@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 from ...mesh import Mesh
 from . import kit as K
+from .stops import Roads
 
 WALK, HEART, STRAIT, RED = "玲玲&國琳生態步道", "克恭橋", "克勤橋", "小紅橋"
 FREEBOARD = 0.55  # height of the decks above the water
@@ -315,7 +316,7 @@ def _piers(m: K.Campus, water: float) -> None:
 
 
 def _shore_lamps(m: K.Campus, features: list[dict], lake: Polygon) -> None:
-    near = lake.buffer(22)
+    near, roads = lake.buffer(22), Roads(features)
     for f in features:
         if f["kind"] != "highway" or f["shape"] != "line" or f["type"] not in ("footway", "path") or f["tags"].get("bridge"):
             continue
@@ -325,26 +326,101 @@ def _shore_lamps(m: K.Campus, features: list[dict], lake: Polygon) -> None:
         fine = K.along(m.points(f), 1.0)
         side = K.sideways(fine)
         spots = [fine[i] + side[i] * 1.6 for i in range(7, len(fine) - 3, 15)]
-        spots = [p for p in spots if not lake.buffer(0.5).contains(Point(p))]
+        spots = [p for p in spots if not lake.buffer(0.5).contains(Point(p)) and not roads.cover(m.scene(p))]
         if spots:
             m.stamp(K.bollard_lamp(), [(*p, m.at(*p) - 0.05) for p in spots])
 
 
 def _pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
     K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
-    if name == "荷塘":  # lotus leaves
-        turn = np.random.default_rng(3)
-        x0, y0, x1, y1 = shape.bounds
-        leaf = Mesh()
-        leaf.lathe((0, 0, 0), [(0.0, -0.02), (0.38, 0.0), (0.36, 0.03), (0.0, -0.01)], "painted_metal", (0.045, 0.13, 0.035), segments=9, solid=False)
-        spots = [p for p in turn.uniform((x0, y0), (x1, y1), (900, 2)) if shape.contains(Point(p))][:260]
-        m.stamp(leaf, np.c_[np.array(spots), water + turn.uniform(0.03, 0.55, len(spots))])
+    if name == "荷塘":
+        _lotus(m, shape, water)
         return
     edge = K.along(np.asarray(shape.buffer(0.6).exterior.coords), 1.6)
     turn = np.random.default_rng(len(edge))
-    stone = Mesh()
-    stone.lathe((0, 0, -0.3), [(0.42, 0), (0.45, 0.3), (0.30, 0.5), (0.0, 0.58)], "stone", (0.20, 0.19, 0.175), segments=7, smooth=False)
-    m.stamp(stone, np.c_[edge + turn.uniform(-0.25, 0.25, edge.shape), np.full(len(edge), water)], turn.uniform(0, 360, len(edge)))
+    spots, headings = np.c_[edge + turn.uniform(-0.25, 0.25, edge.shape), np.full(len(edge), water)], turn.uniform(0, 360, len(edge))
+    for k in range(5):
+        m.stamp(_boulder(k), spots[k::5], headings[k::5], 0.75 + 0.13 * k)
+
+
+def _boulder(seed: int) -> Mesh:
+    """A rough stone, half in the ground: what a dozen planes leave of a ball, with worn edges."""
+    m, turn = Mesh(), np.random.default_rng(seed)
+    n, rings = 8, 4  # there are eight hundred of them
+    a, h = np.arange(n) * 2 * np.pi / n, np.linspace(-0.7, 1.45, rings)
+    way = np.stack([np.cos(h)[:, None] * np.cos(a), np.cos(h)[:, None] * np.sin(a), np.repeat(np.sin(h)[:, None], n, 1)], -1).reshape(-1, 3)
+    cut = turn.normal(size=(12, 3))
+    cut /= np.linalg.norm(cut, axis=1)[:, None]
+    near = turn.uniform(0.34, 0.52, 12)
+    far = (np.maximum(way @ cut.T, 0) / near) ** 9
+    r = (far.sum(1) + 1e-4) ** (-1 / 9)
+    r *= 1 + 0.035 * np.sin(way @ turn.normal(0, 7, 3) + 1.3) + 0.02 * np.sin(way @ turn.normal(0, 15, 3))
+    v = way * r[:, None] * (1.0, 0.82, 0.78)
+    k = (np.arange(rings - 1)[:, None] * n + np.arange(n)).ravel()
+    on = (np.arange(rings - 1)[:, None] * n + (np.arange(n) + 1) % n).ravel()
+    top = n * (rings - 1)
+    faces = np.concatenate([np.c_[k, on, on + n], np.c_[k, on + n, k + n], np.c_[top + np.arange(1, n - 1), top + np.arange(2, n), np.full(n - 2, top)]])
+    m.add(v, faces, "rock", (0.20, 0.19, 0.175), smooth=True)
+    return m
+
+
+def _leaf(seed: int, kind: str) -> Mesh:
+    """A lotus leaf about its stalk. pad: swims, with a slit. up: a wide bowl above the water. old: brown and hanging."""
+    m, turn = Mesh(), np.random.default_rng(seed)
+    n = 11
+    slit = 0.16 if kind == "pad" else 0.0
+    a = np.linspace(slit, 2 * np.pi - slit, n) if slit else np.arange(n) * 2 * np.pi / n
+    p, q = turn.uniform(0, 6.3, 2)
+    wave = lambda r: r * (0.030 * np.sin(3 * a + p) + 0.022 * np.sin(5 * a + q))
+    rise = {"pad": (0.0, 0.004, 0.022), "up": (0.0, 0.05, 0.085), "old": (0.0, -0.03, -0.17)}[kind]
+    rows = [(0.55, rise[1], 0.4), (1.0, rise[2], 1.0)]
+    v = np.concatenate([[[0.0, 0.0, 0.0]], *[np.c_[r * (1 + 0.04 * np.sin(4 * a + q)) * np.cos(a), r * np.sin(a), z + wave(w) * (0.35 if kind == "pad" else 1.0)] for r, z, w in rows]])
+    last = n - 1 if slit else n
+    i, j = np.arange(last), (np.arange(last) + 1) % n
+    faces = np.concatenate([np.c_[np.zeros(last, int), 1 + i, 1 + j], np.c_[1 + i, 1 + n + i, 1 + n + j], np.c_[1 + i, 1 + n + j, 1 + j]])
+    fresh = [(0.050, 0.105, 0.045), (0.060, 0.125, 0.045), (0.042, 0.088, 0.040), (0.085, 0.120, 0.040)][seed % 4]
+    colour = (0.10, 0.070, 0.035) if kind == "old" else fresh
+    if kind != "pad":  # it leans on its stalk, so one sees some from below
+        v = v + np.c_[np.zeros((len(v), 2)), v[:, 0] * turn.uniform(0.12, 0.38)]
+        under = np.concatenate([v[:1], v[1 + n:]]) - (0, 0, 0.006)
+        m.add(under, np.c_[np.zeros(n, int), 1 + j, 1 + i], "painted_metal", tuple(1.5 * c for c in colour), solid=False, smooth=True)
+    m.add(v, faces, "painted_metal", colour, solid=False, smooth=True)
+    return m
+
+
+def _lotus(m: K.Campus, shape: Polygon, water: float) -> None:
+    """Lotus stands in crowds, the leaves above one another; between them pads swim, and here and there a flower."""
+    turn = np.random.default_rng(3)
+    x0, y0, x1, y1 = shape.bounds
+    inside = lambda q: np.array([p for p in q if shape.contains(Point(p))])
+    crowds = inside(turn.uniform((x0, y0), (x1, y1), (60, 2)))[:13]
+    stands = inside(np.concatenate([c + turn.normal(0, turn.uniform(1.6, 3.4), (46, 2)) for c in crowds]))
+    swims = inside(np.concatenate([turn.uniform((x0, y0), (x1, y1), (150, 2)), *(c + turn.normal(0, 4.2, (14, 2)) for c in crowds)]))
+    high = water + turn.uniform(0.18, 0.85, len(stands)) * turn.uniform(0.6, 1.0, len(stands))
+    kind = turn.random(len(stands))
+    for k in range(4):
+        m.stamp(_leaf(k, "pad"), np.c_[swims[k::4], np.full(len(swims[k::4]), water + 0.012 + 0.004 * k)], turn.uniform(0, 360, len(swims[k::4])), (0.16, 0.24, 0.30, 0.20)[k])
+        chosen = np.flatnonzero((kind >= 0.09) & (np.arange(len(stands)) % 4 == k))
+        m.stamp(_leaf(4 + k, "up"), np.c_[stands[chosen], high[chosen]], turn.uniform(0, 360, len(chosen)), (0.24, 0.31, 0.27, 0.20)[k])
+    old = np.flatnonzero(kind < 0.09)
+    m.stamp(_leaf(9, "old"), np.c_[stands[old], high[old]], turn.uniform(0, 360, len(old)), 0.22)
+    stalk = Mesh()
+    ring = lambda z: np.array([(0.006 * np.cos(t), 0.006 * np.sin(t), z) for t in np.arange(3) * 2.094])
+    i = np.arange(3)
+    stalk.add(np.concatenate([ring(-1.0), ring(0.0)]), np.concatenate([np.c_[i, (i + 1) % 3, (i + 1) % 3 + 3], np.c_[i, (i + 1) % 3 + 3, i + 3]]), "painted_metal", (0.07, 0.10, 0.04), solid=False)
+    m.stamp(stalk, np.c_[stands, high])
+    flower = Mesh()
+    for tilt, count, long, start in ((0.45, 6, 0.10, 0.0), (0.95, 7, 0.115, 0.4)):
+        for t in start + np.arange(count) * 2 * np.pi / count:
+            out, side, up = np.array([np.cos(t) * np.sin(tilt), np.sin(t) * np.sin(tilt), np.cos(tilt)]), np.array([-np.sin(t), np.cos(t), 0.0]), np.array([0, 0, 0.012])
+            v = np.array([(0, 0, 0), out * 0.5 * long + side * 0.028, out * long + up, out * 0.5 * long - side * 0.028])
+            for faces in ([[0, 1, 2], [0, 2, 3]], [[2, 1, 0], [3, 2, 0]]):
+                flower.add(v, faces, "painted_metal", (0.62, 0.30, 0.36), solid=False)
+    flower.lathe((0, 0, 0), [(0.0, 0.0), (0.012, 0.015), (0.020, 0.040), (0.0, 0.042)], "painted_metal", (0.42, 0.36, 0.06), segments=7, solid=False)
+    some = turn.permutation(len(stands))[:26]
+    blooms = np.c_[stands[some] + 0.12, high[some] + turn.uniform(0.10, 0.30, len(some))]
+    m.stamp(flower, blooms, turn.uniform(0, 360, len(some)), 1.1)
+    m.stamp(stalk, blooms)
 
 
 def _red_bridge(m: K.Campus, feature: dict, water: float) -> None:

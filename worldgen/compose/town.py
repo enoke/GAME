@@ -7,6 +7,7 @@ works on all of them together, and one shader paints shop fronts, windows, balco
 from __future__ import annotations
 
 import zlib
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -14,13 +15,15 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from ..colour import to_linear
-from ..geo import Grid
+from ..geo import Grid, LocalFrame
+from ..sources import houses_taiwan
 from .buildings import LEVELS, STOREY, number
 from .ground import ROAD_WIDTH, road_width
 from .terrain import sample
 
 # Kinds of surfaces for town.gdshader.
 TILED, PAINTED, SHEET, BRICK, GLASS, ROOF, ROOF_SHEET, ROOF_TILES, STEEL, SHED, SIGN = range(11)
+CELL, SOLID = 512.0, 64.0  # metres of a piece that the game loads, and of one that it makes solid
 FRONT = 16  # added when the wall faces a street
 SHOPS = 32  # added when that street is one with shops
 PLAIN = {"yes", "house", "residential", "apartments", "terrace", "detached", "semidetached_house", "commercial", "retail", "industrial", "warehouse", "garage", "garages", "shed", "roof", "farm", "farm_auxiliary", "barn", "hut", "office", "service", "greenhouse", "construction",
@@ -396,6 +399,47 @@ def build(houses: list[dict], height: np.ndarray, grid: Grid, features: list[dic
     seen = mine & ((tall > 4.5) | (area > 120))
     far = np.column_stack([centre, half * 0.97, along, foot, top, wall_colour, roof_colour])[seen]
     return {"parts": parts, "solid": solid, "far": far.astype(np.float32), "count": int(mine.sum()), "triangles": len(faces)}
+
+
+def around(mapped: list[dict], frame: LocalFrame, half: float, replaced=lambda f: False) -> tuple[list[dict], list[dict]]:
+    """merge() for the land around a place. Where no survey is known, all houses are those of the map."""
+    surveyed = []
+    if houses_taiwan.covers(frame.lat, frame.lon):
+        houses_taiwan.download(frame.bounds(half))
+        surveyed = houses_taiwan.features(frame, half)
+    return merge(mapped, surveyed, replaced)
+
+
+def outside(houses: list[dict], solid: np.ndarray, grid: Grid) -> list[dict]:
+    """Without the houses that stand mostly where something else stands."""
+    result = []
+    for house in houses:
+        p = np.asarray(house["points"], float)
+        spots = np.vstack([p, p.mean(0, keepdims=True), (p + p.mean(0)) / 2])
+        row, col = (np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(spots[:, 0], spots[:, 1]))
+        if solid[row, col].mean() < 0.4:
+            result.append(house)
+    return result
+
+
+def write(path: Path, houses: list[dict], height: np.ndarray, grid: Grid, features: list[dict]) -> int:
+    """The houses of a scene for town.gd: pieces of 512 m, boxes for the view from far away and triangles to walk against, sorted by cells. Returns how many there are."""
+    from ..region import files
+    from .skyline import instances
+
+    half = grid.size * grid.spacing / 2
+    crowd = build(houses, height, grid, features, half)
+    if not crowd:
+        return 0
+    sections = instances(crowd["far"], half, CELL) if len(crowd["far"]) else {}
+    sections |= {f"town.{c}_{r}.{k}": v for (c, r), part in crowd["parts"].items() for k, v in part.items()}
+    solid, count = crowd["solid"], int(2 * half / SOLID)
+    column, row = np.clip(np.floor((solid[:, :, [0, 2]].mean(1) + half) / SOLID).astype(int), 0, count - 1).T
+    code = row * count + column
+    sections["solid"] = (np.round(solid[np.argsort(code, kind="stable")] * 32) / 32).astype("<f4")
+    sections["solid.starts"] = np.concatenate([[0], np.cumsum(np.bincount(code, minlength=count * count))]).astype("<i4")
+    files.write(path, sections, {"half": half, "cell": CELL, "solid": SOLID, "parts": [[int(c), int(r)] for c, r in crowd["parts"]]})
+    return crowd["count"]
 
 
 def outlines_mask(houses: list[dict], grid: Grid, margin: float = 1.0) -> np.ndarray:

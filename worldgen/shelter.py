@@ -153,15 +153,17 @@ def _probe(cubes: Cubes, key: np.ndarray, points: np.ndarray, normals: np.ndarra
     return cubes.open(points[first] + pull, normals[first])[same]
 
 
-def bake(corner: np.ndarray, others: np.ndarray, fine: float, short: float = 3.0, rounds: int = 4, narrow: float = 1.0, fault: float = 0.12) -> tuple[np.ndarray, np.ndarray]:
+def bake(corner: np.ndarray, others: np.ndarray, fine: float, short: float = 3.0, rounds: int = 4, narrow: float = 1.0, fault: float = 0.12, calm: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """corner: triangles as (n, 3, 3). others: (n, 3, m), normals first. fine: metres of the smallest cubes. Returns both with walls divided where the light needs it, and the light as last column.
 
     Sides shorter than short stay whole, and triangles narrower than narrow never ask for a division: a window bar
-    has one value at each corner. There is room for a quarter more triangles, the worst faults come first.
+    has one value at each corner. Neither do those marked as calm, such as panes. There is room for a twelfth more
+    triangles, the worst faults come first.
     """
+    others = np.concatenate([others, np.broadcast_to(np.zeros(1) if calm is None else calm[:, None, None], (len(corner), 3, 1))], 2)
     cubes, normals = Cubes(corner, fine), others[..., :3]
     light = _probe(cubes, _corner_key(corner.reshape(-1, 3), normals.reshape(-1, 3)), corner.reshape(-1, 3), normals.reshape(-1, 3), np.repeat(corner.mean(1), 3, 0)).reshape(-1, 3)
-    room = max(len(corner) // 4, 20_000)
+    room = max(len(corner) // 12, 20_000)
     done_corner, done_other, done_light = [], [], []
     for _ in range(rounds):
         after = [1, 2, 0]
@@ -173,6 +175,7 @@ def bake(corner: np.ndarray, others: np.ndarray, fine: float, short: float = 3.0
         if not len(corner):
             break
         wide = np.linalg.norm(np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0]), axis=1) / long.max(1) > narrow
+        wide &= others[:, 0, -1] < 0.5
         # Three spots on every long side, seen the same way from both triangles that share it.
         a, b = corner.reshape(-1, 3), corner[:, after].reshape(-1, 3)
         na, nb = others[..., :3].reshape(-1, 3), others[:, after, :3].reshape(-1, 3)
@@ -216,7 +219,7 @@ def bake(corner: np.ndarray, others: np.ndarray, fine: float, short: float = 3.0
         done_corner.append(corner)
         done_other.append(others)
         done_light.append(light)
-    return np.concatenate(done_corner), np.concatenate([np.concatenate(done_other), np.concatenate(done_light)[..., None]], 2)
+    return np.concatenate(done_corner), np.concatenate([np.concatenate(done_other)[..., :-1], np.concatenate(done_light)[..., None]], 2)
 
 
 def _divide(v: np.ndarray, m: np.ndarray, cut: np.ndarray) -> np.ndarray:

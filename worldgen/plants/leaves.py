@@ -258,7 +258,7 @@ def paint(layer: str) -> tuple[Image.Image, Image.Image]:
     spots, facing, colours, gloss, solid = [], [], [], [], []
 
     # Leaves
-    x, y, bright = _surface(leaf, max(0.8 / (fine * leaf.long), 0.004))
+    x, y, bright = _surface(leaf, max(0.6 / (fine * leaf.long), 0.004))
     if not leaf.needle:
         bend = leaf.curl * dice.uniform(0.3, 1.6, len(foot))[:, None]
         along, down = np.sin(bend * y) / bend, (1 - np.cos(bend * y)) / bend

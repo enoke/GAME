@@ -11,7 +11,7 @@ from . import parts as P
 
 BRICK = (0.20, 0.045, 0.035)
 TOWER = 21.0  # height above the ground, estimated from photos against the two storeys
-STOREY = 3.7
+STOREY = 4.4
 
 
 def build(m: K.Campus, shape: Polygon, ground) -> float:
@@ -19,7 +19,7 @@ def build(m: K.Campus, shape: Polygon, ground) -> float:
     side = max(P.faces(shape), key=lambda f: f.n[1] * f.length)  # it looks north, to the lake and the car park
     lower = P.shrink(shape, 1.6)
     K.block(m, lower, 1, STOREY, floor, foot, **dict(RIBBON, wall=BRICK, surface="tiles", pier_colour=P.WHITE, bay=4.0, pier=0.8, parapet=0.0))
-    K.block(m, shape, 1, STOREY, floor + STOREY, floor + STOREY - 0.4, **dict(RIBBON, wall=P.WHITE, surface="mosaic", bay=3.4, pier=0.3, pier_colour=P.DARK, sill=0.9, depth=0.3))
+    K.block(m, shape, 1, STOREY, floor + STOREY, floor + STOREY - 0.4, **dict(RIBBON, wall=P.WHITE, surface="mosaic", bay=3.4, pier=0.3, pier_colour=P.DARK, sill=0.9, head=1.0, depth=0.3, parapet=1.5))
     K.lid(m, shape.difference(lower), floor + STOREY - 0.4, "concrete", P.WHITE, up=False)
     middle = side.length * 0.5
     K.entrance(m, lower, *side.at(middle, -1.6), floor, STOREY, 5.0, 1.0, 3.0, P.WHITE, posts_=False, wing=6, step=(0.35, 0.135, 0.095))

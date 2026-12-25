@@ -12,6 +12,7 @@ const WIND := Vector2(7.0, 5.2)  ## metres per second
 
 var material: ShaderMaterial
 var mirror: ShaderMaterial  ## the sky, which shows clouds only in mirrors and in the light on the land. Renewed with every map.
+var land: ShaderMaterial  ## the pass over the land, on which clouds throw their shade
 var painting := true
 var _maps: Array[SubViewport] = []
 var _paints: Array[ShaderMaterial] = []
@@ -81,12 +82,14 @@ func _ready() -> void:
 	var block := _block("lumps", Vector3i.ONE * int(about.lumps))
 	var heaps := _picture("heaps", int(about.map), Image.FORMAT_RGBA8)
 	var ice := _picture("ice", int(about.ice), Image.FORMAT_R8)
-	for screen: ShaderMaterial in [material, mirror] + _paints:
-		screen.set_shader_parameter("lumps", block)
+	for screen: ShaderMaterial in [material, mirror, land] + _paints:
 		screen.set_shader_parameter("heaps", heaps)
-		screen.set_shader_parameter("ice", ice)
 		screen.set_shader_parameter("thick", THICK)
 		screen.set_shader_parameter("span", about.span)
+		if screen == land:
+			continue
+		screen.set_shader_parameter("lumps", block)
+		screen.set_shader_parameter("ice", ice)
 		if not screen in _paints:
 			screen.set_shader_parameter("map_a", _maps[0].get_texture())
 			screen.set_shader_parameter("map_b", _maps[1].get_texture())
@@ -100,6 +103,7 @@ func put(name: String, value: Variant) -> void:
 ## Values that change what a map looks like.
 func shape(name: String, value: Variant) -> void:
 	put(name, value)
+	land.set_shader_parameter(name, value)
 	for paint in _paints:
 		paint.set_shader_parameter(name, value)
 
@@ -112,6 +116,7 @@ func hurry() -> void:
 func _process(delta: float) -> void:
 	_moved += WIND * delta
 	material.set_shader_parameter("moved", _moved)
+	land.set_shader_parameter("moved", _moved)
 	if not painting:
 		return
 	var eye := get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() != null else Vector3.ZERO

@@ -3,7 +3,7 @@ render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never, depth_test_
 // Draws the clouds over the finished picture and cuts them off by whatever stands in front. From below they come out of the map.
 // From within, from above and for photographs every pixel looks for itself: from a high mountain one looks down on them.
 
-#include "sky_light.gdshaderinc"
+#include "air.gdshaderinc"
 #include "clouds.gdshaderinc"
 
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
@@ -52,6 +52,7 @@ void fragment() {
 	if (kind.a > 0.0 && eye.y < base) {
 		all = mix(all, layer_towards(eye, way, seen), kind.a * fading);
 	}
+	all *= air_misted(eye, eye + way * min(seen, 8000.0)).w;
 	if (all.a < 0.002) {
 		discard;
 	}

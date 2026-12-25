@@ -6,7 +6,7 @@ const FOLDER := "res://assets/plants/"
 const FILE := FOLDER + "library.res"
 const FRAME := 128  # pixels per picture of a distant tree
 const TURNS := 8
-const LEVELS := 3  # close up, from about 15 m, from about 50 m
+const LEVELS := 4  # close up, from about 15 m, from about 40 m, and one that only throws shadows
 const RISES := [0.0, 30.0, 62.0]
 
 @export var kinds: Array = []

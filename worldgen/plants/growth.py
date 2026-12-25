@@ -3,7 +3,8 @@
 Lengths are metres for a tree of the kind's usual height. Axes are those of the game: y up.
 A plant is a list of arrays: position, normal, uv, colour. Colour holds the layer of the picture (/64), how much of the sky
 can be seen from there, how far the part swings in the wind, and whether it is bark (0) or leaf (1).
-Every plant is made three times: for close up, for 15 to 50 m, and for up to 150 m. All three carry their leaves in the same places.
+Every plant is made three times: for close up, for 15 to 40 m, and for up to 120 m. All three carry their leaves in the same places.
+A fourth one is only there to throw the shadows of the others.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from scipy.spatial import cKDTree
 from .leaves import LAYERS, outline, span
 
 BARK = {name: i for i, name in enumerate(("hackberry", "smooth", "ringed", "camphor", "cedar", "pine", "sakura", "maple", "birch", "dead", "fir", "shaft"))}
-LEVELS = 3
+LEVELS = 4
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ KINDS = {
     "banyan": Kind("banyan", "smooth", 11, width=1.25, clear=0.22, trunk=0.036, lobes=22, close=0.72, flat=0.62, belly=0.35, foot=0.75, twigs=2300, cards=460, stems=3, hanging=1.0),
     "sweetgum": Kind("sweetgum", "maple", 14, width=0.50, clear=0.18, lobes=20, belly=0.32, fork=0.85, flat=0.8, twigs=1300, cards=330, crooked=0.5),
     "flame": Kind("pinnate", "smooth", 10, width=1.35, clear=0.42, lobes=14, close=0.62, flat=0.36, belly=0.62, foot=0.4, twigs=950, cards=300, crooked=1.3),
-    "cedar": Kind("cedar", "cedar", 21, form="cone", width=0.23, clear=0.34, trunk=0.012, twigs=650, cards=620),
+    "cedar": Kind("cedar", "cedar", 21, form="cone", width=0.24, clear=0.28, trunk=0.0105, twigs=650, cards=620),
     "bald_cypress": Kind("cypress", "cedar", 14, form="cone", width=0.36, clear=0.10, trunk=0.016, twigs=450, cards=560),
     "pine": Kind("pine", "pine", 14, width=0.62, clear=0.40, trunk=0.016, lobes=17, close=0.60, flat=0.36, belly=0.45, fork=0.85, twigs=850, cards=330, crooked=1.0),
     "royal_palm": Kind("palm", "ringed", 13, form="palm", width=0.55, trunk=0.018, cards=17),
@@ -72,14 +73,15 @@ KINDS = {
     "bush": Kind("shrub", "hackberry", 3.0, width=1.05, clear=0.03, trunk=0.010, lobes=12, close=0.72, belly=0.42, foot=0.85, twigs=420, cards=110, stems=4, crooked=1.4, solid=False),
     "camphor": Kind("camphor", "camphor", 13, width=0.98, clear=0.24, trunk=0.026, lobes=22, close=0.66, flat=0.68, belly=0.45, foot=0.6, twigs=2000, cards=430, crooked=1.2),
     "linden": Kind("linden", "maple", 16, width=0.62, clear=0.16, trunk=0.018, lobes=24, close=0.68, belly=0.38, foot=0.6, fork=0.7, twigs=1700, cards=400, crooked=0.6),
-    "stone_pine": Kind("pine", "pine", 17, width=0.78, clear=0.62, trunk=0.017, lobes=22, close=0.74, flat=0.40, belly=0.35, foot=0.85, fork=0.15, twigs=1100, cards=420, crooked=0.8),
-    "column_cypress": Kind("scale", "cedar", 15, form="cone", width=0.13, clear=0.04, trunk=0.012, twigs=350, cards=640),
+    "stone_pine": Kind("pine", "pine", 17, width=0.80, clear=0.66, trunk=0.017, lobes=30, close=0.96, flat=0.46, belly=0.28, foot=0.92, fork=0.12, twigs=2400, cards=560, crooked=0.8),
+    "column_cypress": Kind("scale", "cedar", 15, form="cone", width=0.18, clear=0.03, trunk=0.012, twigs=700, cards=1000),
     "tree_fern": Kind("tree_fern", "cedar", 5, form="palm", width=0.8, trunk=0.016, cards=13),
     "poplar": Kind("birch", "birch", 17, width=0.34, clear=0.20, trunk=0.011, lobes=20, close=0.68, belly=0.4, foot=0.6, fork=0.95, twigs=1500, cards=360, crooked=0.5),
     "juniper": Kind("scale", "cedar", 5, width=0.64, clear=0.04, trunk=0.022, lobes=52, close=0.72, flat=1.5, belly=0.16, foot=0.9, fork=0.9, twigs=2600, cards=1000, droop=-1.2, crooked=0.6),
     "hedge": Kind("shrub", "hackberry", 1.1, form="hedge", width=1.0, solid=False),
 }
 NAMES = list(KINDS)
+DEEP = 0.8  # metres that a trunk goes on below the ground, which may slope or lie a little lower than planned
 VARIANTS = 2
 
 
@@ -100,7 +102,23 @@ class Plant:
         self.colours.append(np.stack([full(layer / 64), full(shade), full(swing), full(leaf)], 1))
 
     def arrays(self) -> list[np.ndarray]:
-        return [np.concatenate(v).astype(np.float32) for v in (self.points, self.normals, self.uvs, self.colours)]
+        values = [np.concatenate(v).astype(np.float32) for v in (self.points, self.normals, self.uvs, self.colours)]
+        # The outer leaves first, so that the card need not draw much of what they hide.
+        middle = values[0].reshape(-1, 3, 3).mean(1)
+        low, high = middle.min(0), middle.max(0)
+        out = np.linalg.norm((middle - (low + high) / 2) / np.maximum(high - low, 1e-3), axis=1)
+        order = np.argsort(-np.round(out * 12) * (values[3][::3, 3] > 0.5), kind="stable")
+        return [v.reshape(len(order), 3, -1)[order].reshape(v.shape) for v in values]
+
+    def thinned(self, share: float) -> Plant:
+        """With fewer cards. The boughs of the simplest model are few and large, and sunbeams find their way where some are left out."""
+        sparse = Plant()
+        for points, normals, uvs, colours in zip(self.points, self.normals, self.uvs, self.colours):
+            # All triangles of a card swing alike, and hardly any other card swings like it.
+            keep = np.repeat((colours[::3, 3] < 0.5) | (len(points) < 60) | (colours[::3, 2] * 977.7 % 1 < share), 3)
+            for values, part in zip((sparse.points, sparse.normals, sparse.uvs, sparse.colours), (points, normals, uvs, colours)):
+                values.append(part[keep])
+        return sparse
 
     @property
     def count(self) -> int:
@@ -114,6 +132,8 @@ def unit(v):
 def _tube(plant: Plant, path: np.ndarray, radius: np.ndarray, sides: int, bark: int, shade=1.0, swing=0.0, roots: float = 0.0, tile: float = 1.2) -> None:
     """A stem through the points of path. shade and swing hold for the whole stem or for every point. roots: how far they spread at the foot."""
     ahead = unit(np.gradient(path, axis=0))
+    if roots:  # cut level, or the end of a leaning trunk would show
+        ahead[0] = [0, 1, 0]
     side = np.cross(ahead, np.where(np.abs(ahead[:, 1:2]) < 0.9, [[0, 1, 0]], [[1, 0, 0]]))
     # Carry the first side along the stem, or the tube would twist.
     for i in range(1, len(side)):
@@ -341,7 +361,7 @@ def _crown_frame(name: str, variant: int) -> tuple:
         path = _curve(foot, top, 0, max(4, int(np.linalg.norm(top - foot) / step) + 1))
         bow = gaussian_filter(np.cumsum(dice.normal(0, 0.005 * high * kind.crooked, (len(path), 3)) * [1, 0, 1], 0), (1.5, 0))
         path += bow - bow[0] - np.linspace(0, 1, len(path))[:, None] * (bow[-1] - bow[0])
-        path[0] = foot + [0, -0.4 * min(1, high / 6), 0]
+        path[0] = foot + [0, -DEEP * min(1, high / 6), 0]
         parents += [-1 if s == 0 and i == 0 else 0 if i == 0 else len(points) + i - 1 for i in range(len(path))]
         points += list(path)
     # The first shoots leave the trunk above its bare part.
@@ -404,7 +424,7 @@ def _cone_frame(name: str, variant: int) -> tuple:
     old, dead, slim, upright = name == "hemlock", name == "snag", name in ("cedar", "column_cypress"), name == "column_cypress"
     steps = np.linspace(0, 1, 16)
     sway = np.cumsum(dice.normal(0, 0.0035 * high * (1.6 if old or dead else 0.7), (16, 3)) * [1, 0, 1], 0)
-    trunk = sway * steps[:, None] + np.stack([np.zeros(16), steps * high * 0.985 - 0.4 * (steps == 0), np.zeros(16)], 1)
+    trunk = sway * steps[:, None] + np.stack([np.zeros(16), steps * high * 0.985 - DEEP * (steps == 0), np.zeros(16)], 1)
     thick = kind.trunk * high * np.interp(steps, [0, 0.04, 0.5, 1], [1.15, 1.0, 0.62, 0.05 if not dead else 0.3])
     at = lambda level: np.stack([np.interp(level, steps, trunk[:, k]) for k in range(3)], -1)
     paths = [(trunk, thick)]
@@ -506,9 +526,9 @@ def _cone(kind: Kind, name: str, variant: int, level: int) -> Plant:
         lay(kind.cards, bough, 1.0, False)
         lay(kind.twigs, kind.leaf, 1.0, True)
     elif level == 1:
-        lay(int(kind.cards * 0.52), bough, 1.3, False)
+        lay(int(kind.cards * (0.60 if upright else 0.52)), bough, 1.3, False)
     else:
-        lay(int(kind.cards * 0.20), bough, 1.9, False)
+        lay(int(kind.cards * (0.34 if upright else 0.20)), bough, 1.9 if not upright else 1.7, False)
     tip = paths[0][0][-1]
     long = 0.7 if level < 2 else 1.0
     _cards(plant, np.tile(tip - [0, 0.75 * span(bough)[1] * long, 0], (2, 1)), np.array([[0, 1.0, 0]] * 2), np.array([[1.0, 0, 0], [0, 0, 1.0]]), long, np.array([[0, 1.0, 0.1]] * 2), bough, 1.0, 0.6)
@@ -523,7 +543,7 @@ def _palm(kind: Kind, name: str, variant: int, level: int) -> Plant:
     rough = name == "tree_fern"
     steps = np.linspace(0, 1, (18, 9, 5)[level])
     bow = dice.normal(0, 0.012, 2) * high * (1.8 if rough else 1)
-    path = np.stack([np.sin(steps * 2) * bow[0], steps * top - 0.4 * (steps == 0), np.sin(steps * 1.7) * bow[1]], 1)
+    path = np.stack([np.sin(steps * 2) * bow[0], steps * top - DEEP * (steps == 0), np.sin(steps * 1.7) * bow[1]], 1)
     swell = {"royal_palm": ([0, 0.05, 0.10, 0.5, 0.80, 0.815, 1], [1.5, 1.15, 0.95, 1.12, 0.80, 0.70, 0.34]), "betel": ([0, 0.03, 0.84, 0.86, 0.92, 1], [1.5, 1.0, 0.9, 1.35, 1.25, 0.6]), "tree_fern": ([0, 0.15, 1], [1.7, 1.0, 0.8])}[name]
     _tube(plant, path, kind.trunk * high * np.interp(steps, *swell), (14, 8, 5)[level], BARK["cedar" if rough else "ringed"], 0.9)
     if not rough:  # the green shaft of leaf sheaths
@@ -632,6 +652,7 @@ FORMS = {"crown": _crown, "cone": _cone, "palm": _palm, "bamboo": _bamboo, "tuft
 
 
 def grow(name: str, variant: int, level: int = 0) -> Plant:
-    """level 0 is for close up, 1 from about 15 m, 2 from about 50 m."""
+    """level 0 is for close up, 1 from about 15 m, 2 from about 40 m, 3 throws the shadows."""
     kind = KINDS[name]
-    return FORMS[kind.form](kind, name, variant, level)
+    plant = FORMS[kind.form](kind, name, variant, min(level, 2))
+    return plant.thinned(0.55) if level == 3 else plant

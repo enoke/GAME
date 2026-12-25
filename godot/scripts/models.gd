@@ -2,17 +2,18 @@ class_name Models
 extends Node3D
 ## Buildings and landmarks of a scene. Collision is built only near the player, because a city is too much at once.
 
-const SOLID_RANGE := 140.0
+const Solids := preload("res://scripts/solids.gd")
+const Lamps := preload("res://scripts/lamps.gd")
 ## How far away thin things are still seen, and still throw a shadow: bars and frames, then railings and air conditioners.
 ## Beyond that they are smaller than a point of the screen.
 const SEEN := {"-fine": 150.0, "-small": 420.0}
 const SHADED := {"-fine": 40.0, "-small": 130.0}
 const PLAIN := {
-	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "doorway": [0.06, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
+	"painted_metal": [0.45, 0.0, 0.0], "gold": [0.28, 1.0, 0.0], "glass": [0.06, 0.0, 0.0], "doorway": [0.06, 0.0, 0.0], "window": [0.42, 0.0, 0.0], "lamp": [0.5, 0.0, 3.0],
 	"tiles": [0.4, 0.0, 0.0], "mosaic": [0.4, 0.0, 0.0], "floodlit": [0.45, 0.0, 0.0],  # painted metal with lamps shining on it after dark
 }
 ## How much a surface shows of the weather; 0.8 for all others.
-const WORN := {"marble": 0.55, "brick": 0.7, "wood": 0.6, "roof_metal": 0.40, "painted_metal": 0.40, "floodlit": 0.45, "gold": 0.12, "glass": 0.1, "doorway": 0.1, "lamp": 0.0, "grass": 0.0, "bark": 0.3, "rock": 0.6, "office": 0.55, "asphalt": 0.4, "tiles": 0.5, "mosaic": 0.5, "plaster": 0.42, "facade": 0.5, "concrete": 0.7}
+const WORN := {"marble": 0.55, "brick": 0.7, "wood": 0.6, "roof_metal": 0.40, "painted_metal": 0.40, "floodlit": 0.45, "gold": 0.12, "glass": 0.1, "doorway": 0.1, "lamp": 0.0, "grass": 0.0, "bark": 0.3, "rock": 0.6, "office": 0.55, "asphalt": 0.4, "tiles": 0.38, "mosaic": 0.38, "plaster": 0.42, "facade": 0.5, "window": 0.25, "concrete": 0.7}
 ## How much of the light and dark of its picture a surface shows, 1 for all others. Paint covers what is below it.
 const SPOTTY := {"plaster": 0.35, "facade": 0.35, "concrete": 0.75, "roof_metal": 0.6}
 ## Slabs of cut stone: width and height on walls, on floors.
@@ -23,13 +24,18 @@ const TILES := {"tiles": Vector4(0.235, 0.068, 0.008, 1.0), "mosaic": Vector4(0.
 const DENTS := {"painted_metal": [0.10, 2.0], "floodlit": [0.10, 2.0], "gold": [0.35, 5.0]}
 
 var _materials := {}
-var _waiting: Array[MeshInstance3D] = []
+var _solids := Solids.new()
+var lamps := Lamps.new()
 var _ranged: Array[Dictionary] = []  # nodes that are seen between two distances
 var _thin: Array[Dictionary] = []  # nodes that throw a shadow only close by
 var _next := 0
 var _zoom := 1.0  # a long lens brings small things nearer
 var triangles := 0
 var damp := 0.8  ## of the climate, see wall.gdshaderinc
+
+
+func _init() -> void:
+	add_child(lamps)
 
 
 func build(package: ScenePackage) -> void:
@@ -81,7 +87,8 @@ func put(model: Node3D, at: Vector3, until: float, from: float, floodlight: floa
 
 
 func take_away(model: Node3D) -> void:
-	_waiting = _waiting.filter(func(node: MeshInstance3D) -> bool: return not model.is_ancestor_of(node))
+	_solids.take_away(model)
+	lamps.take_away(model)
 	_ranged = _ranged.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
 	_thin = _thin.filter(func(entry: Dictionary) -> bool: return not model.is_ancestor_of(entry.node))
 	model.queue_free()
@@ -93,7 +100,9 @@ static func read(path: String) -> Node3D:
 	if document.append_from_file(path, state) != OK:
 		push_error("Not a readable model: " + path)
 		return null
-	return document.generate_scene(state)
+	var scene := document.generate_scene(state)
+	Solids.remember(state)
+	return scene
 
 
 func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
@@ -107,7 +116,8 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 				entry.until = SEEN[kind] + box.size.length() / 2.0
 				entry.shaded = SHADED[kind] + box.size.length() / 2.0
 				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				_thin.append(entry)
+				if not node.name.begins_with("wire"):
+					_thin.append(entry)
 		if node.has_meta("extras"):
 			# Distances are measured from the middle of the box. The detailed and the simple model need the same one.
 			var written: Array = node.get_meta("extras").middle
@@ -118,8 +128,12 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 			_ranged.append(entry)
 			_set_range(entry)
 		triangles += node.mesh.surface_get_array_index_len(0) / 3
+		if from == 0.0 and node.mesh.has_meta(Lamps.PLACES):
+			lamps.add(node)
 		if solid and not node.name.contains("-pass"):
-			_waiting.append(node)
+			_solids.add(node)
+		else:
+			Solids.forget(node)
 
 
 func _light_up(root: Node3D, strength: float) -> void:
@@ -135,14 +149,18 @@ func _surface(key: String) -> ShaderMaterial:
 		_materials[key] = Lakes.pond()
 		return _materials[key]
 	var material := ShaderMaterial.new()
+	if key == "wire":
+		material.shader = load("res://shaders/wire.gdshader")
+		_materials[key] = material
+		return material
 	material.shader = load("res://shaders/surface.gdshader")
-	var kinds := {"facade": 1, "office": 2}
-	var file := "plaster" if kinds.has(key) else key
+	var kinds := {"facade": 1, "office": 2, "window": 3, "doorway": 4}
+	var file := "plaster" if key == "facade" or key == "office" else key
 	var folder := "terrain" if key == "grass" else "walls"
 	var picture := "res://assets/%s/%s_alb_ht.png" % [folder, file]
 	material.set_shader_parameter("windows", kinds.get(key, 0))
 	material.set_shader_parameter("floodlight", 1.0 if key == "floodlit" else 0.0)
-	material.set_shader_parameter("glazed", key == "office" or key == "glass" or key == "doorway")
+	material.set_shader_parameter("glazed", key in ["office", "window", "glass", "doorway"])
 	material.set_shader_parameter("doorway", key == "doorway")
 	if ResourceLoader.exists(picture):
 		material.set_shader_parameter("textured", true)
@@ -169,9 +187,26 @@ func _surface(key: String) -> ShaderMaterial:
 	material.set_shader_parameter("slabs", SLABS.get(key, Vector4.ZERO))
 	material.set_shader_parameter("glazed_tiles", TILES.get(key, Vector4.ZERO))
 	material.set_shader_parameter("damp", damp)
-	material.set_shader_parameter("glass", key == "glass" or key == "doorway")
+	material.set_shader_parameter("glass", key == "glass")
 	_materials[key] = material
 	return material
+
+
+## Leaves of glass for the doors of houses whose rooms are there, 1 m wide and high before the game stretches them.
+static func gate() -> ArrayMesh:
+	var sheet := []
+	sheet.resize(Mesh.ARRAY_MAX)
+	sheet[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3(1, 1, 0), Vector3.UP])
+	sheet[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	sheet[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN])
+	sheet[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 2, 1, 0, 3, 2])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sheet)
+	var material := ShaderMaterial.new()
+	material.shader = load("res://shaders/gate.gdshader")
+	material.set_shader_parameter("weather", load("res://assets/walls/weather.png"))
+	mesh.surface_set_material(0, material)
+	return mesh
 
 
 static func _tiles() -> Dictionary:
@@ -184,18 +219,10 @@ static func _tiles() -> Dictionary:
 func set_night(amount: float) -> void:
 	for material: ShaderMaterial in _materials.values():
 		material.set_shader_parameter("night", amount)
+	lamps.set_dark(amount)
 
 
-## Make everything near this spot solid. Returns how many pieces were added.
+## Make everything near this spot solid, piece by piece or at once. Returns how many pieces were added.
 func solidify(spot: Vector3, limit: int = 1000) -> int:
-	var added := 0
-	for i in range(_waiting.size() - 1, -1, -1):
-		var node := _waiting[i]
-		var box := node.global_transform * node.get_aabb()
-		if box.grow(SOLID_RANGE).has_point(Vector3(spot.x, clampf(spot.y, box.position.y, box.end.y), spot.z)):
-			node.create_trimesh_collision()
-			_waiting.remove_at(i)
-			added += 1
-			if added >= limit:
-				break
-	return added
+	lamps.follow(spot)
+	return _solids.follow(spot, limit >= 1000)

@@ -86,11 +86,17 @@ class Court:
         for t in (-half, half):
             self.m.box((*self.at(0, t), self.z - 0.2), (0.09, 0.09, high + 0.3), "painted_metal", K.STEEL, heading=-self.turn, solid=False)
         a, b = self.at(0, -half), self.at(0, half)
-        for h in np.arange(low, high, 0.16):
-            self.m.beam((*a, self.z + h), (*b, self.z + h), 0.012, 0.012, "painted_metal", K.DARK, solid=False)
-        for t in np.linspace(-half, half, int(half * 2 / 0.35) + 1):
-            self.m.beam((*self.at(0, t), self.z + low), (*self.at(0, t), self.z + high), 0.012, 0.012, "painted_metal", K.DARK, solid=False)
+        net(self.m, a, b, self.z + low, self.z + low, high - low, K.DARK, upright=True)
         self.m.beam((*a, self.z + high), (*b, self.z + high), 0.03, 0.07, "plaster", LINE, solid=False)
+
+
+def net(m, a, b, za: float, zb: float, high: float, colour, upright: bool = False) -> None:
+    """A sheet of threads from a to b, standing on the heights za and zb. upright: they run up and along, not slanting."""
+    long = float(np.hypot(*(np.asarray(b) - a)))
+    uv = np.array([(0, 0), (long, 0), (long, high), (0, high)])
+    if upright:
+        uv = uv @ np.array([(0.7071, -0.7071), (0.7071, 0.7071)])
+    m.quad((*a, za), (*b, zb), (*b, zb + high), (*a, za + high), "wire", colour, uv=uv, solid=False)
 
 
 def _level(m: K.Campus, shape: Polygon) -> float:
@@ -164,6 +170,21 @@ def _hoop(court: Court, sign: int) -> None:
     m.box((*(c + out * 0.037), z + 3.07), (0.52, 0.012, 0.37), "plaster", K.WHITE, heading=heading, solid=False)
     a, q = np.linspace(0, 2 * np.pi, 17), c + out * 0.40
     K.tube(m, np.c_[q[0] + 0.225 * np.cos(a), q[1] + 0.225 * np.sin(a), np.full(17, z + 3.05)], 0.012, "painted_metal", (0.55, 0.12, 0.02), sides=4)
+    m.lathe((*q, z + 2.62), [(0.14, 0), (0.16, 0.16), (0.225, 0.42)], "wire", (0.55, 0.55, 0.52), segments=8, solid=False)
+
+
+def play_basketball(court: Court, colour, key) -> None:
+    """Coat, lines and hoops of one court, 28 by 15 metres."""
+    court.floor(29.0, 15.6, colour)
+    court.box(-14, -7.5, 14, 7.5)
+    court.line([(0, -7.5), (0, 7.5)])
+    court.round(0, 0, 1.8, 0, 360)
+    for s in (-1, 1):
+        court.floor(5.8, 4.9, key, 0.018, s=s * 11.1)
+        court.box(s * 14, -2.45, s * 8.2, 2.45)
+        court.round(s * 8.2, 0, 1.8, 90 if s > 0 else -90, 270 if s > 0 else 90)
+        court.round(s * 12.4, 0, 6.75, 102 if s > 0 else -78, 258 if s > 0 else 78)
+        _hoop(court, s)
 
 
 def basketball(m: K.Campus) -> None:
@@ -171,17 +192,18 @@ def basketball(m: K.Campus) -> None:
     z = _level(m, shape) + 0.05
     K.lid(m, shape, z, "concrete", COURT_RED)
     for x, y in BASKET:
-        court = Court(m, x, y, BASKET_TURN, z)
-        court.floor(29.0, 15.6, COURT_GREEN)
-        court.box(-14, -7.5, 14, 7.5)
-        court.line([(0, -7.5), (0, 7.5)])
-        court.round(0, 0, 1.8, 0, 360)
-        for s in (-1, 1):
-            court.floor(5.8, 4.9, (0.40, 0.30, 0.30), 0.018, s=s * 11.1)
-            court.box(s * 14, -2.45, s * 8.2, 2.45)
-            court.round(s * 8.2, 0, 1.8, 90 if s > 0 else -90, 270 if s > 0 else 90)
-            court.round(s * 12.4, 0, 6.75, 102 if s > 0 else -78, 258 if s > 0 else 78)
-            _hoop(court, s)
+        play_basketball(Court(m, x, y, BASKET_TURN, z), COURT_GREEN, (0.40, 0.30, 0.30))
+
+
+def play_tennis(court: Court, colour) -> None:
+    court.floor(23.8, 11.0, colour)
+    court.box(-11.885, -5.485, 11.885, 5.485, 0.08)
+    for t in (-4.115, 4.115):
+        court.line([(-11.885, t), (11.885, t)])
+    for s in (-6.4, 6.4):
+        court.line([(s, -4.115), (s, 4.115)])
+    court.line([(-6.4, 0), (6.4, 0)])
+    court.net(6.4, 0.08, 1.0)
 
 
 def tennis(m: K.Campus) -> None:
@@ -189,15 +211,7 @@ def tennis(m: K.Campus) -> None:
     z = _level(m, shape) + 0.05
     K.lid(m, shape, z, "concrete", TENNIS_GREEN)
     for x, y in TENNIS:
-        court = Court(m, x, y, TENNIS_TURN + 90, z)
-        court.floor(23.8, 11.0, COURT_BLUE)
-        court.box(-11.885, -5.485, 11.885, 5.485, 0.08)
-        for t in (-4.115, 4.115):
-            court.line([(-11.885, t), (11.885, t)])
-        for s in (-6.4, 6.4):
-            court.line([(s, -4.115), (s, 4.115)])
-        court.line([(-6.4, 0), (6.4, 0)])
-        court.net(6.4, 0.08, 1.0)
+        play_tennis(Court(m, x, y, TENNIS_TURN + 90, z), COURT_BLUE)
     fence(m, shape.buffer(0.3, join_style="mitre"), 3.6, gap=(-447.5, 620.5))
 
 
@@ -213,20 +227,19 @@ def volleyball(m: K.Campus) -> None:
         court.net(5.0, 1.35, 2.35)
 
 
-def fence(m: K.Campus, shape: Polygon, high: float, gap=None, colour=(0.035, 0.10, 0.06)) -> None:
-    """A wire fence on posts. The part near gap is left open."""
-    line = K.along(np.asarray(shape.exterior.coords), 2.5)
-    z = m.at(*line.T)
+def fence(m: K.Campus, shape: Polygon, high: float, gap=None, colour=(0.035, 0.10, 0.06), at=None) -> None:
+    """A wire fence on posts. The part near gap is left open. at: height of the ground, if m does not know it."""
+    ring = np.asarray(shape.simplify(0.1).exterior.coords)[:, :2]
+    line = np.concatenate([K.along(ring[k:k + 2], 3.0)[:-1] for k in range(len(ring) - 1)] + [ring[-1:]])  # with a post at every corner
+    z = np.asarray((at or m.at)(*line.T), float)
     for k in range(len(line) - 1):
         a, b = line[k], line[k + 1]
         if gap and np.hypot(*((a + b) / 2 - gap)) < 2.6:
             continue
         m.box((*a, z[k] - 0.4), (0.07, 0.07, high + 0.4), "painted_metal", colour, solid=False)
         for h in (0.1, high / 2, high):
-            m.beam((*a, z[k] + h), (*b, z[k + 1] + h), 0.04, 0.04, "painted_metal", colour, solid=False)
-        for t in np.linspace(0, 1, 9)[1:-1]:
-            p = a + (b - a) * t
-            m.beam((*p, z[k] + 0.1), (*p, z[k] + high), 0.012, 0.012, "painted_metal", colour, solid=False)
+            m.beam((*a, z[k] + h), (*b, z[k + 1] + h), 0.04, 0.04, "painted_metal", colour, solid=h < high)
+        net(m, a, b, z[k] + 0.1, z[k + 1] + 0.1, high - 0.1, colour)
         m.quad((*a, z[k] - 0.3), (*b, z[k + 1] - 0.3), (*b, z[k + 1] - 0.05), (*a, z[k] - 0.05), "concrete", K.CONCRETE)
 
 
@@ -248,8 +261,10 @@ def baseball(m: K.Campus) -> None:
     line = home + np.c_[np.cos(a), np.sin(a)] * 7.5
     z = m.at(*line.T)
     K.posts(m, line, z, 2.6, 0.12, 7.0, "painted_metal", (0.10, 0.20, 0.14), sink=0.5, solid=True)
-    for h in np.arange(0.4, 7.1, 0.55):
-        K.tube(m, np.c_[line, z + h], 0.014, "painted_metal", (0.10, 0.20, 0.14), sides=3)
+    for k in range(len(line) - 1):
+        net(m, line[k], line[k + 1], z[k], z[k + 1], 7.0, (0.10, 0.20, 0.14))
+    for h in (2.4, 4.7, 7.0):
+        K.tube(m, np.c_[line, z + h], 0.02, "painted_metal", (0.10, 0.20, 0.14), sides=4)
 
 
 def flights(m: K.Campus, features: list[dict], campus: Polygon) -> None:

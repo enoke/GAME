@@ -15,13 +15,17 @@ CHERRY = Polygon(K.circle(-475.0, -311.0, 32.0, 24))
 GATE_ROAD = [(223, 626), (220, 623), (186, 578), (162, 547), (97, 460)]
 HALL_ROW = [(-13.0, 325.0), (-37.0, 350.0), (-68.0, 364.0)]  # 南洋杉 in front of the auditorium
 PINES = Polygon([(-34, 582), (-60, 541), (-46, 531), (-30, 545), (-22, 575)])
+PINES_LAKE = [(62, 452), (150, 459), (214, 425), (206, 388), (158, 408), (100, 416), (62, 424)]  # 松樹 between the road and the northern shore
 JUNIPERS = [(-328.0, 380.0), (-328.0, 305.0), (-416.0, 236.0)]
 HEDGE_ROAD = [(290.0, 334.0), (229.0, 249.0)]  # cherry trees behind the hedge on its western side
 PALMS = [(-22.0, 157.0), (-31.0, 163.0), (-40.0, 169.0), (-50.0, 175.0), (-60.0, 181.0), (-71.0, 189.0)]
 
 
 def name_trees(features: list[dict], shift: np.ndarray) -> None:
-    """The trees that the map shows around the clock are clipped junipers."""
+    """The trees that the map shows around the clock are clipped junipers, and those above the lake are pines."""
+    if not any(f["type"] == "grove" for f in features):  # amend() may run again
+        ring = (np.array(PINES_LAKE + PINES_LAKE[:1], float) + shift).tolist()
+        features.append({"kind": "natural", "type": "grove", "shape": "area", "points": ring, "tags": {"genus": "Pinus", "height": "13"}})
     for f in features:
         if f["type"] == "tree" and f["shape"] == "point" and np.hypot(*(np.asarray(f["points"][0][:2]) - shift - (46.0, 458.0))) < 14:
             f["tags"].setdefault("species", "Juniperus chinensis")

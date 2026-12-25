@@ -62,10 +62,11 @@ def test_replaces_only_what_stands_on_this_campus(small):
     assert marked == [1, 3, 4, 5, 6, 7]  # all houses of the campus, because one can walk into each; not the namesake 5 km away
 
 
-def test_other_houses_get_storeys_and_colours_and_keep_what_the_map_knows(small):
+def test_other_houses_get_a_model_and_storeys_and_keep_what_the_map_knows(small):
     small[6]["tags"]["building:levels"] = "9"
     nthu.amend(small)
-    assert small[6]["tags"]["building:levels"] == "9" and small[6]["tags"]["building:colour"].startswith("#")
+    assert small[6]["tags"]["building:levels"] == "9" and buildings.PLAIN in small[6]["tags"]
+    assert small[4]["tags"]["building:levels"].isdigit() and buildings.PLAIN in small[4]["tags"]
     assert "building:levels" not in small[2]["tags"]  # belongs to another school
 
 
@@ -108,12 +109,21 @@ def _features():
 @pytest.mark.parametrize("ground", [level, slope])
 @pytest.mark.parametrize("heading", [0, 90, 180, 270])
 def test_a_door_can_be_reached_on_foot(ground, heading):
-    m = K.Campus(FRAME, ground)
-    shape = Polygon(rect(-20, -15, 40, 30))
-    base, _ = K.block(m, shape, 4)
-    p, way, z = K.entrance(m, shape, *(K.outward(heading) * 40), base)
+    """As the package does it: first the earth that rises above the floor is taken away, then the house is built."""
+    def raise_house(m):
+        shape = Polygon(rect(-20, -15, 40, 30))
+        with m.house("館", shape):
+            base, _ = K.block(m, shape, 4)
+            return K.entrance(m, shape, *(K.outward(heading) * 40), base)
+
+    grid, plain = Grid(256, 1.0), K.Campus(FRAME, ground, far=True)
+    raise_house(plain)
+    near = terrain.level_sites(np.asarray(ground(*np.meshgrid(grid.x(), grid.y())), np.float32), grid, K.cuts(plain))
+    after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
+    m = K.Campus(FRAME, after)
+    p, way, z = raise_house(m)
     route = [p + K.outward(way) * 16, p + K.outward(way) * 0.6]
-    heights, walls = Walk(lambda x, y: ground(np.asarray(x), np.asarray(y)), m).along(m.scene(route))
+    heights, walls = Walk(after, m).along(m.scene(route))
     assert walls == [] and np.abs(np.diff(heights)).max() < STEP
     assert heights[-1] == pytest.approx(z, abs=0.1)
 
@@ -182,7 +192,7 @@ def test_bridges_and_walk_of_the_lake_can_be_crossed(real):
 def test_whole_campus_keeps_the_budget(real):
     frame, ground, features = real
     whole, far = nthu.build(frame, ground, features), nthu.build_far(frame, ground, features)
-    assert 150_000 < whole.triangles < 400_000 and far.triangles < 60_000
+    assert 300_000 < whole.triangles < 950_000 and far.triangles < 70_000  # the shade adds an eighth, see shelter.bake()
     low, high = (np.array(b) for b in whole.bounds())
     assert high[2] - ground(np.array([-547.0]), np.array([-82.5]))[0] == pytest.approx(80, abs=1.5)
 

@@ -23,7 +23,7 @@ from ..indoors import store as indoors
 from ..materials import AERIAL, LAID, MATERIALS, MATES
 from ..sources import canopy, elevation, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, roads, street, terrain, town, walks, water
+from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, roads, skyline, street, terrain, town, walks, water
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -138,12 +138,16 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
                 near = terrain.level_sites(near, near_grid, landmark.site(frame, lambda x, y: terrain.sample(before, near_grid, x, y), found["map"]))
             except LookupError as error:  # the edge of the map may cut off what it looks for
                 log(f"      ground of {landmark.NAME} not shaped: {error}")
-    houses = buildings.outlines(found["map"], near_grid.half, lambda f: any(m.replaces(f) for m in famous))
+    replaced = lambda f: any(m.replaces(f) for m in famous)
+    special, crowd = town.around(found["map"], frame, near_grid.half, replaced)
+    houses = buildings.outlines(special, near_grid.half, replaced)
     built = build_landmarks(famous, frame, near, near_grid, found["map"], log)
     # Nobody should start inside a building or a landmark, under a bridge or in a closed yard.
-    blocked = buildings.mask(houses, near_grid) | buildings.cover(bridges.spans(found["map"], near_grid.half), near_grid)
+    blocked = np.zeros(near.shape, bool)
     for model in built.values():
         blocked |= buildings.obstacles(model, near, near_grid)
+    crowd = town.outside(crowd, blocked, near_grid)
+    blocked |= buildings.mask(houses, near_grid) | town.outlines_mask(crowd, near_grid) | buildings.cover(bridges.spans(found["map"], near_grid.half), near_grid)
     walled, built_up = blocked | wet, blocked
     blocked = terrain.enclosed(walled, near, near_grid)
     wet_level = np.where(near <= SEA_FLOOR, 0.0, -np.inf) if sea else np.full(near.shape, -np.inf)
@@ -155,12 +159,12 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     spawn = terrain.view_spawn(near, near_grid, *(frame.to_local(*p) for p in views[0]), blocked) if views else None
     spawn = spawn or lakes.shore_spawn(near, near_grid, far, far_grid, waters, found["map"], blocked) or terrain.find_spawn(near, near_grid, found["map"], blocked)
     seen = found.get("photos")
-    reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"])
+    reflect = ground.hide_buildings(ground.clear_haze(found["satellite"], found["cover"]), near_grid, found["map"] + crowd)
     # The colour of water is not that of its bed, and it reaches a few metres over the shore.
     reflect = np.where(ndimage.binary_dilation(found["cover"] == landcover.WATER, iterations=6)[..., None], np.nan, reflect)
     laid = walks.plan(found["map"], near, near_grid, wet, walks.settled(found["cover"], near_grid), lambda f: any(m.replaces(f) for m in famous),
-                      green=ground.open_green(found["satellite"], found.get("canopy")), cobbles=not (rice := ground.rice_grows(place.lat, place.lon)))
-    share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution, rice=rice, laid=laid.done, leaves=found.get("canopy"), lakes=lake_mask)
+                      green=ground.open_green(found["satellite"], found.get("canopy")), cobbles=not (rice := ground.rice_grows(place.lat, place.lon)), seen=found["satellite"], doors=walks.doorways(built.values()), rooms=walks.outlines(built.values()))
+    share = ground.weights(near, near_grid, found["cover"], reflect, found["map"], data.resolution, rice=rice, laid=laid.done, leaves=found.get("canopy"), lakes=lake_mask, tree_line=planting.tree_line(place.lat, place.lon))
     ground.bed(share, lake_mask, "soil")
     if running is not None:
         falls.bare(share, near, near_grid, running["local"].falls)
@@ -169,8 +173,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     distant = ground.backdrop(far, far_grid, found["far_cover"], found["far_satellite"], table)
     table = ground.under_trees(table)
     trees = planting.scatter(near, near_grid, share, found["cover"], found["satellite"], found["map"], walled, place.lat, chosen_trees(famous, frame, found["map"], log),
-                            lon=place.lon, leaves=found.get("canopy"), houses=built_up)
-    Image.fromarray((walled * 1 + built_up * 1).astype(np.uint8)).save(folder / "walled.png")  # 1 water, 2 walls; for replant()
+                            lon=place.lon, leaves=found.get("canopy"), houses=built_up, paths=walks.footways(laid))
     ground.under_crowns(share, trees, near_grid)
     local = ground.colours(share, reflect, table)
     damp = ground.dampness(near, near_grid, wet, wet_level, running["local"].falls if running else ())
@@ -179,6 +182,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     folder = scenes_dir / slug(place.name)
     folder.mkdir(parents=True, exist_ok=True)
     near.astype("<f4").tofile(folder / "near.r32")
+    Image.fromarray((walled * 1 + built_up * 1).astype(np.uint8)).save(folder / "walled.png")  # 1 water, 2 walls; for replant()
     shown = lakes.export(folder, waters, near, near_grid, far, far_grid)
     raised = float(np.median((near - terrain.sample(data.far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())))[400:-400:30, 400:-400:30]))
     far = terrain.tuck_under(far, far_grid, near, near_grid)
@@ -191,7 +195,10 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         flowing["colour"] = water.tone((seen or {}).get("colours", {}))
     models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
-    streets = write_streets(folder, laid, found["map"], near, near_grid, wet, found["cover"], walled, log, [r for model in built.values() for r in getattr(model, "footprints", ())])
+    streets = write_streets(folder, laid, found["map"], near, near_grid, wet, found["cover"], walled, log, walks.outlines(built.values()), crowd)
+    settled = town.write(folder / "town.land", crowd, near, near_grid, found["map"])
+    log(f"      {settled:,} houses of the survey")
+    houses_afar = skyline.write(folder, frame, near_grid.half, far, far_grid, log)
     woods = planting.write(folder / "trees.bin", planting.tiles(trees, near_grid.half))
     log(f"      {len(trees['x']):,} trees")
 
@@ -223,7 +230,11 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         scene["water"] = flowing
     if streets:
         scene["streets"] = streets
-    write_credits(folder / "credits.csv", data.credits, origin, plants, seen, famous)
+    if houses_afar:
+        scene["skyline"] = houses_afar
+    if settled:
+        scene["town"] = {"file": "town.land", "count": settled}
+    write_credits(folder / "credits.csv", [*data.credits, *([skyline.CREDIT] if houses_afar else [])], origin, plants, seen, famous)
     write_preview(folder / "preview.png", near, near_grid, far, far_grid, spawn)
     report.write(folder / "report.html", scene, seen, plants, ground_picture(near, near_grid, share, local))
     # Written last: its presence means the package is complete.
@@ -290,13 +301,15 @@ def write_water(folder: Path, running: dict, near: np.ndarray, grid: Grid, log) 
     return {"file": "water.land", "falls": notes}
 
 
-def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np.ndarray, grid: Grid, wet: np.ndarray, cover: np.ndarray, walled: np.ndarray, log, rooms=()) -> dict | None:
+def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np.ndarray, grid: Grid, wet: np.ndarray, cover: np.ndarray, walled: np.ndarray, log, rooms=(), others=()) -> dict | None:
     """Roads, footpaths, parking places, what stands along them, and a map of their edges."""
     from ..region import files
 
     limit, urban = grid.half - 60, walks.urban(cover, grid)
     lines = roads.lines(features, limit)
-    strips = roads.build(lines, near, grid, limit, wet, urban)
+    strips = roads.build(lines, near, grid, limit, wet, urban, [p.shape for p in laid.pieces if walks.CARS <= p.style < walks.RUNNING])
+    if strips:
+        strips["vertex"] = walks.lift(strips["vertex"], strips["index"], near, grid)
     lanes = walks.tiles({k: v for k, v in strips.items() if k != "index"}, strips["index"]) if strips else {}
     sheets, ramps = walks.build(laid, near, grid, wet)
     if not lanes and not sheets:
@@ -305,10 +318,13 @@ def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np
     if ramps is not None:
         sections["ramps"] = ramps
     kerb = town.streets(features, grid)[0]
-    things = [street.place(lines, near, grid, limit, walled, kerb, urban, 7), street.park(laid.cars, laid.scooters, near, grid, 7, laid.bikes), street.rentals(features, lines, near, grid, limit, walled, kerb, 7)]
+    things = [street.place(lines, near, grid, limit, walled, kerb, urban, 7, features), street.lanterns(features, lines, near, grid, limit, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, 7, laid.bikes), street.rentals(features, lines, near, grid, limit, walled, kerb, 7), street.stops(features, lines, near, grid, limit, 7)]
+    paths = walks.footways(laid)
+    things = [street.off_paths(t, paths, near, kerb, grid) for t in things]
+    sections["paths"] = np.concatenate([np.column_stack([np.asarray(p.exterior.coords)[:, :2], np.full(len(p.exterior.coords), i)]) for i, p in enumerate(paths)] or [np.zeros((0, 3))]).astype("<f4")  # for replant()
     sections |= {f"street.{kind}": np.concatenate([t[kind] for t in things if kind in t]).astype("<f4") for kind in {k for t in things for k in t}}
     files.write(folder / "streets.land", sections, {"kind": "streets", "roads": list(lanes), "walks": list(sheets)})
-    walks.borders(laid, features, grid.half, rooms).save(folder / "borders.png", compress_level=3)
+    walks.borders(laid, [*features, *others], grid.half, rooms).save(folder / "borders.png", compress_level=3)
     log(f"      {len(lines)} roads, {len(laid.pieces)} paths and squares, {sum(len(v) for v in laid.cars)} places to park")
     return {"file": "streets.land", "borders": "borders.png"}
 
@@ -327,7 +343,7 @@ def build_landmarks(famous: list, frame: LocalFrame, near: np.ndarray, grid: Gri
 def refresh(name: str, only: str = "", scenes_dir: Path = SCENES_DIR, log=print) -> None:
     """Build the models of a finished package again, without downloading or shaping the ground. For work on a landmark.
 
-    only: module names of the landmarks to build, separated by commas, and "buildings" for the ordinary houses."""
+    only: module names of the landmarks to build, separated by commas, "buildings" for the ordinary houses and "skyline" for those in the distance."""
     wanted = [w for w in only.split(",") if w]
     folder = scenes_dir / name
     scene = json.loads((folder / "scene.json").read_text("utf-8"))
@@ -344,17 +360,31 @@ def refresh(name: str, only: str = "", scenes_dir: Path = SCENES_DIR, log=print)
             except LookupError:
                 pass  # it lies half outside the map
     chosen = [m for m in famous if not wanted or m.__name__.rsplit(".", 1)[-1] in wanted]
-    houses = [] if wanted and "buildings" not in wanted else buildings.outlines(features, grid.half, lambda f: any(m.replaces(f) for m in famous))
+    houses = []
+    if not wanted or "buildings" in wanted:
+        replaced = lambda f: any(m.replaces(f) for m in famous)
+        mapped = town.around(features, frame, grid.half, replaced)[0] if "town" in scene else features  # town.land with the others stays as it is
+        houses = buildings.outlines(mapped, grid.half, replaced)
     fresh = write_models(folder, frame, near, grid, features, houses, build_landmarks(chosen, frame, near, grid, features, log), None, log)
+    far_grid = Grid(scene["far"]["size"], scene["far"]["spacing"])
+    houses_afar = None if wanted and "skyline" not in wanted else skyline.write(folder, frame, grid.half, np.fromfile(folder / "far.r32", "<f4").reshape(far_grid.size, far_grid.size), far_grid, log)
     # Another run may have changed the list in the meantime, so read it again.
     scene = json.loads((folder / "scene.json").read_text("utf-8"))
     names = {m["name"] for m in fresh}
     scene["models"] = [m for m in scene["models"] if m["name"] not in names] + fresh
+    if houses_afar:
+        scene["skyline"] = houses_afar
+        with open(folder / "credits.csv", newline="", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        if skyline.CREDIT["source"] not in {row["source"] for row in rows}:
+            write_rows(folder / "credits.csv", [*rows, skyline.CREDIT])
     (folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=2), "utf-8")
 
 
 def replant(name: str, scenes_dir: Path = SCENES_DIR, log=print) -> None:
     """Plant the trees of a finished package again. The ground, the houses and the water stay as they are."""
+    from ..region import files
+
     folder = scenes_dir / name
     scene = json.loads((folder / "scene.json").read_text("utf-8"))
     features = json.loads((folder / "features.json").read_text("utf-8"))
@@ -375,13 +405,17 @@ def replant(name: str, scenes_dir: Path = SCENES_DIR, log=print) -> None:
         for house in json.loads(listing.read_text("utf-8")):
             c, s = np.cos(house["turn"]), np.sin(house["turn"])
             ring = np.asarray(house["outline"], float) @ np.array([[c, s], [-s, c]]) + house["at"]
-            solid = np.maximum(solid, buildings.cover([shapely.Polygon(ring)], grid, 2.0) * 2)
+            solid = np.maximum(solid, buildings.cover([shapely.Polygon(ring)], grid, 3.0) * 2)
     for lake in scene.get("lakes", []):
-        ring = np.array(lake["outline"], float).reshape(-1, 2) * [1, -1]
+        ring = np.array(lake["outline"], float).reshape(-1, 2)
         if len(ring) > 2:
             solid = np.maximum(solid, buildings.cover(shapely.get_parts(shapely.Polygon(ring).buffer(0)), grid, 1.0) & (near < lake["level"] + 0.15))
+    paths = []
+    if (folder / "streets.land").exists() and (rows := files.read(folder / "streets.land")[1].get("paths")):
+        rows = np.frombuffer(rows, "<f4").reshape(-1, 3).astype(float)
+        paths = [shapely.Polygon(ring).buffer(0) for ring in np.split(rows[:, :2], np.nonzero(np.diff(rows[:, 2]))[0] + 1)]
     trees = planting.scatter(near, grid, share, cover, landcover.reflectance(frame, grid), features, solid > 0, scene["lat"], chosen_trees(famous, frame, features, log),
-                            lon=scene["lon"], leaves=leaves, houses=solid > 1)
+                            lon=scene["lon"], leaves=leaves, houses=solid > 1, paths=paths)
     woods = planting.write(folder / "trees.bin", planting.tiles(trees, grid.half))
     scene = json.loads((folder / "scene.json").read_text("utf-8"))  # another run may have changed it in the meantime
     scene["woods"]["tiles"] = woods
@@ -496,8 +530,4 @@ def write_preview(path: Path, near: np.ndarray, near_grid: Grid, far: np.ndarray
         draw.ellipse([col * k - 6, row * k - 6, col * k + 6, row * k + 6], outline=(220, 40, 40), width=3)
         if grid is near_grid:
             row, col = grid.index(spawn["x"], spawn["y"])
-            draw.ellipse([col * k - 5, row * k - 5, col * k + 5, row * k + 5], fill=(30, 90, 220))
-    sheet = Image.new("RGB", (2064, 1024), "white")
-    sheet.paste(left, (0, 0))
-    sheet.paste(right, (1040, 0))
-    sheet.save(path)
+            draw.ellipse([col * k - 5, row * k 

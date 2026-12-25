@@ -62,6 +62,19 @@ def test_thin_things_lie_apart_and_the_simple_model_has_none(tmp_path):
     assert all(p == places[0] for p in places)  # both are shown and hidden at the same distance
 
 
+def test_a_fence_of_wire_is_one_sheet_that_throws_no_shade(tmp_path):
+    mesh = Mesh()
+    mesh.box((0, 0, 0), (12, 9, 10), "plaster")
+    mesh.write(tmp_path / "bare.glb", fine=0.4)
+    mesh.quad((-20, -6, 0), (20, -6, 0), (20, -6, 4), (-20, -6, 4), "wire", (0.03, 0.1, 0.06), solid=False)
+    mesh.write(tmp_path / "fenced.glb", fine=0.4)
+    fenced = written(tmp_path / "fenced.glb")
+    sheets = [n for n in fenced["nodes"] if n["name"].startswith("wire-pass-small@")]
+    assert sum(fenced["accessors"][fenced["meshes"][n["mesh"]]["primitives"][0]["indices"]]["count"] for n in sheets) == 6
+    counts = [sum(d["accessors"][m["primitives"][0]["indices"]]["count"] for m in d["meshes"]) for d in (written(tmp_path / "bare.glb"), fenced)]
+    assert counts[1] == counts[0] + 6  # the wall behind it is not divided for a shadow
+
+
 def test_shade_divides_large_walls_only_and_not_without_end():
     rng = np.random.default_rng(3)
     mesh = Mesh()

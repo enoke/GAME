@@ -1,7 +1,7 @@
 class_name Trees
 extends Node3D
 ## Shows the trees of the loaded squares of land: grown models close by, simpler ones further off, pictures beyond.
-## The two finest models are picked tree by tree around the player, the third stands in cells of land and also throws the shadows of the other two.
+## The two finest models are picked tree by tree around the player, and so is the one that throws the shadows. The third stands in cells of land.
 
 const TILE := 1024.0
 const FAR_CELL := 256.0
@@ -12,16 +12,16 @@ const SOLID_RANGE := 22.0
 const PACE := 3.0  # metres to go until the trees around are sorted again
 const FADE := 3.0  # metres over which the finest model gives way to the second
 const SPARE := 5.0  # metres that they reach further than needed, for the way until then
-const PLOT := 32.0  # the second model stands in squares of this size, so that those behind the player need not be drawn
-const SHADE := 70.0  # up to here the simplest model throws the shadows, beyond it the picture of a tree does
+const PLOT := 32.0  # the trees around stand in squares of this size, so that those behind the player need not be drawn
+const SHADE := 45.0  # up to here a grown model throws the shadows, beyond it the picture of a tree does
 
 ## Up to here every leaf has its true size.
-static var close := 18.0
+static var close := 15.0
 ## Where the second model ends, where the simplest one ends, and where trees end altogether.
-static var reach := Vector3(50.0, 150.0, 3000.0)
+static var reach := Vector3(42.0, 120.0, 3000.0)
 
 static var _squares := {}
-static var _materials: Array[ShaderMaterial] = []  # for the three models
+static var _materials: Array[ShaderMaterial] = []  # one for each model
 
 var count := 0
 var _library: PlantLibrary
@@ -34,10 +34,9 @@ var _last := Vector3.INF
 var _body: RID
 var _solid_at := Vector3.INF
 var _shapes: Array[RID] = []
-var _around := {}  # plot * 128 + look * 2 + model -> MultiMeshInstance3D
+var _around := {}  # plot * 256 + look * 4 + model -> MultiMeshInstance3D
 var _sorted: Variant = null  # what the job found: the same keys -> places and the room they take
 var _sorting := -1
-var _shady := {}  # cells in reach -> whether they throw shadows
 var _centre := Vector3.INF
 
 
@@ -217,14 +216,11 @@ func follow(spot: Vector3, at_once := false) -> void:
 					var box := Rect2(corner + Vector2(column, row) * NEAR_CELL, Vector2.ONE * NEAR_CELL)
 					var nearest := flat.clamp(box.position, box.end)
 					if nearest.distance_to(flat) < reach.y:
-						wanted[key * 256 + (row / 4) * 64 + (column / 4) * 16 + (row % 4) * 4 + column % 4] = nearest.distance_to(flat) < SHADE
+						wanted[key * 256 + (row / 4) * 64 + (column / 4) * 16 + (row % 4) * 4 + column % 4] = true
 	for cell: int in _cells.keys():
 		if not wanted.has(cell) and _cells[cell] != null:
 			_cells[cell].queue_free()
 			_cells.erase(cell)
-	_shady = wanted
-	for cell: int in _cells:
-		_shade(cell)
 	for cell: int in wanted:
 		if _cells.has(cell):
 			continue
@@ -243,14 +239,7 @@ func follow(spot: Vector3, at_once := false) -> void:
 		_collect(1000)
 
 
-## Whether a cell is near enough to throw the shadows of its grown trees.
-func _shade(cell: int) -> void:
-	if _cells[cell] != null:
-		for part: MultiMeshInstance3D in _cells[cell].get_children():
-			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _shady.get(cell, false) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-
-## Keeps the two finest models on the trees next to the player.
+## Keeps the two finest models on the trees next to the player, and shadows under them.
 func _surround(spot: Vector3, at_once: bool) -> void:
 	if _sorting >= 0 and (at_once or WorkerThreadPool.is_task_completed(_sorting)):
 		WorkerThreadPool.wait_for_task_completion(_sorting)
@@ -260,7 +249,7 @@ func _surround(spot: Vector3, at_once: bool) -> void:
 		return
 	_centre = spot
 	var cells := []
-	var wide := reach.x + SPARE
+	var wide := maxf(reach.x, SHADE) + SPARE
 	var flat := Vector2(spot.x, spot.z)
 	for tile: Dictionary in _tiles.values():
 		var corner := Vector2(tile.corner.x, tile.corner.z)
@@ -284,7 +273,7 @@ func _surround(spot: Vector3, at_once: bool) -> void:
 func _sort(cells: Array, spot: Vector3) -> void:
 	var groups := {}
 	var inner := close - FADE - SPARE
-	var first := ((Vector2(spot.x, spot.z) - Vector2.ONE * (reach.x + SPARE)) / PLOT).floor()
+	var first := ((Vector2(spot.x, spot.z) - Vector2.ONE * (maxf(reach.x, SHADE) + SPARE)) / PLOT).floor()
 	for cell: Array in cells:
 		var corner: Vector3 = cell[0]
 		var records: PackedByteArray = cell[1]
@@ -292,15 +281,15 @@ func _sort(cells: Array, spot: Vector3) -> void:
 			var at := i * BLOCK
 			var foot := corner + Vector3(records.decode_u16(at) / 64.0, records.decode_u16(at + 4) / 16.0, records.decode_u16(at + 2) / 64.0)
 			var away := spot.distance_to(foot)
-			if away > reach.x + SPARE:
+			if away > maxf(reach.x, SHADE) + SPARE:
 				continue
 			var place := _stand(_read(records, i, corner))
-			var look := int(records[at + 6]) * 2
-			for level in 2:
-				if away < close + SPARE if level == 0 else away > inner:
+			var look := int(records[at + 6]) * 4
+			for level: int in [0, 1, 3]:
+				if away < close + SPARE if level == 0 else away > inner and away < reach.x + SPARE if level == 1 else away < SHADE + SPARE:
 					var key := look + level
-					if level == 1:
-						key += (int(foot.x / PLOT - first.x) + int(foot.z / PLOT - first.y) * 8 + 1) * 128
+					if level > 0:
+						key += (int(foot.x / PLOT - first.x) + int(foot.z / PLOT - first.y) * 8 + 1) * 256
 					if not groups.has(key):
 						groups[key] = []
 					groups[key].append([away, foot, place])
@@ -331,9 +320,9 @@ func _place() -> void:
 			made.multimesh = MultiMesh.new()
 			made.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 			made.multimesh.use_custom_data = true
-			made.multimesh.mesh = _library.mesh(key % 128 / 2, key % 2)
-			made.material_override = _materials[key % 2]
-			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			made.multimesh.mesh = _library.mesh(key % 256 / 4, key % 4)
+			made.material_override = _materials[key % 4]
+			made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if key % 4 == 3 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(made)
 			_around[key] = made
 		var part: MultiMeshInstance3D = _around[key]
@@ -380,7 +369,7 @@ func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
 	var hue := records[at + 9] / 255.0 - 0.5
 	var tint := Vector3(1.0 + hue * 0.75, 1.0 + hue * 0.15, 1.0 - hue * 0.6) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
 	var crowd := roundf(records[at + 11] / 255.0 * 31.0) + minf(tall / 64.0, 0.98)
-	var wide := 0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0
+	var wide := (0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0) * (1.0 + 0.14 * records[at + 11] / 255.0)  # crowns of a wood meet
 	return [foot, look, tall / float(_library.kinds[look / 2].height), records[at + 8] / 256.0 * TAU, tint, crowd, wide]
 
 
@@ -411,10 +400,10 @@ func _collect(limit: int) -> void:
 			var part := MultiMeshInstance3D.new()
 			part.multimesh = many
 			part.material_override = _materials[2]
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(part)
 		add_child(holder)
 		_cells[cell] = holder
-		_shade(cell)
 
 
 ## Trunks close to the player stop them.

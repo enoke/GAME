@@ -24,7 +24,7 @@ static func furnish(daylight: Daylight) -> void:
 	daylight.darken_corners()
 	daylight.shadow_reach = [420.0, 700.0, 1000.0][level]
 	RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192][level], level < 2)
-	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_ULTRA][level])
+	RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_ULTRA if level == 2 else RenderingServer.SHADOW_QUALITY_SOFT_LOW)  # a step more costs 0.8 ms and is hardly seen
 	daylight.clouds.material.set_shader_parameter("steps", [60, 90, 220][level])
 	daylight.clouds.material.set_shader_parameter("direct", level == 2)
 

@@ -14,7 +14,6 @@ instance uniform float wide = 20.0;
 instance uniform float drift = 0.5;  // where the wind carries it along the ledge
 instance uniform float shade = 0.0;  // up to this height the land hides the sun
 
-global uniform vec3 open_light;
 
 varying vec3 there;
 varying flat vec3 eye;

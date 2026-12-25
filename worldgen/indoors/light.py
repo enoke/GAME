@@ -160,8 +160,8 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
         if z > 0.05 and not hanging or max(w, d) < 0.12 or pieces[kind].reach[0] > 1.0:
             continue
         wide, deep, over, dark, soft = 0.35, 0.35, 0.0, 1.0, 0.13
-        if kind == "panel_lamp":
-            wide, deep = 0.15, 0.6
+        if kind in ("panel_lamp", "batten_lamp", "flat_lamp"):
+            wide, deep = w * 0.94, d * 0.97
         elif not hanging:
             over, share = _cover(pieces[kind])
             wide, deep, over = w * 0.94, d * 0.94, over * sz

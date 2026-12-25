@@ -7,6 +7,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 #include "shade.gdshaderinc"
 #include "fallen.gdshaderinc"
 
+global uniform vec3 sunward;
 uniform vec3 _target_pos = vec3(0.0);
 uniform float _mesh_size = 48.0;
 uniform float _subdiv = 1.0;
@@ -35,6 +36,8 @@ uniform int rock = 0;
 uniform int moss = 2;
 uniform int soil = 7;
 uniform int litter = 9;
+uniform int lawn = 13;
+uniform float bamboo_from = 1e9;  // metres above the sea, see ground_cover.gd
 uniform float cushions = 0.0;  // how willingly plants grow on the ledges of rock
 uniform int closely = 6;  // steps to find what hides behind the stones near the feet
 
@@ -167,7 +170,7 @@ Layer material(int entry, vec3 spot, vec3 grad_x, vec3 grad_y, vec3 face, float 
 		vec2 at = vec2(spot.x * 0.94 + spot.z * 0.34, spot.z * 0.94 - spot.x * 0.34) / vec2(5.2, 4.1), way = abs(fract(at) - 0.5);
 		float joint = smoothstep(0.012 + foot * 0.5, 0.004, (0.5 - max(way.x, way.y)) * 4.1) * smoothstep(0.12, 0.03, foot);
 		base.colour.rgb *= (0.88 + 0.24 * fract(sin(dot(floor(at), vec2(12.99, 78.23))) * 437.6)) * mix(1.0, 0.38, joint);
-		base.colour.rgb *= mix(1.12, 0.62, smoothstep(0.45, 0.85, patches.g * 0.7 + patches.a * 0.3));  // rain, algae and dust
+		base.colour.rgb *= mix(1.06, 0.78, smoothstep(0.30, 0.95, patches.g * 0.6 + patches.a * 0.4));  // rain, algae and dust
 	}
 	int mate = int(habit[entry].x);
 	if (mate >= 0) {
@@ -254,6 +257,12 @@ void fragment() {
 	share[soil] += trodden * (0.9 - patches.b * 0.5);
 	share[litter] += trodden * patches.b * 0.9;
 
+	float sky_seen = sky_share(v_vertex, vec3(0.0));
+	float bare = land_bare(patches, fine, sky_seen) * share[lawn];
+	share[lawn] -= bare * 0.95;
+	share[soil] += bare * 0.65;
+	share[litter] += bare * 0.30 * smoothstep(0.75, 0.40, sky_seen);
+
 	int first = 0, second = 0;
 	float most = -1.0, next = -1.0, total = 0.0;
 	for (int i = 0; i < 16; i++) {
@@ -269,6 +278,7 @@ void fragment() {
 		}
 	}
 	next = max(next, 0.0);
+	float mown = share[lawn] / max(total, 1e-4);  // at the edge of the map there is nothing, and one point without a value upsets the exposure of the whole picture
 
 	// Look past the stones near the feet.
 	vec3 view = (INV_VIEW_MATRIX * vec4(-VIEW, 0.0)).xyz;  // from the eye to the ground
@@ -309,10 +319,14 @@ void fragment() {
 	vec4 local = textureLod(_color_maps, vec3(fract(UV2), float(max(get_index_coord(UV).z, 0))), log2(max(foot * _vertex_density, 1.0)));
 	vec3 colour = land.colour.rgb * local.rgb;
 	// Stones in the picture are those of the rock above; where none lies there, plants grow like anywhere else.
-	vec3 tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * land_mood(patches, wide, up, ridge);
+	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
+	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
+	tuft = mix(tuft, land_even(mood, fine), mown) * (1.0 + 0.06 * swath);
+	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
 	colour *= mix(vec3(1.0), tuft, alive);
+	colour *= 1.0 - 0.6 * smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * alive * smoothstep(100.0, 15.0, away);  // the deep shade between the canes
 	if (wall && alive < 0.5) {
-		alive = land_wall(colour, air, paint[moss].rgb * local.rgb, land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions);
+		alive = land_wall(colour, air, paint[moss].rgb * local.rgb, land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions * land_sheltered(spot.y, bamboo_from));
 	}
 
 	// Water darkens what it wets and fills the gaps until they shine.
@@ -325,17 +339,17 @@ void fragment() {
 
 	float relief = mix(1.0, 0.25, pool);
 	vec3 lean = land.lean * mix(1.0, 0.55, alive) * relief;
-	lean += air_lean * (wall ? 0.9 : alive * mix(0.5, 1.1, steep));
+	lean += air_lean * (wall ? 0.9 : alive * mix(0.5, 1.1, steep) * (1.0 - mown));
+	lean += vec3(0.56, 0.0, -0.83) * 0.08 * swath;  // the blades lie the way the mower went
 	lean += land_steps(spot, up, patches, foot) * alive;
-	float sky_seen = sky_share(v_vertex, vec3(0.0));
 	fallen_leaves(colour, lean, spot.xz, grad_x.xz, grad_y.xz, foot, smoothstep(0.15, 0.70, 1.0 - sky_seen) * alive * (0.10 + 0.55 * smoothstep(0.25, 0.75, patches.a * 0.5 + fine.r * 0.5)) * smoothstep(0.85, 0.95, up.y));
 	vec3 facing = normalize(up + lean * 0.95);
 
 	ALBEDO = colour;
 	NORMAL = normalize(mat3(VIEW_MATRIX) * facing);
 	ROUGHNESS = mix(mix(clamp(land.rough, 0.45, 1.0), 0.50, soaked * (1.0 - 0.6 * alive)), 0.04, pool);
-	SPECULAR = mix(0.28, 0.42, soaked);
-	float hollow = mix(1.0, smoothstep(0.05, 0.55, air_bump.b), (wall ? 0.7 : alive * 0.55));
+	SPECULAR = mix(mix(0.28, 0.12, alive), 0.42, soaked);
+	float hollow = mix(1.0, smoothstep(0.05, 0.55, air_bump.b), (wall ? 0.7 : alive * 0.55 * (1.0 - mown)));
 	AO = mix(land.open * hollow, 1.0, pool);
 	AO_LIGHT_AFFECT = 0.55;
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only

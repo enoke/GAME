@@ -12,16 +12,16 @@ from shapely.ops import unary_union
 from ...indoors import shell
 from ...indoors.house import whole
 from ...mesh import Mesh
-from ..nthu import buildings, roofs
+from ..nthu import buildings, roofs, stops
 from ..nthu import kit as K
-from . import blocks, garden, gates, grounds, library, office, rooms
+from . import auditorium, blocks, garden, gates, grounds, library, office, rooms
 from . import parts as P
 from . import sports
 
 NAME = "國立陽明交通大學"
 POSITION = (24.7868, 120.9972)
 VIEW = ((24.78735, 120.99945), (24.78885, 121.00045))  # at the southern shore of 竹湖, over the water
-FLOODLIGHT = 0.15
+FLOODLIGHT = 0.0
 SWITCH = 600.0  # each house changes to its simple model by itself, see Mesh.write()
 SOURCES = [
     {"source": "Guangfu campus of National Yang Ming Chiao Tung University: outlines, storeys, paths, lake", "license": "ODbL 1.0", "credit": "OpenStreetMap contributors", "url": "https://www.openstreetmap.org/"},
@@ -30,13 +30,17 @@ SOURCES = [
     {"source": "浩然圖書資訊中心: use of the storeys, read", "license": "facts only", "credit": "館員參訪報告, 東海大學圖書館", "url": "https://dcollection.lib.thu.edu.tw/"},
 ]
 OWN = "worldgen:model"  # marks the map features that a model of this package stands in for
-MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build,
+MODELS = {"浩然圖書資訊中心": library.build, "北大門": gates.guard_house, "南大門": gates.guard_house, "綜合球館": sports.arena, "體育館": sports.gymnasium, "司令台": sports.grandstand, "行政大樓": office.build, "中正堂": auditorium.build,
           **{name: blocks.builder(name) for name in blocks.TABLE}}
 OPEN = {"司令台"}  # without rooms
 FOLDER = Path(__file__).parent
 SMALL = 12.0  # square metres from which on a house has a room to walk into
 NEEDS = ("indoors", "landmarks/nthu")
 SOUTH = ((9.0, -21.0), (22.0, -33.0))  # the name at the south gate, from the middle of the guard house
+PLAQUE = ((-28.0, 12.0), (-18.0, 2.0))
+# Houses with a station of electric kick scooters beside the road before them, see street.py.
+STATIONS = ("工程三館", "工程四館", "科學一館", "科學三館", "綜合一館", "中正堂", "第二餐廳")
+STATION = "worldgen:station"
 PAVILIONS = {"九思亭": 6.0, "振吾亭": 5.0, "樹下涼亭": 4.0}  # width in metres, estimated
 
 
@@ -47,6 +51,7 @@ def replaces(feature: dict) -> bool:
 
 def amend(features: list[dict]) -> None:
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
+    features[:] = [f for f in features if STATION not in f["tags"]]
     grounds.pave(features)
     houses = [(f, P.area(f)) for f in P.on_campus(features) if f["kind"] in ("building", "building:part") and f["shape"] == "area"]
     modelled = [shape for f, shape in houses if f["kind"] == "building" and f["tags"].get("name") in MODELS]
@@ -67,6 +72,10 @@ def amend(features: list[dict]) -> None:
             modelled.append(P.Polygon(deck))
     for shape in modelled:  # no grass and no trees where rooms are
         K.floor(features, NAME, shape.buffer(0.3, join_style="mitre"))
+    roads = stops.Roads(features)
+    for f, shape in houses:
+        if f["kind"] == "building" and f["tags"].get("name") in STATIONS and (found := roads.edge(shape.centroid.coords[0], 1.7, 90.0)) is not None:
+            features.append({"kind": "amenity", "type": "kick-scooter_rental", "shape": "point", "points": [found[0].tolist()], "holes": [], "tags": {"amenity": "kick-scooter_rental", STATION: "nycu"}})
 
 
 def site(frame, ground, features) -> list[dict]:
@@ -108,7 +117,7 @@ def _gate_walls(m: Mesh, features: list[dict], ground) -> None:
             gates.name_wall(m, [(x + dx, y + dy) for dx, dy in ((-33, 27), (-26, 23.5), (-20, 19), (-15.5, 13), (-13.5, 6), (-13.5, -1))][::-1], ground, 1.9)
         else:
             gates.monument(m, *[(x + dx, y + dy) for dx, dy in SOUTH], ground)
-            gates.plaque(m, *[(x + dx, y + dy) for dx, dy in ((-28, 12), (-18, 2))], ground)
+            gates.plaque(m, *[(x + dx, y + dy) for dx, dy in PLAQUE], ground)
 
 
 def _lake(m: Mesh, features: list[dict], ground) -> None:
@@ -166,6 +175,15 @@ def trees(frame, features) -> list[dict]:
             for s in (9.0, side.length - 5.0):
                 x, y = side.at(s, sports.FORECOURT - 3.4)
                 result.append({"species": "juniper", "x": float(x), "y": float(y), "height": 3.6})
+        if f["kind"] == "building" and name == "南大門":  # a low hedge before the name, a high one behind it
+            middle = np.array(P.area(f).centroid.coords[0])
+            for (a, b), out, high in ((SOUTH, 1.3, 0.75), (SOUTH, -1.6, 2.0), (PLAQUE, 1.2, 0.75)):
+                face = P.Face(middle + a, middle + b)
+                for s in np.arange(0.5, face.length, 1.0):
+                    x, y = face.at(s, out)
+                    result.append({"species": "hedge", "x": float(x), "y": float(y), "height": high, "turn": float(np.arctan2(face.u[1], face.u[0]))})
+        if f["kind"] == "building" and name == "中正堂":
+            result += auditorium.hedges()
         if f["shape"] == "line" and len(f["points"]) > 1:
             if name == "交大落羽松步道":
                 avenue(f["points"], "bald_cypress", 3.5, 5.0, 9, 14)
@@ -198,6 +216,9 @@ def _open_air(m: Mesh, features: list[dict], ground) -> None:
         elif f["type"] == "artwork" and f["shape"] == "point" and name != "飲水思源":
             garden.marker_stone(m, x, y, ground, i)
     grounds.build(m, features, ground)
+    outline = P.campus(features)
+    if outline is not None:
+        stops.build(m, features, outline.contains, ground, stops.pylon)
     _gate_walls(m, features, ground)
     _lake(m, features, ground)
     _pond(m, features, ground)

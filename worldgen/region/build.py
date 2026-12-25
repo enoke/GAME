@@ -16,7 +16,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from .. import landmarks
-from ..compose import buildings, ground, package, terrain, town, water
+from ..compose import buildings, ground, package, terrain, town, walks, water
 from ..geo import Grid
 from ..indoors import store as indoors
 from ..sources import canopy, elevation_taiwan, houses_taiwan, landcover, osm
@@ -130,7 +130,8 @@ def _landmark(name: str) -> dict | None:
         grid = Grid(size, SPACING)
         gx, gy = np.meshgrid(grid.x(), grid.y())
         mask = buildings.obstacles(model, at(gx, gy).astype(np.float32), grid, 2.0)
-        np.savez_compressed(region.work / "ground" / f"{name}_solid.npz", mask=mask, column=round(x / SPACING) - size // 2, row=round(-y / SPACING) - size // 2)
+        rooms = [np.column_stack([np.full(len(r), k), np.asarray(r)[:, :2] + (x, y)]) for k, r in enumerate(getattr(model, "footprints", ()))]
+        np.savez_compressed(region.work / "ground" / f"{name}_solid.npz", mask=mask, column=round(x / SPACING) - size // 2, row=round(-y / SPACING) - size // 2, rooms=np.concatenate(rooms) if rooms else np.zeros((0, 3)), doors=walks.doorways([model]) + (x, y, 0, 0, 0, 0))
         known = [frame.to_local(*p) for p in module.VIEW] if hasattr(module, "VIEW") else None
         found = viewpoint(mask, grid, features, (low, high), known, _houses(frame, grid, features, mask))
         if found:
@@ -201,13 +202,17 @@ def _dress(square: tuple) -> dict:
         _colours = _known_colours(region)
     messages = []
     land = _builder.shape(*square, log=messages.append)
-    standing = []
+    standing, rooms, doors = [], [], [np.zeros((0, 6))]
     for module in land["famous"]:
         path = region.work / "ground" / f"{module.__name__.rsplit('.', 1)[-1]}_solid.npz"
         if path.exists():
             with np.load(path) as data:
                 standing.append((data["mask"], int(data["column"]), int(data["row"])))
-    entry = _builder.dress(*square, land, _colours, standing, messages.append)
+                if "rooms" in data:
+                    rooms += [data["rooms"][data["rooms"][:, 0] == k, 1:] for k in range(int(data["rooms"][:, 0].max(initial=-1)) + 1)]
+                if "doors" in data:
+                    doors.append(data["doors"])
+    entry = _builder.dress(*square, land, _colours, standing, messages.append, rooms, np.concatenate(doors))
     path = region.work / "squares" / f"{square[0]}_{square[1]}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(entry | {"messages": messages}, ensure_ascii=False), "utf-8")

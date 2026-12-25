@@ -56,11 +56,11 @@ float _depth_in_cloud(vec3 p, int fine, out float soft) {
 		inside += (textureLod(lumps, q.zxy / 410.0, 0.0).r - 0.80) * rough * 1.1;
 		if (fine > 1) {
 			vec2 small = textureLod(lumps, q.yzx / 125.0, 0.0).rg;
-			inside += (small.r - 0.80) * rough * 0.42 + (small.g - 0.5) * rough * 0.10;
+			inside += (small.r - 0.80) * rough * 0.30 + (small.g - 0.5) * rough * 0.10;
 		}
 	}
 	// Small clouds are thin veils of drops that are just coming or going.
-	soft = (14.0 + 60.0 * bend.g * bend.g) * mix(4.0, 1.0, smoothstep(60.0, 420.0, top));
+	soft = (24.0 + 85.0 * bend.g * bend.g) * mix(3.0, 1.0, smoothstep(60.0, 420.0, top));
 	// The base is flat, only a little frayed.
 	return min(inside, (h - bend.r * 60.0 + 20.0) * 1.5);
 }
@@ -144,8 +144,8 @@ vec4 ice_towards(vec3 eye, vec3 way) {
 	float away = (9500.0 - eye.y) / way.y;
 	vec2 p = eye.xz + way.xz * away - moved * 1.7;
 	p = vec2(p.x * 0.9 + p.y * 0.44, p.y * 0.9 - p.x * 0.44);
-	float level = log2(max(away / way.y * 0.0011 / (62000.0 / 1024.0), 1.0));
-	float threads = textureLod(ice, p / 62000.0, level).r * 0.8 + textureLod(ice, p.yx / 151000.0 + 0.3, max(level - 1.2, 0.0)).r * 0.4;
+	float level = log2(max(away / way.y * 0.0011 / (62000.0 / float(textureSize(ice, 0).x)), 1.0));
+	float threads = textureLod(ice, p / 62000.0, level).r * 0.8 + textureLod(ice, p.yx / 151000.0 + 0.3, max(level - 1.2, 1.0)).r * (0.1 + 1.2 * textureLod(ice, (p + vec2(9000.0, 31000.0)) / 21000.0, level + 1.6).r) * 0.6;
 	float cover = clamp(threads, 0.0, 1.0) * icy * smoothstep(0.02, 0.14, way.y) * smoothstep(9000.0, 7000.0, eye.y);
 	float angle = max(dot(way, to_sun), 0.0);
 	return vec4(sunlight * (0.32 + 0.35 * pow(angle, 6.0) + 0.9 * pow(angle, 40.0)) + skylight * 0.4, 1.0) * cover;

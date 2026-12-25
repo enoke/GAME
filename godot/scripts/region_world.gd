@@ -10,7 +10,6 @@ const PART_DROP := 820.0
 const SOLID := 64.0
 const SOLID_REACH := 70.0
 const FAMOUS_LOAD := 1600.0
-const SKYLINE := [[2600.0, 0.0], [4500.0, 8.0], [7500.0, 14.0], [12000.0, 24.0], [20000.0, 40.0], [1e9, 70.0]]
 const WADE := 1.15
 const EDGES := 1024  # pixels and metres of the map of edges around the player
 
@@ -26,13 +25,8 @@ var _results: Array = []
 var _mutex := Mutex.new()
 var _jobs: Array[int] = []
 var _town: ShaderMaterial
-var _boxes: ShaderMaterial
 var _river: ShaderMaterial
 var _spare: Array[Vector2i] = []  ## regions of the terrain that wait to be removed
-var _box: BoxMesh
-var _raised: ArrayMesh
-var _skyline: Array[Dictionary] = []
-var _skyline_at := 0
 var _solids := {}  # Vector3i(cell x, cell z, 0) -> StaticBody3D, or null while it is being made
 var _famous: Array = []
 var _last := Vector3.INF
@@ -58,6 +52,7 @@ func build(source: ScenePackage) -> bool:
 	_make_backdrop(far, _far_size, _far_spacing, half_extent(), Distance.packed_picture(package.folder.path_join("far_colour.z"), 2048), Vector2(-100, 4200))
 	_make_materials()
 	models = Models.new()
+	models.lamps.ground = ground
 	add_child(models)
 	models.add_to_group("night")
 	trees = Trees.new()
@@ -74,6 +69,9 @@ func build(source: ScenePackage) -> bool:
 	for entry: Dictionary in _famous:
 		if entry.has("indoors"):
 			indoors.add(package.folder.path_join(entry.indoors), Vector3(entry.x, 0, -entry.y))
+	skyline = Skyline.new()
+	skyline.hidden = func(cell: Dictionary) -> bool: return _loaded.has(cell.square) and _loaded[cell.square].parts.has(cell.part)
+	add_child(skyline)
 	var order := squares.keys()
 	var spawn := Vector2(package.info.spawn.x, -package.info.spawn.y)
 	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return _away(a, spawn) < _away(b, spawn))
@@ -145,18 +143,10 @@ func _away(key: Vector2i, flat: Vector2) -> float:
 
 func set_night(amount: float) -> void:
 	_town.set_shader_parameter("night", amount)
-	_boxes.set_shader_parameter("night", amount)
 
 
 func _make_materials() -> void:
-	_town = ShaderMaterial.new()
-	_town.shader = load("res://shaders/town.gdshader")
-	for entry: Array in [["plaster", "walls/plaster_alb_ht"], ["plaster_bump", "walls/plaster_nrm_rgh"], ["brick", "walls/brick_alb_ht"], ["brick_bump", "walls/brick_nrm_rgh"], ["signs", "town/signs"], ["signs_upright", "town/signs_upright"], ["weather", "walls/weather"]]:
-		_town.set_shader_parameter(entry[0], load("res://assets/%s.png" % entry[1]))
-	_boxes = ShaderMaterial.new()
-	_boxes.shader = load("res://shaders/box.gdshader")
-	_box = BoxMesh.new()
-	_box.size = Vector3.ONE
+	_town = Town.look()
 	streets = Streets.new()
 	add_child(streets)
 	_river = Lakes.material("river", distance.height_map, distance.colours, float(distance.size), distance.spacing, package.info.region.get("water_colour", [0.015, 0.04, 0.04]))
@@ -223,56 +213,16 @@ func _read_square(key: Vector2i) -> Dictionary:
 	return result
 
 
-## Detailed buildings of one cell of 512 m.
-func _read_part(file: LandFile, part: String) -> ArrayMesh:
-	var name := "town.%s." % part
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = file.raw(name + "vertex").to_vector3_array()
-	arrays[Mesh.ARRAY_NORMAL] = file.raw(name + "normal").to_vector3_array()
-	arrays[Mesh.ARRAY_TEX_UV] = file.raw(name + "uv").to_vector2_array()
-	arrays[Mesh.ARRAY_COLOR] = file.raw(name + "colour").to_color_array()
-	arrays[Mesh.ARRAY_TEX_UV2] = file.raw(name + "size").to_vector2_array()
-	arrays[Mesh.ARRAY_INDEX] = file.raw(name + "index").to_int32_array()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
-	return mesh
-
-
 ## Simple boxes for the buildings of some squares, for the view from far away.
 func _read_skyline(keys: Array) -> Array:
 	var result := []
 	for key: Vector2i in keys:
 		var found := LandFile.peek(package.folder.path_join("squares/%d_%d.land" % [key.x, key.y]), ["far", "far.starts"])
-		if not found.has("far") or found.far.is_empty():
-			continue
-		var starts: PackedInt32Array = found["far.starts"].to_int32_array()
-		var across := int(side / PART)
-		for cell in starts.size() - 1:
-			var amount := starts[cell + 1] - starts[cell]
-			if amount == 0:
-				continue
-			var rows: PackedFloat32Array = found.far.slice(starts[cell] * 64, starts[cell + 1] * 64).to_float32_array()
-			var counts := PackedInt32Array()
-			for step: Array in SKYLINE:
-				var low := 0
-				var high := amount
-				while low < high:
-					var middle := (low + high) / 2
-					if rows[middle * 16 + 5] >= step[1]:
-						low = middle + 1
-					else:
-						high = middle
-				counts.append(low)
-			result.append({"square": key, "cell": Vector2i(cell % across, cell / across), "rows": rows, "counts": counts, "corner": Vector2(key) * side + Vector2(cell % across, cell / across) * PART})
+		for cell: Dictionary in Skyline.cells(found, int(side / PART), Vector2(key) * side, PART):
+			cell.square = key
+			cell.part = "%d_%d" % [cell.cell.x, cell.cell.y]
+			result.append(cell)
 	return result
-
-
-func _read_solid(faces: PackedVector3Array) -> ConcavePolygonShape3D:
-	var shape := ConcavePolygonShape3D.new()
-	shape.backface_collision = true
-	shape.set_faces(faces)
-	return shape
 
 
 # ---------------------------------------------------------------- around the player
@@ -282,7 +232,7 @@ func follow(spot: Vector3, at_once := false) -> void:
 		_settle(spot)
 	_collect(1000 if at_once else 1)
 	distance.follow(spot)
-	_update_skyline(Vector2(spot.x, spot.z), 100000 if at_once else 120)
+	skyline.follow(Vector2(spot.x, spot.z), 100000 if at_once else 120)
 	if at_once or spot.distance_squared_to(_last) > 100.0:
 		_last = spot
 		_plan(spot)
@@ -332,7 +282,7 @@ func _plan(spot: Vector3) -> void:
 				square.parts[part].queue_free()
 				square.parts.erase(part)
 			elif away < PART_LOAD and not square.parts.has(part) and not _waiting.has([key, part]):
-				_start([key, part], _read_part.bind(square.file, part))
+				_start([key, part], Town.piece.bind(square.file, part))
 	for entry: Dictionary in _famous:
 		var away := flat.distance_to(Vector2(entry.x, -entry.y)) - float(entry.reach)
 		for kind: String in ["file", "far"]:
@@ -369,7 +319,7 @@ func _plan_solid(spot: Vector3, at_once: bool) -> void:
 			var last: int = square.starts[i + 1] * 3
 			_solids[cell] = null
 			if last > first:
-				_start(cell, _read_solid.bind(square.faces.slice(first, last)))
+				_start(cell, Town.shape.bind(square.faces.slice(first, last)))
 
 
 func _collect(limit: int) -> void:
@@ -388,7 +338,7 @@ func _collect(limit: int) -> void:
 		elif key is Vector3i:
 			_add_solid(key, next[1])
 		elif key is String:
-			_add_skyline(next[1])
+			skyline.put(next[1])
 		elif key[0] is Vector2i:
 			_add_part(key[0], key[1], next[1])
 		else:
@@ -518,52 +468,6 @@ func _add_famous(key: String, kind: String, model: Node3D) -> void:
 		if entry.key == key and model != null:
 			var switch := float(entry.get("switch", 0.0)) if entry.has("far") else 0.0
 			entry["node_" + kind] = models.put(model, Vector3(entry.x, 0, -entry.y), switch if kind == "file" else 0.0, switch if kind == "far" else 0.0, float(entry.get("floodlight", 0.0)))
-
-
-func _add_skyline(cells: Array) -> void:
-	for cell: Dictionary in cells:
-		var many := MultiMesh.new()
-		many.transform_format = MultiMesh.TRANSFORM_3D
-		many.use_custom_data = true
-		many.mesh = _unit_box()
-		many.instance_count = cell.rows.size() / 16
-		many.buffer = cell.rows
-		many.visible_instance_count = 0
-		var node := MultiMeshInstance3D.new()
-		node.multimesh = many
-		node.material_override = _boxes
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(node)
-		_skyline.append({"node": node, "many": many, "counts": cell.counts, "corner": cell.corner, "square": cell.square, "part": "%d_%d" % [cell.cell.x, cell.cell.y]})
-
-
-func _unit_box() -> ArrayMesh:
-	if _raised == null:
-		var arrays := _box.get_mesh_arrays()
-		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		for i in points.size():
-			points[i].y += 0.5
-		arrays[Mesh.ARRAY_VERTEX] = points
-		_raised = ArrayMesh.new()
-		_raised.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return _raised
-
-
-## Boxes give way to the detailed buildings, and low ones are left out far away.
-func _update_skyline(flat: Vector2, limit: int) -> void:
-	for i in mini(limit, _skyline.size()):
-		_skyline_at = (_skyline_at + 1) % _skyline.size()
-		var cell := _skyline[_skyline_at]
-		var amount := 0
-		if not (_loaded.has(cell.square) and _loaded[cell.square].parts.has(cell.part)):
-			var away := flat.distance_to(flat.clamp(cell.corner, cell.corner + Vector2.ONE * PART))
-			for k in SKYLINE.size():
-				if away < SKYLINE[k][0]:
-					amount = cell.counts[k]
-					break
-		cell.node.visible = amount > 0
-		if cell.many.visible_instance_count != amount:
-			cell.many.visible_instance_count = amount
 
 
 func _process(_delta: float) -> void:

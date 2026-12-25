@@ -10,7 +10,7 @@ const MARGIN := 12  ## pixels around the picture, so that a frame can be moved b
 const SHUTTER := 0.006  ## seconds that pass for wind and water
 const STOP := 8.0  ## f-number
 const FILM := 0.024  ## height of the sensor in metres
-const BOUNCED := 0.5  ## share of the light from the ground that comes back to walls and eaves
+const DOME := 0.55  ## share of the sky's light that is followed from every place of the sky; the rest is as in the game, for what leaves, walls and soil pass on
 const PATIENCE := 0.4  ## seconds without movement until 截圖 starts to add up by itself
 
 var player: Player
@@ -247,7 +247,6 @@ func _light_from_sky(place: Vector2) -> void:
 	var light := daylight.sky_towards(way) / up
 	var most := maxf(maxf(light.r, light.g), maxf(light.b, 1e-6))
 	_dome.light_color = (light / most).linear_to_srgb()
-	_dome.light_energy = most
-	_look.ambient_light_sky_contribution = 0.0
-	_look.ambient_light_color = daylight.ground_light.linear_to_srgb()
-	_look.ambient_light_energy = BOUNCED
+	_dome.light_energy = most * DOME
+	_look.ambient_light_sky_contribution = 1.0
+	_look.ambient_light_energy = 1.0 - DOME
