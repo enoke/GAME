@@ -1,12 +1,15 @@
-# State of the work, 25 December 2026, 20:30
+# State of the work, 25 December 2026, 21:12
 
 Codex writes the code (one session at a time), the coordinator (Claude) runs, looks, checks and puts things into the project. The five Claude agents are not started again. What follows the line further down is the state at the pause of 16:10, kept because the folders of the parts refer to it.
 
 - **Campus, round three: IN THE PROJECT since 20:23 (commit 4f90030, build of 19:11).** 清大 226 houses, 14,986 rooms; 交大 89 houses, 11,296 rooms. Checked in the game: all 315 doors reached from the road, all 315 houses walked to the top storey and back without an obstacle inside; frame rates at 12 places 62.7 to 97.6 on the average, slowest 1 % 47.4 to 63.0; loading 7.1 s. Tests 683 passed, 22 skipped.
   - Known: at the outermost line of the map (2 km out) the near ground misses the backdrop by up to 3.1 m in eight places, because lots were levelled after the edge was closed. The rule is repaired (terrain.keep_edge); the next build of the campus has it. test_scenes fails on the scene until then.
   - What still differs from the photographs: codex/notes_round3.md and codex/task2.md.
-- **One map (新竹 with both campuses and their rooms): under way** in scratchpad/round4 (branch onemap of the clone scratchpad/round3). Rules merged, tests 690 passed. fresh.py builds; first the three squares of the campuses, then all 426.
-- **Codex, second task**: codex/task2.md, works in scratchpad/round5; quota again from 23:01.
+- **One map (新竹 with both campuses and their rooms): the whole map is being built since 21:10** in scratchpad/round4 (branch onemap, rules at d8e2d87; copies of the scripts in one-map/scripts). `bash tools/heavy.sh bash .../round4/whole.sh` goes on where it stopped; log round4/logs/whole.log.
+  - Checked on the three campus squares: ground, roads and pictures like the campus scene; 10 houses walked from the road to the top and back inside the map, no stop (the way of the map's own houses is needed, logs/regiontours.py: rooms differ a little from the campus scene because the houses stand 0.07 degrees turned); 清大 to 交大 over 清交小徑 walked, both stops were a route drawn through houses (tools/walkroute.py keeps out of them now, new routes in logs/*.txt).
+  - Do not run two games of the one map at once: 5 GB of committed memory each, the computer reaches its limit.
+  - After the build: regiontours.py and houses.sh 0..14, borders.py, roadnet.py, routes a1 to d, frame rates, 89 houses of 交大 (研三舍 and three flats were missing), then merge onemap, swap data/scenes/新竹 and data/regions/新竹.
+- **Codex, second task**: codex/task2.md, works in scratchpad/round5 (up to date with onemap 87fcae9); starts by itself at 23:02.
 - After that: other scenes beside photographs, disk below 8 GB (coordinator/disk.md), show the user stage 3 before stage 4.
 
 ---

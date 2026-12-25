@@ -27,6 +27,7 @@ Steps, in this order
    h. c07_sse: the two cloud-pruned pines before 固態電子系統大樓 are ordinary small trees.
    i. P/shots/photo/accept3/spots/lotus_jan.jpg: the lotus pond of 交大 in January is a field of coarse red-brown spikes; near the shore one sees single triangles. A photograph shows thin bent stalks, most of them grey-brown, with small hanging rags, and open water between groups. Fewer and thinner stalks with one bend each look better than many thick ones; keep the triangle count.
    j. P/shots/photo/accept3/spots/yard8ac7.jpg: in the closed yard of 科學三館 the earth lies as a mound up to the windows of the shed 8ac7. A yard inside a building is flat: level closed yards to the lowest door that opens into them.
+   k. 成功湖 of 清大: the rail at campus (58, y 416) stands in the water; the level of the lake there is higher than the path beside it (57.11 m). A path along a shore lies above the water: find out whether the level or the path is wrong and correct it by rule (compose/water.py, compose/walks.py) or in landmarks/nthu.
 3. Rooms, worldgen/indoors and both rooms.py:
    a. 水木生活中心 2F (2b48): a sales floor of 60 m with nothing but globes and teddy bears. A campus shop sells paper, pens, cups, clothes, bags, snacks, some souvenirs: at most one table with globes in the house, with shelves, a till and signs between the tables.
    b. 教職員宿舍 2F (38de): where a window is above the basin, the mirror goes to the wall beside it.
@@ -39,5 +40,5 @@ Final message, short: what changed and in which files; tests with their results 
 
 Notes of the coordinator
 - Picture folders: P/shots/photo/round3/pairs (photograph left), P/shots/photo/accept3/spots. Coordinates in your list of last time were metres with y to the north; in the game z = -y.
-- Tests at the start of this copy: nthu 100 passed 1 skipped once a scene of the new build is there (test_scenes asks for a closed outer edge, repaired by terrain.keep_edge after the build, so test_scenes::test_package may fail on the old files of the campus: known, not yours), nycu 102, land 181, other 308 passed 21 skipped.
+- Tests at the start of this copy: nthu 102 passed 1 skipped once a scene of the new build is there (test_scenes asks for a closed outer edge, repaired by terrain.keep_edge after the build, so test_scenes::test_package may fail on the old files of the campus: known, not yours), nycu 103, land 181, other 308 passed 21 skipped.
 - R/logs/private.py and R/logs/cache are your private copy of the cache of roof stairs.
