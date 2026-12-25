@@ -57,7 +57,7 @@ MATERIALS = [
     Material("gravel", "rock_ground_02", "礫石", 3.0, (0.115, 0.110, 0.102), relief=0.03, gaps=0.7, mate="cobbles", share=0.4, damp=0.45),
     Material("sand", "coast_sand_04", "沙", 3.9, (0.300, 0.240, 0.160), variety=0.35, relief=0.01, gaps=0.3, damp=0.3),
     Material("path", "rocky_trail", "步道", 2.2, (0.160, 0.145, 0.120), relief=0.02, gaps=0.6, mate="soil", share=0.3, damp=0.1),
-    Material("soil", "dirt_floor", "泥土", 2.07, (0.095, 0.072, 0.048), relief=0.02, gaps=0.5, damp=0.3),
+    Material("soil", "dirt_floor", "泥土", 2.07, (0.126, 0.095, 0.063), relief=0.02, gaps=0.5, damp=0.3),
     Material("snow", "snow_02", "雪", 5.0, (0.800, 0.830, 0.870), relief=0.02, gaps=0.1),
     Material("forest", "forest_leaves_03", "林地", 2.3, (0.100, 0.083, 0.055), relief=0.03, gaps=0.8, mate="litter", share=0.5),
     Material("asphalt", "asphalt_pit_lane", "柏油", 2.0, (0.075, 0.075, 0.078), variety=0.2, relief=0.003, gaps=0.2),

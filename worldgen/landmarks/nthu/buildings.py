@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 from shapely import STRtree, union_all
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
 from ...compose.buildings import number
 from . import kit as K
@@ -40,7 +40,7 @@ TABLE: dict[str, dict] = {
     "醫輔中心": dict(storeys=2, sh=3.6, look=dict(wall=(0.45, 0.27, 0.215), surface="tiles", band=K.WHITE, pier_colour=(0.45, 0.27, 0.215), bay=4.6, pier=2.9, sill=1.0, head=0.7, depth=0.25, units=0.21), door=(12, 622), wide=3.0, deep=2.2,
                  porch=dict(gable=1.1, sign="", colour=K.PALE, surface="concrete", stone=None)),
     "加速器館": dict(storeys=2, sh=4.2, look=dict(RIBBON, bay=6.0, split=2, pier=2.2, sill=1.6, units=0.12), roof=SHEET, door=(-212, -190)),
-    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-262, -206)),
+    "高能光電實驗室": dict(storeys=3, sh=4.4, look=dict(RIBBON, surface="mosaic", bay=6.0, split=2, pier=2.0, sill=1.6), door=(-277, -215)),
     "生醫工程與環境科學館": dict(storeys=4, sh=3.7, look=dict(RIBBON, surface="mosaic", bay=4.4, split=2, pier=0.9, units=0.15), door=(-325, -132)),
     "同位素館": dict(storeys=2, sh=4.2, look=dict(GRID, surface="mosaic", bay=4.4, pier=2.0, sill=2.0, head=0.6), door=(-233, -160), wide=8.0, deep=4.0, letters=("原科中心同位素館", 0.42)),
     "社團辦公室": dict(storeys=2, sh=3.0, look=dict(RIBBON, wall=OLD_WHITE, bay=4.2, split=2, pier=0.8, units=0.17), door=(-3, 300)),
@@ -68,7 +68,7 @@ TABLE: dict[str, dict] = {
     "華齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=(0.44, 0.41, 0.36)), door=(-33, 122), wide=3.4),
     "善齋": dict(storeys=3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-80, 170), wide=3.0),
     "明齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-100, 244), wide=3.4),
-    "平齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4),
+    "平齋": dict(storeys=3, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-96, 226), wide=3.4, bridge=(-152.42, 223.0)),
     "雅齋": dict(storeys=6, sh=3.2, look=dict(WARD, wall=(0.32, 0.155, 0.11)), door=(-262, 220), wide=4.0),
     "靜齋": dict(storeys=4, counted=True, sunk=2.3, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 236), wide=4.0),
     "慧齋": dict(storeys=2, counted=True, sh=3.2, look=dict(WARD, wall=OLD_WHITE), door=(-300, 150), wide=4.0),
@@ -246,4 +246,14 @@ def raise_block(m: K.Campus, shape: Polygon, spec: dict, name: str) -> tuple[flo
         words, size = spec.get("letters", (name, 0.0))
         if size:
             K.write(m, words, (*(place + 0.08 * K.outward(heading) + 0.62 * spec.get("wide", 4.0) * K.rightward(heading)), z + 5.6), heading, size, surface="gold", colour=K.GOLD, font="kai", vertical=True)
+    if "yard" in spec and m.open is not None:  # a back door into a yard that the house closes all round
+        # A partial or older outline may have no wall at the surveyed back door.
+        yard = Point(spec["yard"])
+        parts_ = K.whole(shape.intersection(yard.buffer(9.0)))
+        if parts_ and shape.boundary.distance(yard) < 1.0:
+            if not m.open.doors:
+                K.way_in(m, m.open)
+            K.entrance(m, min(parts_, key=yard.distance), *spec["yard"], base, spec["sh"], 2.4, 1.8, 2.6, wall, surface, posts_=False, stone=None, wing=0.6, guide=False)
+    if "bridge" in spec:  # from the road on the slope a footbridge leads to the storey above
+        K.door(m, *spec["bridge"], K.compass(*K.front(shape, 270, near=spec["bridge"])), 1.4, base + spec["sh"], 2.1)
     return base, top

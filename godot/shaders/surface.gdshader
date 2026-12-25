@@ -159,10 +159,11 @@ void fragment() {
 		colour *= (1.0 + (whim - 0.5) * 0.08 * clear) * (0.955 + 0.09 * hash(floor(box) + floor(tint.gb * 500.0)));
 		colour *= 1.0 - 0.07 * step(0.985, hash(floor(at / vec2(5.0, 7.0)) + 63.0));
 		// Cement is darker than pale tiles and paler than dark ones.
-		vec3 cement = vec3(0.20, 0.19, 0.175) * mix(1.25, 0.65, smoothstep(0.10, 0.30, colour.g)) * (courses ? 0.6 : 1.0);
-		colour = mix(colour, mix(cement, colour, 0.25), joint * 0.8);
+		vec3 cement = vec3(0.20, 0.19, 0.175) * mix(1.25, 0.65, smoothstep(0.10, 0.30, colour.g)) * (courses ? 0.4 : 1.0);  // slabs hang before a dark gap
+		colour = mix(colour, mix(cement, colour, courses ? 0.05 : 0.25), joint * (courses ? 0.95 : 0.8));
 		n = normalize(n + (t * (hash(number + 5.0) - 0.5) + b * (hash(number + 9.0) - 0.5)) * 0.03 * clear);
 		rough = mix(mix(0.40, 0.30 + 0.16 * whim, clear), 0.85, joint);
+		rough = mix(rough, 0.85, smoothstep(0.6, 0.9, out_there.y));  // feet and dust take the gloss from floors
 		specular = 0.5;
 	}
 	vec2 spot = UV + tint.rg * 131.0;  // walls of different colour do not wear the same stains
@@ -188,7 +189,7 @@ void fragment() {
 		light += behind;
 		// Panes are never quite flat, and no two stand exactly alike.
 		vec2 sheet = floor(UV / vec2(1.4, 1.65));
-		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 1.3) - 0.5) + b * (noise(UV * 1.1 + 40.0) - 0.5)) * 0.016);
+		n = normalize(plain + t * (hash(sheet) - 0.5) * 0.014 + b * (hash(sheet + 31.0) - 0.5) * 0.014 + (t * (noise(UV * 0.8) - 0.5) + b * (noise(UV * 0.7 + 40.0) - 0.5)) * 0.006);
 		colour = vec3(0.012);
 		rough = 0.04;
 	} else if ((windows == 1 || windows == 2) && UV.y > 0.0 && upright && known) {
@@ -248,12 +249,13 @@ void fragment() {
 		n = normalize(mix(n, wavy, gap));
 	} else if (windows == 3 && known) {
 		// Aluminium windows: a frame with sashes that slide past each other, most with a row of fixed lights above them, some with another below.
-		// The numbers on the corners count cells, the screen tells how large they really are. Every forty rows stand for another way to divide them, from the 160th on with green glass, see _sashes() in kit.py.
+		// The numbers on the corners count cells, the screen tells how large they really are. Every forty rows stand for another way to divide them, from the 160th on with green glass, from the 320th on with lamps that burn by day, see _sashes() in kit.py.
 		vec2 real = clamp(vec2(length(px * uy.y - py * ux.y), length(py * ux.x - px * uy.x)) / abs(turn), vec2(0.1), vec2(4.0));
 		vec2 size = BAY * real, cell = floor(UV / BAY), at = (fract(UV / BAY) - 0.5) * size, half_size = size * 0.5, pixel = max(width * real, vec2(0.001));
-		vec3 dye = cell.y >= 160.0 ? vec3(0.40, 0.82, 0.76) : vec3(1.0);
+		float warm = step(320.0, cell.y);  // a restaurant: bright behind every pane, and nothing before it
+		vec3 dye = cell.y >= 160.0 && warm < 0.5 ? vec3(0.40, 0.82, 0.76) : vec3(1.0);
 		float style = mod(floor(cell.y / 40.0), 4.0), number = hash(cell + floor(tint.rg * 400.0)), second = fract(number * 7.13), third = fract(number * 31.7);
-		float shown = step(2.6, size.y);  // glass from floor to ceiling is a front one looks into: no screen, no curtain
+		float shown = max(warm, step(2.6, size.y));  // glass from floor to ceiling is a front one looks into: no screen, no curtain
 		float over = style == 2.0 || size.y < 1.5 ? 9.0 : half_size.y - clamp(0.28 * size.y, 0.40, 0.75), under = style == 1.0 && size.y > 1.7 ? 0.24 * size.y - half_size.y : -9.0;
 		float count = clamp(floor(size.x / (style == 1.0 || style == 3.0 ? 0.68 : 1.05) + 0.5), 1.0, 5.0), wide = size.x / count;
 		float which = clamp(floor((at.x + half_size.x) / wide), 0.0, count - 1.0), beside = wide * 0.5 - abs(at.x + half_size.x - (which + 0.5) * wide);
@@ -278,6 +280,12 @@ void fragment() {
 		vec2 chamber = vec2(size.x + 0.5, 3.3);
 		vec4 view = room(vec2(at.x + chamber.x * 0.5, clamp(at.y + half_size.y + max(2.9 - size.y, 0.0) * 0.75, 0.0, 3.29)) + cell * chamber, into, chamber, 11.0 + floor(tint.b * 300.0));
 		view.rgb = mix(view.rgb, vec3(0.03), smoothstep(0.1, 0.6, max(pixel.x, pixel.y))) * dye;
+		if (warm > 0.5) {  // tubes in rows below the ceiling, and what they light
+			vec2 slope = into.xy / max(into.z, 0.06);
+			float deep = max(half_size.y + 0.25 - at.y, 0.0) / max(slope.y, 0.001), blur = 0.05 + pixel.y * 2.0 / max(slope.y, 0.05);
+			float tube = strip(fract(deep / 2.6) * 2.6 - 1.3, 0.07, min(blur, 0.5)) * step(0.3, fract((at.x + slope.x * deep) / 1.9 + cell.x * 0.37)) * step(deep, 8.0);
+			view = vec4(view.rgb * vec3(2.7, 1.75, 0.95) + vec3(0.95, 0.62, 0.30) * tube, 1.0);
+		}
 		cloth.rgb *= dye;
 		float seen = (1.0 - frame) * (1.0 - paper) * (1.0 - board);
 		pane = seen * (1.0 - away);
@@ -290,10 +298,10 @@ void fragment() {
 		filled = mix(filled, vec3(0.34, 0.35, 0.33) * (0.85 + 0.3 * third), paper);
 		filled = mix(filled, vec3(0.40, 0.40, 0.38) * (0.70 + 0.30 * step(0.4, fract(at.y * 15.0))), board);
 		colour = mix(filled, colour * lower, frame) * (1.0 - 0.45 * seal);
-		float working = 1.0 + 1.6 * step(0.70, fract(number * 17.3));  // lamps that burn by day
+		float working = 1.0 + 1.6 * step(0.70, fract(number * 17.3)) * (1.0 - warm);  // lamps that burn by day
 		light += (view.rgb * vec3(0.90, 1.0, 0.95) * let_in * working * (1.0 - cloth.a) + (mix(view.rgb * 1.3, cloth.rgb * 0.16, cloth.a) + 0.01) * night * view.a * vec3(1.0, 0.70, 0.40)) * seen * (1.0 - 0.45 * net);
 		rough = mix(rough, 0.05, pane);
-		n = normalize(plain + (t * (hash(leaf + 3.0) - 0.5) + b * (hash(leaf + 9.0) - 0.5)) * 0.034 * pane + (t * (noise(UV * 1.9) - 0.5) + b * (noise(UV * 1.7 + 40.0) - 0.5)) * 0.010 * pane);
+		n = normalize(plain + (t * (hash(leaf + 3.0) - 0.5) + b * (hash(leaf + 9.0) - 0.5)) * 0.034 * pane + (t * (noise(UV * 0.9) - 0.5) + b * (noise(UV * 0.8 + 40.0) - 0.5)) * 0.004 * pane);
 		pane *= 1.0 - 0.6 * net;
 	} else if (windows == 4 && known) {
 		// Glass doors, every cell a leaf, counted from the middle of the door. Behind them lies a hall that is never dark.

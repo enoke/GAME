@@ -167,15 +167,26 @@ vec3 mirrored(vec3 p, vec3 r, float rough, bool level, float grain) {
 	// A floor is never quite a mirror: it draws every lamp out towards the eye, the more the flatter one looks.
 	// Polished stone shows each of them by itself, small and bright.
 	float polished = smoothstep(0.17, 0.12, rough);
-	float spread = (0.02 + 2.2 * rough * rough) * mix(1.0, 0.3, polished), lamps = 0.0;
+	float spread = (0.02 + 2.2 * rough * rough) * mix(1.0, 0.15, polished), lamps = 0.0;
+	// What stands on such a floor hides the lamps behind it and shows as a dim long shape.
+	float hidden = 0.0;
+	if (level && polished > 0.0) {
+		float flat_way = max(length(r.xz), 0.05);
+		for (int k = 0; k < 12; k++) {
+			float away = 0.05 + 5.4 * pow((float(k) + grain) / 12.0, 1.6);
+			float stands = light_at(p.xz + r.xz / flat_way * away, 1.0).a * 3.0 - p.y - r.y / flat_way * away;
+			hidden = max(hidden, smoothstep(-0.1, 0.4, stands));
+		}
+		hidden *= polished;
+	}
 	for (int k = 0; k < 6; k++) {
 		float t = (float(k) + grain) / 3.0 - 1.0;
 		float rise = r.y + t * spread;
 		float up = max(ceiling - p.y, 0.3) / max(rise, 0.02);
 		float lamp = light_at(p.xz + r.xz * up, 0.0).a;
-		lamps += (1.0 - t * t) * mix(lamp, smoothstep(0.35, 0.75, lamp), polished) * step(up, 40.0) * step(0.02, rise);
+		lamps += (1.0 - t * t) * mix(lamp, smoothstep(0.55, 0.82, lamp), polished) * step(up, 40.0) * step(0.02, rise);
 	}
-	around += LAMP_COLOUR * lamplight * mix(6.5, 32.0, polished) * sharp * lamps * 0.25;
+	around = (around + LAMP_COLOUR * lamplight * mix(6.5, 22.0, polished) * sharp * lamps * 0.25) * (1.0 - 0.7 * hidden);
 	// Near a window the chart is bright: go to where the ray has the height of one and see whether it is.
 	float far = min(1.2 / max(r.y, 0.03), level ? 14.0 : 4.0);
 	float window = 0.5 * (light_at(p.xz + r.xz * far, 0.0).r + light_at(p.xz + r.xz * far * (0.35 + 0.4 * grain), 0.0).r);
@@ -183,7 +194,7 @@ vec3 mirrored(vec3 p, vec3 r, float rough, bool level, float grain) {
 	vec2 way = light_at(p.xz, 1.0).rg * 2.0 - 1.0;
 	float lean = min(length(way), 1.0);
 	float aim = mix(0.4, max(dot(normalize(r.xz + 1e-4), vec2(way.x, -way.y) / max(lean, 0.02)), 0.0), lean);
-	return around + skylight * smoothstep(0.35, 1.0, window) * aim * (level ? 1.1 : 0.55) * sharp;
+	return around + skylight * smoothstep(0.35, 1.0, window) * aim * (level ? 1.1 : 0.55) * sharp * (1.0 - hidden);
 }
 
 void fragment() {
@@ -235,7 +246,7 @@ void fragment() {
 			float seam = joints(along, vec2(1.2), 0.004);
 			colour *= 1.0 - 0.38 * seam;
 			rough = 0.085 + 0.045 * noise(along * 0.63) + 0.12 * seam;
-			shine = 0.48;
+			shine = 0.48 * mix(1.0, 0.45 + 1.1 * mica, near);  // not every grain takes the same polish
 		}
 	} else if (material == TILES || material == TILES_WARM) {
 		float size = material == TILES ? 0.60 : 0.45;
@@ -419,6 +430,6 @@ void fragment() {
 		vec3 back = normalize(vec3(to_house(r.xz), r.y).xzy);
 		RADIANCE.rgb = light_on(spot + back * 3.5, -back) * 0.42;
 	}
-	EMISSION += glow * colour * lamplight * 14.0 + inner * lamplight;
+	EMISSION += glow * colour * lamplight * mix(14.0, 28.0, smoothstep(2.0, 2.3, colour.r + colour.g + colour.b)) + inner * lamplight;
 	polish = SPECULAR;
 }

@@ -16,11 +16,12 @@ import numpy as np
 from . import shelter
 
 # Surfaces that the game knows. It adds the detailed texture, the model gives the colour.
-SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window", "squares", "cladding", "lotus", "lotus_dry")
+SURFACES = ("stone", "stone_blocks", "marble", "brick", "plaster", "concrete", "painted_metal", "gold", "glass", "roof_tiles", "roof_metal", "wood", "facade", "office", "asphalt", "cobble", "lamp", "floodlit", "grass", "rock", "bark", "doorway", "water", "tiles", "mosaic", "wire", "window", "squares", "cladding", "lotus", "lotus_dry", "ramp")
 # Things thinner than this, in metres, are drawn only near the player: bars and frames, then railings and air conditioners.
 THIN = (0.16, 0.75)
 CELLS = (0.25, 0.5, 1.0)  # their cells, as shares of those for walls
 WIRE = "wire"  # fences and nets in one flat sheet: the shader draws the threads, and light passes
+RAMP = "ramp"  # lies over the edges of steps and carries the feet, the game does not show it
 WINDOW = "window"  # one sheet for each window: whole cells of 2.8 x 3.3 m in its texture coordinates, whatever its real size. The colour is that of the frame
 PANES = ("office", "window", "glass", "water", "lamp")  # they mirror or shine, so the shade upon them needs no corners of its own
 
@@ -187,11 +188,11 @@ class Mesh:
                 joined.setdefault((surface, solid), []).append(np.concatenate([v, n, uv, np.broadcast_to(np.array(colour), v.shape)], 1))
         for i, (key, parts) in enumerate(joined.items()):
             data = np.concatenate(parts).reshape(-1, 3, 11)
-            size = np.searchsorted(THIN, shelter.sizes(data[..., :3]), side="right") if key[0] not in (WIRE, WINDOW) else np.full(len(data), 1 if key[0] == WIRE else len(THIN))
+            size = np.searchsorted(THIN, shelter.sizes(data[..., :3]), side="right") if key[0] not in (WIRE, RAMP, WINDOW) else np.full(len(data), len(THIN) if key[0] == WINDOW else 1)
             data = np.concatenate([data, np.full((len(data), 3, 1), i), np.repeat(size[:, None, None], 3, 1)], 2)
             joined[key] = data[data[:, 0, 12] == len(THIN)] if coarse else data
         whole = np.concatenate(list(joined.values())) if joined else np.zeros((0, 3, 13))
-        panes, wires = (np.isin(whole[:, 0, 11], [i for i, (surface, _) in enumerate(joined) if surface in kinds]) for kinds in (PANES, (WIRE,)))
+        panes, wires = (np.isin(whole[:, 0, 11], [i for i, (surface, _) in enumerate(joined) if surface in kinds]) for kinds in (PANES, (WIRE, RAMP)))
         sheets, whole, panes = whole[wires], whole[~wires], panes[~wires]
         lit_corner, lit = shelter.bake(whole[..., :3], whole[..., 3:], fine or self.FINE, calm=panes) if len(whole) else (whole[..., :3], np.zeros((0, 3, 11)))
         lit_corner, lit = np.concatenate([lit_corner, sheets[..., :3]]), np.concatenate([lit, np.insert(sheets[..., 3:], 10, 1.0, 2)])

@@ -11,6 +11,7 @@ from ..nthu import kit as K
 from . import parts as P
 
 WALL = (0.40, 0.365, 0.315)
+LETTERS = (0.31, 0.165, 0.045)  # bronze that has lost its shine
 MIDDLE = (300.0, -250.0)  # of the campus, in its metres
 
 
@@ -150,14 +151,14 @@ def name_wall(m: Mesh, line, ground, high, name: str = "國立陽明交通大學
         return face, s - run[k]
 
     width = min(width, run[-1] * 0.83)
-    size = min(high * (0.37 if english else 0.56), width / max(1, len(name)))
+    size = min(high * (0.37 if english else 0.56), width / max(1, len(name)), 0.92)
     centre = run[-1] * middle
     top = float(np.interp(centre, run, crest))
+    z0 = top - 0.3 - size
     for i, letter in enumerate(name):
         face, x = along(centre + (i + 0.5 - len(name) / 2) * width / len(name))
-        z0 = top - high * (0.54 if english else 0.73)
-        write(m, letter, face.at(x, 0.015, z0), face.heading, size, 0.04, colour=(0.085, 0.049, 0.02), font="kai")
-        K.paint(m, letter, face.at(x, 0.058, z0), face.heading, size, K.GOLD, "kai")
+        write(m, letter, face.at(x, 0.015, z0), face.heading, size, 0.07, colour=(0.085, 0.049, 0.02), font="kai")
+        K.paint(m, letter, face.at(x, 0.088, z0), face.heading, size, LETTERS, "kai")
     if english:
         # Every glyph follows the curve, even where the old straight inscription cut through the wall.
         sizes = np.array([outlines(c, "latin")[1] if c != " " else 0.32 for c in english])
@@ -165,7 +166,7 @@ def name_wall(m: Mesh, line, ground, high, name: str = "國立陽明交通大學
         for c, s in zip(english, np.cumsum(sizes) - (sizes + sizes.sum()) * 0.5):
             if c != " ":
                 face, x = along(centre + s * scale)
-                write(m, c, face.at(x, 0.02, top - high * (0.76 if name else 0.62)), face.heading, scale, 0.028, "gold", K.GOLD, font="latin")
+                write(m, c, face.at(x, 0.02, z0 - scale - 0.16 if name else top - high * 0.62), face.heading, scale, 0.028, "painted_metal", LETTERS, font="latin")
     for s in np.arange(1, run[-1], 2.1):
         face, x = along(s)
         foot = float(np.interp(s, run, z))

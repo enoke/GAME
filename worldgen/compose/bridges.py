@@ -58,6 +58,7 @@ class Way:
         self.type, self.layer = item["type"], _layer(item)
         self.width = max(WIDTH.get(self.type, FOOT), road_width(item) + 1.0 if "lanes" in item["tags"] else 0.0)
         self.length = float(len(self.line) - 1)
+        self.goes_on = False, False  # whether a way on the ground begins at its ends, see plan()
 
     @property
     def ends(self) -> tuple:
@@ -145,12 +146,34 @@ def _side_by_side(decks: list[tuple[Way, np.ndarray]], reach: float = 20.0) -> l
 def plan(features: list[dict], below, half: float, replaced=lambda item: False) -> list[tuple[Way, np.ndarray]]:
     """All bridges of a region with the height of their decks, so that one which crosses several squares fits together."""
     ways = [way for way in (Way(item, half) for item in features if is_bridge(item) and not replaced(item)) if way.length >= 3]
-    return _profiles(ways, features, below) if ways else []
+    if not ways:
+        return []
+    ground = {_key(p) for item in features if item["kind"] == "highway" and item["shape"] == "line" and not is_bridge(item) for p in item["points"]}
+    for way in ways:
+        way.goes_on = tuple(end in ground for end in way.ends)
+    return _onto_each_other(_profiles(ways, features, below))
+
+
+def _onto_each_other(decks: list[tuple[Way, np.ndarray]]) -> list[tuple[Way, np.ndarray]]:
+    """A footbridge that ends on the deck of the road beside it ends at the height of that deck."""
+    size = np.cumsum([0, *(len(z) for _, z in decks)])
+    lines, heights = np.concatenate([way.line for way, _ in decks]), np.concatenate([z for _, z in decks])
+    owner, tree = np.repeat(np.arange(len(decks)), np.diff(size)), cKDTree(lines)
+    result = []
+    for i, (way, z) in enumerate(decks):
+        at, z = np.arange(len(z), dtype=float), z.copy()
+        for end, along in ((0, at), (-1, at[-1] - at)):
+            near = [k for k in tree.query_ball_point(way.line[end], 8.0) if decks[owner[k]][0].width > way.width and np.hypot(*(lines[k] - way.line[end])) < decks[owner[k]][0].width / 2]
+            if near:
+                off = heights[min(near, key=lambda k: np.hypot(*(lines[k] - way.line[end])))] - z[end]
+                z += off * np.exp(-along / 3) * (abs(off) < 0.6)
+        result.append((way, z))
+    return result
 
 
 def clear(height: np.ndarray, grid: Grid, decks: list[tuple[Way, np.ndarray]], move=(0.0, 0.0)) -> np.ndarray:
-    """Take away the ground that would come through a deck. At its two ends the deck lies on the ground, from there on it has some air below."""
-    result = height.copy()
+    """Take away the ground that would come through a deck, and bring the way before its ends up to it."""
+    result, under = height.copy(), np.zeros(height.shape, bool)
     for way, z in decks:
         line = way.line - np.asarray(move, float)
         near = np.nonzero(np.abs(line).max(1) < grid.half - way.width / 2 - 4)[0]
@@ -164,6 +187,18 @@ def clear(height: np.ndarray, grid: Grid, decks: list[tuple[Way, np.ndarray]], m
             row, col = (np.rint(v).astype(int) for v in grid.index(*(line[near] + side[near] * across).T))
             low = height[row, col] - z[near] < 1.5  # else the way leads into a slope, and the map knows more than the heights
             np.minimum.at(result, (row[low], col[low]), top[low])
+            under[row[t > 0], col[t > 0]] = True
+    for way, z in decks:
+        for (x, y), level, goes_on in zip(way.line[[0, -1]] - np.asarray(move, float), z[[0, -1]], way.goes_on):
+            if not goes_on or max(abs(x), abs(y)) > grid.half - 12:  # some end at the wall of a house
+                continue
+            gap, (row, col) = level - float(sample(result, grid, np.array([x]), np.array([y]))[0]), (int(round(float(v))) for v in grid.index(x, y))
+            if 0.03 < gap < 0.6:
+                part = np.s_[row - 4:row + 5, col - 4:col + 5]
+                away = np.hypot(*(v - w for v, w in zip(np.meshgrid(grid.x()[part[1]], grid.y()[part[0]]), (x, y))))
+                t = np.clip((8.0 - away) / 5.0, 0, 1)
+                raised = np.maximum(result[part], np.minimum(result[part] + gap * t * t * (3 - 2 * t), level))
+                result[part] = np.where(under[part], result[part], raised)
     return result
 
 

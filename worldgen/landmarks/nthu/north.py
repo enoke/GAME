@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from shapely import contains_xy
 from shapely.affinity import scale, translate
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
@@ -441,6 +442,7 @@ COMPUTING_AXIS, COMPUTING_FALL = 495.9, 1.4
 
 
 def floors(add) -> None:
+    add(BRICKS)
     add(COMPUTING_TERRACE.union(box(-213.5, 484.0, -209.2, 508.6)).union(box(-209.3, COMPUTING_AXIS - 4.2, -199.5, COMPUTING_AXIS + 4.2)))
 
 
@@ -485,8 +487,7 @@ def _computing_terrace(m: K.Campus, top: float) -> None:
     for a, b in ((y0 - 4.2, y0 - 0.8), (y0 + 0.8, y0 + 4.2)):
         x, z = -212.3, top
         for count in (4, 5):
-            line = np.array([(x, (a + b) / 2), (x + count * tread, (a + b) / 2)])
-            K.wall_along(m, line, foot - 0.6, np.array([z - 0.01, z - rise * (count + 1)]), b - a - 0.02, "squares", tile)  # carries the feet
+            K.ramp(m, (x, (a + b) / 2), (x + (count + 1) * tread, (a + b) / 2), foot - 0.6, z, z - rise * (count + 1), b - a)
             for _ in range(count):
                 z -= rise
                 K.slab(m, box(x, a, x + tread, b), foot - 0.6, z, "squares", tile, solid=False)
@@ -725,6 +726,9 @@ def meng_min_wei(m: K.Campus, shape: Polygon) -> None:
         for z in levels:
             m.beam((x0, y, z), (x0 + 3.0, y, z), 0.12, 0.12, "painted_metal", blue, solid=False)
     m.beam((x0 + 3.0, y0, levels[-1] + 0.2), (x0 + 3.0, ys[4], levels[-1] + 0.2), 0.14, 0.18, "painted_metal", orange, solid=False)
+    for k, (start, end) in enumerate(((north - 11.5, north + 4.0), (north - 8.0, north + 4.8), (north - 8.0, north + 5.4))):  # terraces of concrete at the foot of the northern blades
+        front = east + 2.3 + 1.2 * k
+        K.slab(m, box(east + 0.4, start, front, end), float(m.at(front, (start + end) / 2)) - 1.0, base - 0.3 - 0.42 * k, "concrete", (0.29, 0.27, 0.225))
     if not m.far:  # the sign of the house: two orange posts with a yellow plate on a block of concrete
         x, y = -238.6, 340.4
         z = m.at(x, y)
@@ -737,19 +741,25 @@ def meng_min_wei(m: K.Campus, shape: Polygon) -> None:
     _brick_square(m)
 
 
+BRICKS = box(-236.9, 338.7, -205.9, 372.7)  # the square before 蒙民偉樓
+
+
 def _brick_square(m: K.Campus) -> None:
     """The square before 蒙民偉樓: worn red bricks with moss in the joints of the fields, and in the middle a ring around a yellow figure with wings."""
-    field, middle = box(-232.3, 340.5, -208.0, 365.5), np.array([-220.0, 351.0])
-    moss = unary_union([box(x - 0.2, 340.5, x + 0.2, 365.5) for x in (-226.6, -213.4)] + [box(-232.3, y - 0.2, -208.0, y + 0.2) for y in (344.4, 357.6)])
-    ring = Point(middle).buffer(7.2).difference(Point(middle).buffer(6.5)).difference(box(-214.6, 349.0, -212.0, 353.0)).difference(moss)
+    middle, (west, south, east, north) = np.array([-220.0, 351.0]), BRICKS.bounds
+    moss = unary_union([box(x - 0.2, south, x + 0.2, north) for x in (-229.4, -211.6)] + [box(west, y - 0.2, east, y + 0.2) for y in (342.2, 359.8)])
+    ring = Point(middle).buffer(7.2).difference(Point(middle).buffer(6.5)).difference(box(-214.6, 349.0, -212.0, 353.0))
     # Seen from the east: v towards the house, u to the right.
-    figure = [[(-2.3, -3.6), (2.3, -3.6), (1.7, -1.8), (-1.7, -1.8)], [(-1.7, -0.7), (1.7, -0.7), (1.7, -0.2), (-1.7, -0.2)], [(-1.5, 1.0), (1.5, 1.0), (1.5, 1.5), (-1.5, 1.5)]]
-    figure += [[(u - 0.25, -1.8), (u + 0.25, -1.8), (u + 0.25, 2.2), (u - 0.25, 2.2)] for u in (-1.1, 0.0, 1.1)]
-    figure += [[(k * 1.0, v + 1.05), (k * 5.9, v), (k * 5.9, v - 0.6), (k * 1.0, v + 0.3)] for k in (-1, 1) for v in (0.7, -0.6)]
-    figure = unary_union([Polygon(middle + np.array([(-v, u) for u, v in part])) for part in figure])
-    K.carpet(m, field.difference(unary_union([moss, ring, figure])), 0.05, "brick", (0.255, 0.088, 0.058))
-    for part, colour in ((moss, (0.075, 0.088, 0.036)), (ring, (0.115, 0.112, 0.110)), (figure, (0.44, 0.21, 0.045))):
-        K.carpet(m, part, 0.05, "brick", colour)
+    figure = [[(-1.6, -4.4), (1.6, -4.4), (2.7, -2.4), (2.7, -2.0), (1.6, -1.4), (-1.6, -1.4), (-2.7, -2.0), (-2.7, -2.4)], [(-0.9, 1.5), (0.9, 1.5), (0.9, 2.2), (-0.9, 2.2)]]
+    figure += [[(k * 1.5, v + 0.7), (k * long, v), (k * long, v - 0.6), (k * 1.5, v + 0.1)] for k in (-1, 1) for v, long in ((0.8, 6.0), (-0.3, 5.2))]
+    figure += [[(-1.6, v), (1.6, v), (1.6, v + 0.3), (-1.6, v + 0.3)] for v in (0.1, 0.7, 1.3)] + [[(u - 0.25, -1.6), (u + 0.25, -1.6), (u + 0.25, 1.6), (u - 0.25, 1.6)] for u in (-1.35, -0.45, 0.45, 1.35)]
+    figure = unary_union([Polygon(part) for part in figure])
+    us, vs = np.meshgrid(np.arange(-6.1, 6.2, 0.2), np.arange(-4.5, 2.4, 0.2))  # laid of whole stones, so its edges are steps
+    stones = contains_xy(figure, us, vs)
+    figure = unary_union([box(middle[0] - v - 0.1, middle[1] + u - 0.1, middle[0] - v + 0.1, middle[1] + u + 0.1) for u, v in zip(us[stones], vs[stones])])
+    K.carpet(m, BRICKS.difference(unary_union([moss, ring, figure])), 0.05, "brick", (0.255, 0.088, 0.058))
+    for part, surface, colour in ((moss, "brick", (0.075, 0.088, 0.036)), (ring, "brick", (0.115, 0.112, 0.110)), (figure, "squares", (0.50, 0.245, 0.010))):
+        K.carpet(m, part, 0.05, surface, colour)
 
 
 def alumni_gym(m: K.Campus, shape: Polygon) -> None:

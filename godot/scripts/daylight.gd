@@ -11,7 +11,7 @@ const MOON := 0.055  ## light of the full moon, much weaker than after the same 
 const WEATHER := [["晴時多雲", 0.30, 1.0, 55.0, 1], ["晴朗", 0.08, 1.0, 85.0, 0], ["多雲", 0.58, 0.85, 38.0, 1], ["陰天", 1.0, 0.0, 22.0, 1], ["有霧", 1.0, 0.0, 0.7, 2]]
 ## Which maps of clouds.land belong to it, and how much ice there is high above.
 const HEAPS := [Vector4(0, 1, 0, 0), Vector4(1, 0, 0, 0), Vector4(0, 0, 1, 0), Vector4(0, 0, 0, 1), Vector4(0, 0, 0, 1)]
-const ICE := [0.28, 0.4, 0.2, 0.0, 0.0]
+const ICE := [0.15, 0.2, 0.1, 0.0, 0.0]
 const LAND := 1  ## layers: everything that stands there; what only the camera from above sees, see shade.gd; and what it must not see
 const FROM_ABOVE := 2
 const LIGHT := 4
@@ -20,6 +20,7 @@ const SENSITIVITY := 800.0  ## what Godot calls an average brightness of 1
 const ROOM := Vector2(0.03, 0.75)  ## how bright rooms are between which the camera makes up for the difference
 const Meter := preload("res://scripts/meter.gd")
 const SHADE := 74.0  ## of 255: land, houses and woods in a photograph by day are hardly ever darker than that in the middle
+const ROOM_SHADE := 120.0  ## and the middle of photographs of halls, libraries and classrooms: white walls come out light grey, not white
 const LAMPLIGHT := 0.15  ## of the lamps in rooms on a floor. Real ones are weaker beside the sun, but no camera shows a lit room and the view from its window at once.
 const DUST_HIGH := 1400.0  ## metres in which the haze gets to a third
 ## Cool air gathers on low land by night and is full of mist until the sun has warmed the ground: how much in which weather, and how thick it lies.
@@ -240,7 +241,7 @@ func _process(delta: float) -> void:
 	# In the open update() has chosen the exposure. Where the picture would come out dark, under trees, the camera opens up, by night a little.
 	# In rooms it follows what is there, so that windows are brighter than the room by day and black by night.
 	var most := lerpf(0.20, 0.30, grey) / _exposure
-	eye.auto_exposure_scale = most * lerpf(_blinded(delta) * _open(delta), 1.75, _inside)  # white walls shall come out white
+	eye.auto_exposure_scale = most * lerpf(_blinded(delta), 1.75, _inside) * _open(delta)
 	eye.auto_exposure_max_sensitivity = lerpf(most, ROOM.y, _inside) * SENSITIVITY
 	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, lerpf(1.6, 2.2, town), night()), ROOM.x, _inside) * SENSITIVITY
 	sun.directional_shadow_max_distance = lerpf(shadow_reach, 220.0, _inside)  # finer edges of the sun on the floor
@@ -287,9 +288,10 @@ func _open(delta: float) -> float:
 	_meter.ask()
 	if _meter.fresh:
 		_meter.fresh = false
-		var share := smoothstep(-2.0, 8.0, altitude) * (1.0 - _inside)
-		var wrong := log(SHADE / _meter.middle) if _meter.middle > 0.0 else 0.0
-		_open_goal = clampf(log(_opened) + wrong, 0.0, log(4.0)) * share if absf(wrong) > 0.04 else log(_opened)
+		var share := lerpf(smoothstep(-2.0, 8.0, altitude), 0.8, _inside)
+		var wanted := lerpf(SHADE, ROOM_SHADE, _inside)
+		var wrong := log(wanted / (_meter.middle if _meter.middle > 0.0 else lerpf(wanted, Meter.WHITE, _inside)))
+		_open_goal = clampf(log(_opened) + wrong, -log(3.5) * _inside, log(lerpf(4.0, 1.3, _inside))) * share if absf(wrong) > 0.04 else log(_opened)
 	_opened = exp(move_toward(log(_opened), _open_goal, 0.2 if _settling > 0 else delta * 0.8))
 	return _opened
 
@@ -384,6 +386,7 @@ func update() -> void:
 	var white := _vector(fill) * 1.2 + open * 0.12
 	RenderingServer.global_shader_parameter_set("skylight", white.lerp(Vector3.ONE * white.dot(Vector3(0.21, 0.72, 0.07)), 0.55))  # a camera takes the light of a room for nearly white
 	RenderingServer.global_shader_parameter_set("sunshine", _vector(glare))
+	RenderingServer.global_shader_parameter_set("winter", (0.5 + 0.5 * cos((month - (1 if latitude >= 0.0 else 7)) / 6.0 * PI)) * smoothstep(14.0, 24.0, absf(latitude)))  # near the equator there is none
 	if is_inside_tree():
 		get_tree().call_group("night", "set_night", dark)
 		get_tree().call_group("night", "set_month", posmod(month - (1 if latitude >= 0.0 else 7), 12), absf(latitude))

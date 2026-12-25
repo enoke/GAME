@@ -29,6 +29,47 @@ def pavilion(m: Mesh, x: float, y: float, ground, across: float = 5.0, high: flo
     return top
 
 
+def nine_thoughts(m: Mesh, x: float, y: float, ground) -> float:
+    """九思亭: twelve square posts under a hipped roof with gables, of dark red glazed tiles. One walks through its wide middle bays, the narrow ones have rails."""
+    tile, timber, floor = (0.235, 0.046, 0.040), (0.052, 0.017, 0.014), float(ground(x, y)) + 0.15
+    at = lambda p, z: (x + p[0], y + p[1], floor + z)
+    m.box((x, y, floor - 1.2), (9.0, 7.4, 1.2), "stone", P.PALE)
+    long, deep = (-3.7, -2.4, 2.4, 3.7), (-2.8, -1.7, 1.7, 2.8)
+    posts = [(a, b) for a in long for b in (-2.8, 2.8)] + [(a, b) for a in (-3.7, 3.7) for b in deep[1:3]]
+    for a, b in posts:
+        m.box(at((a, b), 0.0), (0.26, 0.26, 2.75), "wood", timber)
+    bar = lambda p, q, z, wide, high: m.beam(at(p, z), at(q, z), wide, high, "wood", timber, solid=False)
+    bays = [((a, b), (c, b)) for b in (-2.8, 2.8) for a, c in zip(long, long[1:])] + [((a, b), (a, c)) for a in (-3.7, 3.7) for b, c in zip(deep, deep[1:])]
+    for p, q in bays:
+        wide = float(np.hypot(q[0] - p[0], q[1] - p[1]))
+        bar(p, q, 2.62, 0.2, 0.26)
+        rows = [(2.18, 2.46, 0.24)] + ([(0.32, 0.72, 0.3)] if wide < 2 else [])  # carved lattice below the beam, and the rail
+        for low, high, step in rows:
+            bar(p, q, low, 0.05, 0.05)
+            bar(p, q, high, 0.05, 0.05)
+            for t in np.linspace(0, 1, round(wide / step) + 1)[1:-1]:
+                c = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+                m.beam(at(c, low), at(c, high), 0.045, 0.045, "wood", timber, solid=False)
+        if wide < 2:
+            m.beam(at(p, 0.74), at(q, 0.74), 0.09, 0.05, "wood", timber)
+    (a, b), (g, h), low, middle, top = (4.75, 3.85), (2.75, 1.75), 2.72, 3.62, 4.75
+    corner = lambda sx, sy, p, z: at((sx * p[0], sy * p[1]), z)
+    m.quad(at((-a, b), low), at((a, b), low), at((a, -b), low), at((-a, -b), low), "wood", timber)  # the underside
+    for s in (-1, 1):
+        eaves, foot, ridge = [corner(t, s, (a, b), low + 0.02) for t in (-s, s)], [corner(t, s, (g, h), middle) for t in (-s, s)], [corner(t, s, (g, 0.0), top) for t in (-s, s)]
+        m.quad(*eaves[::-1], *foot, "roof_tiles", tile)
+        m.quad(*foot[::-1], *ridge, "roof_tiles", tile)
+        m.quad(corner(s, -s, (a, b), low + 0.02), corner(s, s, (a, b), low + 0.02), corner(s, s, (g, h), middle), corner(s, -s, (g, h), middle), "roof_tiles", tile)
+        m.add([corner(s, -s, (g, h), middle), corner(s, s, (g, h), middle), corner(s, 1, (g, 0.0), top)], [[0, 1, 2]], "plaster", (0.42, 0.40, 0.37))
+        for t in (-1, 1):
+            K.tube(m, [corner(s, t, (g, 0.0), top + 0.04), corner(s, t, (g + 0.05, h), middle + 0.06)], 0.12, "roof_tiles", tile, sides=6)
+            K.tube(m, [corner(s, t, (g - 0.1, h - 0.1), middle + 0.02), corner(s, t, (a, b), low + 0.08), corner(s, t, (a + 0.22, b + 0.2), low + 0.26)], 0.10, "roof_tiles", tile, sides=6)
+    K.tube(m, [at((-g - 0.15, 0.0), top + 0.10), at((g + 0.15, 0.0), top + 0.10)], 0.15, "roof_tiles", tile, sides=6)
+    for p, q in (((-a, -b), (a, -b)), ((a, -b), (a, b)), ((a, b), (-a, b)), ((-a, b), (-a, -b))):  # the edge of round tiles
+        m.beam(at(p, low), at(q, low), 0.12, 0.12, "roof_tiles", tile, solid=False)
+    return floor + top
+
+
 def dock(m: Mesh, shape, water: float) -> None:
     """A deck on floats, a step above the water."""
     m.prism(shape.exterior.coords, water - 0.5, water + 0.35, "wood", TIMBER)

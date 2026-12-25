@@ -22,7 +22,14 @@ func _ready() -> void:
 	print("gpu: ", RenderingServer.get_video_adapter_name(), "  viewport: ", get_viewport().get_visible_rect().size)
 	for task: String in str(options.get("tasks", "shots")).split(","):
 		print("== ", task)
+		main.player.edges.clear()
+		main.player.record_edges = true
 		await call("_" + task)
+		main.player.record_edges = false
+		if not main.player.edges.is_empty():
+			_check("no edge above 15 cm on the way, found %d" % main.player.edges.size(), false)
+			for at: Vector3 in main.player.edges:
+				print("  edge at (x, height, z) (%.2f, %.2f, %.2f)" % [at.x, at.y, at.z])
 	print("RESULT ", "OK" if failures == 0 else "%d FAILED" % failures)
 	get_tree().quit(0 if failures == 0 else 1)
 
@@ -252,6 +259,8 @@ func _indoors() -> void:
 			steps.append_array(home)
 		for number in steps.size():
 			var step: Array = steps[number]
+			if not Input.is_action_pressed("forward"):
+				_press(KEY_W, true)  # all keys are let go when another window takes the focus; twice in a row would mean running
 			var here := float(number + tour.size() - steps.size())  # which step of the way, for ways without --back
 			var goal: Vector3 = house.place * Vector3(step[0], step[2], -step[1])
 			if here in route.jumps:
@@ -448,12 +457,201 @@ func _trail() -> void:
 	_check("walked the trail of %.0f m, stuck %d times" % [walked, stuck], stuck == 0)
 
 
+## Whether a person gets from each door to its road past everything that stands there: trees, cars, fences, lamps. Same file as for "doors".
+## It searches the solid world itself from the door outwards, in steps of 40 cm.
+func _reach() -> void:
+	var ways: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(str(options.get("doors", ""))))
+	var reached := 0
+	for key: String in ways:
+		var way: Array = ways[key].way
+		var door := Vector3(way[-1][0], way[-1][2], -way[-1][1])
+		var road := Vector3(way[0][0], way[0][2], -way[0][1])
+		var found: Dictionary = await _way_out(door, road)
+		reached += int(found.free)
+		if not found.free:
+			print("  shut %s %s door (%.1f, %.1f, %.1f) road (%.1f, %.1f, %.1f): %d spots reached, the nearest (%.1f, %.1f, %.1f) against %s" % [ways[key].name, key.left(4),
+					door.x, door.y, door.z, road.x, road.y, road.z, found.spots, found.nearest.x, found.nearest.y, found.nearest.z, found.against])
+	_check("%d of %d doors can be reached from a road" % [reached, ways.size()], reached == ways.size())
+
+
+func _way_out(door: Vector3, road: Vector3) -> Dictionary:
+	const CELL := 0.4
+	var space: PhysicsDirectSpaceState3D = main.player.get_world_3d().direct_space_state
+	var body := CapsuleShape3D.new()
+	body.radius = 0.33
+	body.height = 1.8 - Player.KERB
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = body
+	query.exclude = [main.player.get_rid()]
+	var floor_at := func(x: float, z: float, from: float) -> float:
+		var ray := PhysicsRayQueryParameters3D.create(Vector3(x, from + 0.75, z), Vector3(x, from - 0.75, z))
+		ray.exclude = query.exclude
+		var hit := space.intersect_ray(ray)
+		return hit.position.y if not hit.is_empty() and hit.normal.y > cos(deg_to_rad(52.0)) else INF
+	var middle := door
+	main.player.set_physics_process(false)
+	main.player.position = door + Vector3.UP * 60.0
+	main.world.follow(door + Vector3.UP * Player.EYE, true)
+	for i in 6:
+		await get_tree().physics_frame
+	var height := {}
+	var open := {}  # place -> length of the way so far
+	var closed := {}
+	var against := {}
+	for x in range(-2, 3):
+		for y in range(-2, 3):
+			var at: float = floor_at.call(door.x + x * CELL, door.z + y * CELL, door.y)
+			if at != INF:
+				height[Vector2i(x, y)] = at
+				open[Vector2i(x, y)] = 0.0
+	var heap := []
+	for spot: Vector2i in open:
+		heap.append([Vector2(door.x + spot.x * CELL - road.x, door.z + spot.y * CELL - road.z).length(), spot])
+	var nearest := door
+	while not heap.is_empty() and closed.size() < 12000:
+		var top: Array = heap[0]
+		var last: Array = heap.pop_back()
+		if not heap.is_empty():
+			heap[0] = last
+			_sift(heap)
+		var spot: Vector2i = top[1]
+		if closed.has(spot):
+			continue
+		closed[spot] = true
+		var here := Vector3(door.x + spot.x * CELL, height[spot], door.z + spot.y * CELL)
+		if Vector2(here.x - road.x, here.z - road.z).length() < Vector2(nearest.x - road.x, nearest.z - road.z).length():
+			nearest = here
+		if Vector2(here.x - road.x, here.z - road.z).length() < 1.5 and absf(here.y - road.y) < 0.7:
+			main.player.set_physics_process(true)
+			return {"free": true, "spots": closed.size(), "nearest": here, "against": {}}
+		if Vector2(here.x - middle.x, here.z - middle.z).length() > 14.0:  # trees are solid only around the player
+			middle = here
+			main.world.follow(here + Vector3.UP * Player.EYE, true)
+			for i in 3:
+				await get_tree().physics_frame
+		for step: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]:
+			var next := spot + step
+			if closed.has(next):
+				continue
+			var x := door.x + next.x * CELL
+			var z := door.z + next.y * CELL
+			var half: float = floor_at.call((here.x + x) / 2, (here.z + z) / 2, here.y)
+			if half == INF or absf(half - here.y) > Player.KERB:
+				continue
+			var at: float = floor_at.call(x, z, half)
+			if at == INF or absf(at - half) > Player.KERB:
+				continue
+			query.transform = Transform3D(Basis.IDENTITY, Vector3(x, at + Player.KERB + 0.01 + body.height / 2, z))
+			var hits := space.intersect_shape(query, 1)
+			if not hits.is_empty():
+				var what := str(hits[0].collider.get_parent().name) if hits[0].collider != null else "ground"
+				against[what] = against.get(what, 0) + 1
+				continue
+			var cost: float = open[spot] + step.length() * CELL
+			if not open.has(next) or cost < open[next] - 0.001:
+				open[next] = cost
+				height[next] = at
+				heap.append([cost + 1.5 * Vector2(x - road.x, z - road.z).length(), next])
+				var i := heap.size() - 1
+				while i > 0 and heap[i][0] < heap[(i - 1) / 2][0]:
+					var up: Array = heap[(i - 1) / 2]
+					heap[(i - 1) / 2] = heap[i]
+					heap[i] = up
+					i = (i - 1) / 2
+	main.player.set_physics_process(true)
+	return {"free": false, "spots": closed.size(), "nearest": nearest, "against": against}
+
+
+func _sift(heap: Array) -> void:
+	var i := 0
+	while true:
+		var small := i
+		for child in [2 * i + 1, 2 * i + 2]:
+			if child < heap.size() and heap[child][0] < heap[small][0]:
+				small = child
+		if small == i:
+			return
+		var keep: Array = heap[i]
+		heap[i] = heap[small]
+		heap[small] = keep
+		i = small
+
+
+## From a road to the door of each house. The file holds {key: {name, way: [[x, north, height], ...]}}, the last place is the door.
+func _doors() -> void:
+	var player: Player = main.player
+	var ways: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(str(options.get("doors", ""))))
+	Engine.time_scale = 3.0
+	Engine.physics_ticks_per_second = 360
+	Engine.max_physics_steps_per_frame = 32
+	var reached := 0
+	for key: String in ways:
+		var way: Array = ways[key].way
+		var first := Vector3(way[0][0], way[0][2], -way[0][1])
+		main.world.follow(first + Vector3.UP * Player.EYE, true)
+		player.place(first.x, first.z, 0.0)
+		player.position = first + Vector3.UP * 0.1
+		player.velocity = Vector3.ZERO
+		for i in 40:
+			await get_tree().physics_frame
+		var free := true
+		for number in range(1, way.size()):
+			var goal := Vector2(way[number][0], -way[number][1])
+			if await _walk_near(goal, 0.3):
+				continue
+			var against := []
+			for i in player.get_slide_collision_count():
+				var hit := player.get_slide_collision(i)
+				if hit.get_normal().y < 0.6 and hit.get_collider() != null:
+					against.append("%s %.2f m up" % [hit.get_collider().name, hit.get_position().y - player.position.y])
+			# As a person does: a step aside, then on to this place or to the one after it.
+			var from := Vector2(player.position.x, player.position.z)
+			var over := false
+			for aside: float in [0.8, -0.8, 1.6, -1.6, 2.6, -2.6]:
+				await _walk_near(from + (goal - from).normalized().orthogonal() * aside, 0.2)
+				for next in range(number, mini(number + 3, way.size())):
+					if await _walk_near(Vector2(way[next][0], -way[next][1]), 0.6):
+						over = true
+						break
+				if over:
+					break
+			if not over:
+				free = false
+				print("  stuck %s %s at (%.1f, %.1f, %.1f) before (%.1f, %.1f, %.1f), %d places before the door, against %s" % [ways[key].name, key.left(4), from.x, player.position.y, from.y, goal.x, way[number][2], goal.y, way.size() - 1 - number, against])
+				break
+		if free and absf(player.position.y - way[-1][2]) > 0.7:
+			free = false
+			print("  wrong height %s %s: %.1f instead of %.1f" % [ways[key].name, key.left(4), player.position.y, way[-1][2]])
+		reached += int(free)
+	player.walk_to = null
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = 120
+	_check("came from a road to %d of %d doors" % [reached, ways.size()], reached == ways.size())
+
+
+## Whether the player gets there on foot, a good deal of time given.
+func _walk_near(goal: Vector2, close: float) -> bool:
+	var player: Player = main.player
+	player.walk_to = goal
+	var best := INF
+	var idle := 0
+	while idle < 200:
+		var left := Vector2(player.position.x, player.position.z).distance_to(goal)
+		if left <= close:
+			return true
+		idle = 0 if left < best - 0.02 else idle + 1
+		best = minf(best, left)
+		await get_tree().physics_frame
+	return false
+
+
 func _press(code: Key, down: bool) -> void:
 	var key := InputEventKey.new()
 	key.physical_keycode = code
 	key.keycode = code
 	key.pressed = down
 	Input.parse_input_event(key)
+	Input.flush_buffered_events()  # at once, not with the next picture: who asks for the key now must see it
 
 
 func _speed_after(seconds: float) -> float:
@@ -499,6 +697,41 @@ func _keys() -> void:
 	var level: float = main.world.ground(at.x, at.z)
 	print("  landed at %s, ground %.1f" % [at, level])
 	_check("landed back on the map", main.world.keep_inside(at, false).distance_to(at) < 5.0 and at.y > level - 3.0 and player.rescues <= (1 if main.world is RegionWorld else 0))
+
+
+## Edges on a floor in the air: the low ones are stepped over, and nothing that is as high as a seat or has no room above.
+func _kerb() -> void:
+	var player: Player = main.player
+	var spawn: Dictionary = main.world.package.info.spawn
+	var base := Vector3(spawn.x, main.world.ground(spawn.x, -spawn.y) + 80.0, -spawn.y)
+	var trials := [[0.1, 9.0, true], [0.28, 9.0, true], [0.30, 9.0, true], [0.28, 1.98, false],
+			[0.34, 9.0, false], [0.45, 9.0, false]]
+	for trial: Array in trials:
+		player.edges.clear()
+		var parts := [[Vector3(4, 1, 8), Vector3(0, -0.5, 0)], [Vector3(4, 1, 4), Vector3(0, trial[0] - 0.5, -3.5)], [Vector3(4, 0.2, 4), Vector3(0, trial[1] + 0.1, -3.5)]]
+		var bodies := parts.map(func(part: Array) -> StaticBody3D:
+			var body := StaticBody3D.new()
+			var shape := CollisionShape3D.new()
+			shape.shape = BoxShape3D.new()
+			shape.shape.size = part[0]
+			body.add_child(shape)
+			main.add_child(body)
+			body.position = base + part[1]
+			return body)
+		player.place(base.x, base.z, 0.0)
+		player.position = base + Vector3.UP * 0.02
+		await _speed_after(0.3)
+		_press(KEY_W, true)
+		await _speed_after(1.2)
+		_press(KEY_W, false)
+		var over: bool = base.z - player.position.z > 2.0 and player.position.y - base.y > trial[0] - 0.05
+		_check("an edge of %.2f m with %.2f m above the floor is %s" % [trial[0], trial[1], "stepped over" if trial[2] else "in the way"], over == trial[2])
+		var expected_fault: bool = trial[2] and trial[0] > 0.15
+		_check("reports a crossed edge above 15 cm", (not player.edges.is_empty()) == expected_fault)
+		for body: StaticBody3D in bodies:
+			body.free()
+		await _speed_after(0.3)
+	main.player.edges.clear()
 
 
 ## The sun must rise in the east, stand in the south at noon (north of the tropics) and set in the west.

@@ -4,13 +4,14 @@ import copy
 
 import numpy as np
 import pytest
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 
-from worldgen.geo import LocalFrame
+from worldgen.compose import ground, walks
+from worldgen.geo import Grid, LocalFrame
 from worldgen.landmarks import TREES, nycu
 from worldgen.landmarks.nthu import buildings
 from worldgen.landmarks.nthu import kit as K
-from worldgen.landmarks.nycu import blocks, gates, grounds, library, office, rooms, sports
+from worldgen.landmarks.nycu import blocks, gates, grounds, humanities, library, office, rooms, sports
 from worldgen.landmarks.nycu import parts as P
 from worldgen.mesh import Mesh
 
@@ -83,6 +84,19 @@ def test_amend_twice_changes_nothing(world):
     nycu.amend(again)
     assert again == world
     assert named(world, "科學三館")[0]["tags"]["building:levels"] == "9"  # what the map knows stays
+
+
+def test_the_roof_before_the_library_is_not_raised_as_a_shed():
+    m, kept = campus(level), []
+    ring = library.canopy(m, Polygon(rect(0, 0, 54, 105))).buffer(-1.5)
+    survey = {"houses": [{"ring": list(ring.exterior.coords), "height": 5.0, "walls": "R"}, {"ring": rect(300, 0, 8, 6), "height": 5.0, "walls": "R"}]}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(buildings, "surveyed", lambda folder: survey)
+        patch.setattr(buildings, "raise_block", lambda m, shape, *rest: kept.append(shape.centroid.x))
+        features = [item("building", "university", rect(0, 0, 54, 105), name="浩然圖書資訊中心")]
+        features[0]["tags"][nycu.OWN] = "nycu"
+        nycu._houses(m, features)
+    assert kept == [304.0]
 
 
 def test_library_has_eight_storeys_over_the_map_outline():
@@ -176,6 +190,42 @@ def test_courts_lie_on_a_hard_floor_added_once(world):
     assert len(greens) >= 6  # several fields fit on 100 by 50 metres
 
 
+def test_the_lawns_before_the_library_are_grass_and_no_hard_floor():
+    features = [item("amenity", "university", rect(-500, -500, 1000, 1000), name=P.UNIVERSITY), item("highway", "pedestrian", rect(-60, -60, 70, 100), name=grounds.PLAZA, surface="sett")]
+    for _ in range(2):  # again changes nothing
+        grounds.pave(features)
+    lawns = [f for f in features if (f["kind"], f["type"]) == ("landuse", "grass")]
+    size = 128
+    laid = walks.plan(features, np.zeros((size, size), np.float32), Grid(size, 2.0), np.zeros((size, size), bool), np.ones((size, size)), cobbles=False)
+    middle = Polygon(lawns[0]["points"]).representative_point()
+    assert len(lawns) == 4 and not laid.floors
+    assert laid.pieces[0].style == walks.TILED and not any(p.shape.contains(middle) for p in laid.pieces)
+    assert "floor" not in ground._draw(features, Grid(size, 2.0), laid.done)
+
+
 def test_teaching_blocks_have_the_storeys_of_the_map():
     m = campus(level)
     assert blocks.builder("科學三館")(m, Polygon(rect(0, 0, 60, 40)), level) - FLOOR == pytest.approx(9 * blocks.STOREY)
+
+
+def test_third_storey_of_the_humanities_reaches_over_its_door():
+    m, shape = campus(level), Polygon(K._outlines()["人社一館"][0])
+    with m.house("人社一館", shape):
+        humanities.build(m, shape, level)
+    house = m.houses[0]
+    door = house.doors[0]
+    before = Point(door.place + K.outward(door.heading) * 1.5)
+    assert [v.base - door.z for v in house.volumes if v.shape.contains(before)] == [pytest.approx(2 * humanities.SH)]
+    assert humanities.COURT.contains(before) and shape.buffer(0.1).contains(humanities.GROUND)
+
+
+def test_stairs_lead_from_the_square_of_the_second_house_of_humanities_to_its_door_and_to_the_garden():
+    m, shape = campus(level), Polygon(K._outlines()["人社二舘"][0])
+    square, foot = humanities.second_site(m, shape)
+    with m.house("人社二館", shape):
+        humanities.second(m, shape, level)
+    door = m.houses[0].doors[0]
+    assert door.z - square["height"] == pytest.approx(humanities.STEPS * humanities.RISER + 0.06)
+    assert humanities.PAVED.contains(Point(door.place + K.outward(door.heading) * 1.5)) and humanities.PLAZA.intersection(shape).area < 0.1
+    assert 15 * 0.16 < square["height"] - foot["height"] < 17 * 0.16
+    assert not Polygon(square["ring"]).intersects(Polygon(foot["ring"]))

@@ -10,6 +10,7 @@ const LEVELS := 4  # close up, from about 15 m, from about 40 m, and one that on
 const RISES := [0.0, 30.0, 62.0]
 
 @export var kinds: Array = []
+@export var bare := -1  # picture of a twig in winter, the one of a bough follows
 @export var meshes: Array[ArrayMesh] = []  # kind, variant, level
 @export var frames: PackedVector3Array = []  # per look: side of the picture, height of its middle, usual height
 @export var leaves: Texture2DArray
@@ -56,6 +57,7 @@ func read_models() -> void:
 	var listing: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(FOLDER + "plants.json"))
 	var data := FileAccess.get_file_as_bytes(FOLDER + "models.bin")
 	kinds = listing.kinds
+	bare = int(listing.get("bare", -1))
 	for kind: Dictionary in kinds:
 		for model: Dictionary in kind.models:
 			var n := int(model.corners)

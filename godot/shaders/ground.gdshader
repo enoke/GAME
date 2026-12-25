@@ -269,10 +269,17 @@ void fragment() {
 	share[litter] += trodden * patches.b * 0.9;
 
 	float sky_seen = sky_share(v_vertex, vec3(0.0));
-	float bare = land_bare(patches, fine, sky_seen) * share[lawn];
-	share[lawn] -= bare * 0.95;
-	share[soil] += bare * 0.65;
-	share[litter] += bare * 0.30 * smoothstep(0.75, 0.40, sky_seen);
+	vec4 close = vec4(0.5);
+	float straw = 0.0;
+	if (share[lawn] > 0.0) {
+		close = textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz));
+		float bare = land_bare(patches, fine, sky_seen);
+		straw = land_straw(bare, close);
+		bare *= straw * share[lawn];
+		share[lawn] -= bare * 0.62;
+		share[soil] += bare * 0.42;
+		share[litter] += bare * 0.20 * smoothstep(0.75, 0.40, sky_seen);
+	}
 
 	int first = 0, second = 0;
 	float most = -1.0, next = -1.0, total = 0.0;
@@ -316,6 +323,7 @@ void fragment() {
 	}
 
 	Layer land = material(first, seen, grad_x, grad_y, face, patches.b, patches, foot);
+	float earth = float(first == soil);
 	if (next > 0.03 * total) {
 		Layer other = material(second, seen, grad_x, grad_y, face, patches.b, patches, foot);
 		float sharp = 0.06 + foot * 1.5;
@@ -323,6 +331,7 @@ void fragment() {
 		float cover = smoothstep(-sharp, sharp, edge);
 		land = over(land, other, cover);
 		alive = mix(paint[first].a, paint[second].a, cover);
+		earth = mix(earth, float(second == soil), cover);
 	} else {
 		alive = paint[first].a;
 	}
@@ -336,12 +345,14 @@ void fragment() {
 	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
 	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
 	if (mown > 0.0) {
-		tuft = mix(tuft, land_even(mood, patches, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
+		tuft = mix(tuft, land_even(mood, patches, fine, close) * (1.0 + 0.06 * swath), mown);
 	}
 	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
 	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
 	tuft = mix(tuft, vec3(dot(tuft, vec3(0.3333))), 0.7 * cane);  // a slope of bamboo is all of one plant
+	vec3 dead = STRAW * dot(land.colour.rgb, vec3(0.3333)) / max(dot(paint[first].rgb, vec3(0.3333)), 1e-3) * (0.75 + 0.5 * close.g);
 	colour *= mix(vec3(1.0), tuft * land_alpine(spot.y, bamboo_from), alive);
+	colour = mix(colour, dead, straw * smoothstep(0.0, 0.3, alive) * step(0.01, mown));
 	if (habit[first].w > 1.5) {  // algae on concrete where the sun hardly comes, at walls and under trees
 		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
 	}
@@ -366,7 +377,7 @@ void fragment() {
 	lean += air_lean * (wall ? 0.9 : alive * mix(0.5, 1.1, steep) * (1.0 - mown));
 	lean += vec3(0.56, 0.0, -0.83) * 0.08 * swath;  // the blades lie the way the mower went
 	lean += land_steps(spot, up, patches, foot) * alive;
-	fallen_leaves(colour, lean, spot.xz, grad_x.xz, grad_y.xz, foot, smoothstep(0.15, 0.70, 1.0 - sky_seen) * alive * (0.10 + 0.55 * smoothstep(0.25, 0.75, patches.a * 0.5 + fine.r * 0.5)) * smoothstep(0.85, 0.95, up.y));
+	fallen_leaves(colour, lean, spot.xz, grad_x.xz, grad_y.xz, foot, smoothstep(0.15, 0.70, 1.0 - sky_seen) * max(alive, earth * 0.6) * (0.10 + 0.55 * smoothstep(0.25, 0.75, patches.a * 0.5 + fine.r * 0.5)) * smoothstep(0.85, 0.95, up.y));
 	vec3 facing = normalize(up + lean * 0.95);
 
 	ALBEDO = colour;

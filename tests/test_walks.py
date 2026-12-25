@@ -7,6 +7,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 from worldgen.compose import ground, package, roads, street, terrain, walks
 from worldgen.geo import Grid, LocalFrame
+from worldgen.landmarks.nthu import courts
 from worldgen.region import files
 from worldgen.sources import landcover as lc, osm
 
@@ -232,11 +233,19 @@ def test_short_steps_become_one_flight_and_a_kerb_none():
     assert not any(p.steps for p in lay([path], across(np.clip(x, 0, 0.45))).pieces)
 
 
-def test_paths_in_a_park_have_square_tiles():
+def test_a_floor_known_from_photographs_is_laid_as_they_show_it():
+    school = area("amenity", "university", -100, -100, 100, 100)
+    court = area("highway", "pedestrian", -8, -8, 8, 8, surface="paving_stones", **{walks.LAID: "white tiles, red rows"})
+    found = walks.plan([school, court], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32), cobbles=False).pieces[0]
+    assert (found.style, found.seed, found.size) == walks.LOOKS["white tiles, red rows"]
+    assert set(courts.FLOORS.values()) <= set(walks.LOOKS)
+
+
+def test_paths_in_a_park_have_a_floor_of_their_own():
     park = area("leisure", "park", -100, -100, 100, 100)
     paths = [way("footway", [[-60, y], [60, y]], **tags) for y, tags in ((-300, {}), (0, {}), (30, {"surface": "asphalt"}))]
     kinds = {walks._floor(170.0 * k, 0.0, walks.PARK_FLOORS) for k in range(40)}
-    assert kinds == {walks.TILED, walks.PAVERS, walks.PEBBLES}
+    assert kinds == {style for style, _ in walks.PARK_FLOORS}
     found = {round(float(p.shape.centroid.y)): p.style for p in walks.plan([park, *paths], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32), cobbles=False).pieces}
     assert found[0] in kinds and found[30] == walks.TAR
     abroad = walks.plan([park, paths[1]], FLAT, GRID, np.zeros(FLAT.shape, bool), np.ones(FLAT.shape, np.float32)).pieces

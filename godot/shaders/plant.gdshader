@@ -18,8 +18,14 @@ uniform float casts = 45.0;  // up to here it throws shadows
 uniform vec2 soft = vec2(7.0);  // over this distance one model takes over from the other, at the near and at the far end
 uniform bool fine = true;  // false for the simplest model, whose leaves are too small to be told apart
 
+uniform vec3 season = vec3(0.0, 1.0, 0.0);  // how far leaves have turned, how many are left, how many are new
+uniform vec4 autumn[64];  // by picture: their colour then against the green, 1 for those that fall
+uniform float bare = 43.0;  // picture of a twig in winter, the one of a bough follows
+const float IVY = 9.0;  // the picture of leaves that serves for it
+
 varying vec2 gone;  // share that is not there yet, and share that is gone already
 varying flat vec3 tint;
+varying flat float own;  // a number for each tree
 varying flat float crowd;  // 0 for a tree that stands alone, 1 deep in a wood
 varying float rise;  // height above the foot
 varying float level;  // the same against the height of the tree
@@ -49,6 +55,7 @@ void vertex() {
 	}
 	rise = VERTEX.y * length(MODEL_MATRIX[1].xyz);
 	tint = INSTANCE_CUSTOM.rgb;
+	own = hash(vec2(tint.r * 91.0, tint.g * 57.0));
 	crowd = floor(INSTANCE_CUSTOM.a) / 31.0;
 	tall = max(fract(INSTANCE_CUSTOM.a) * 64.0, 0.5);
 	level = rise / tall;
@@ -94,6 +101,13 @@ void fragment() {
 	seen = min(seen, mix(1.0, 0.22 + 0.78 * smoothstep(0.3, 0.95, level), crowd));
 	seen = min(seen, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * (INV_VIEW_MATRIX * vec4(crown, 0.0)).xyz));  // in front of the crown
 	if (leafy) {
+		vec4 turned = autumn[int(layer)];
+		bool wood = false;
+		if (turned.a > 0.5) {  // not every tree of a kind on the same day, and twig by twig
+			turned.a = clamp(season.x * 1.5 - 0.25 + 0.8 * (own - 0.5), 0.0, 1.0) * min(season.x * 9.0, 1.0);
+			wood = hash(vec2(COLOR.b * 3.1, layer + 5.0)) > season.y + 1.4 * (own - 0.5) * season.y * (1.0 - season.y) * 2.0;
+			layer = wood ? bare + float(layer > 22.5) : layer;
+		}
 		// Where leaves are smaller than pixels, the picture only knows what share of a spot they cover. Each spot then decides by a dice
 		// whether it is leaf or gap, so that a twig stays a loose thing and does not turn into a plate.
 		// How small follows from the room a pixel takes on the picture and not from its longer side, or slanting twigs would be smeared to strokes.
@@ -129,7 +143,8 @@ void fragment() {
 		}
 		// A crown is round, but nobody sees a leaf from behind its own edge: glancing leaves would shine like water.
 		NORMAL = normalize(face + VIEW * max(0.0, 0.45 - dot(face, VIEW)));
-		ALBEDO = leaf.rgb * tint;
+		ALBEDO = leaf.rgb * (wood ? vec3(0.8) : tint * mix(mix(vec3(1.0), turned.rgb, turned.a), vec3(1.35, 1.2, 0.8), season.z * float(turned.r > 1.01)));
+		ALBEDO *= mix(0.92, 1.32, smoothstep(0.55, 1.0, COLOR.g));
 		if (!fine) {  // no shadows of single twigs any more: the gaps between the boughs are dark by themselves, as in plant_far.gdshader
 			ALBEDO *= mix(0.6, 1.25, smoothstep(0.2, 0.9, COLOR.g));
 		}
@@ -137,7 +152,7 @@ void fragment() {
 		float young = hash(vec2(floor(COLOR.b * 255.0 + 0.5), tint.r * 91.0));
 		ALBEDO *= mix(vec3(1.0), vec3(1.55, 1.40, 1.15), smoothstep(0.90, 0.97, young) * smoothstep(0.4, 0.9, COLOR.g) * (fine ? 1.0 : 0.5));
 		// Light that passes through a leaf is as strong as what it throws back, and yellower. The engine multiplies it with ALBEDO.
-		BACKLIGHT = vec3(0.85, 1.0, 0.42) * form.b;
+		BACKLIGHT = wood ? vec3(0.0) : vec3(0.85, 1.0, 0.42) * form.b;
 		ROUGHNESS = mix(0.76, 0.42, form.a) + 0.045 * min(small, 4.0);
 		SPECULAR = (fine ? 0.36 : 0.2) * seen * seen;  // leaves shine one by one, a whole bough does not
 	} else {
@@ -150,6 +165,16 @@ void fragment() {
 		float moss = smoothstep(0.50, 0.72, patches + 0.35 * exp(-max(rise, 0.0) / 0.9) - 0.28 + 0.22 * crowd) * (1.0 - relief.b * 0.35);
 		wood = mix(wood, vec3(0.040, 0.058, 0.016) * (0.7 + 0.6 * relief.b), moss * 0.75);
 		wood = mix(wood, vec3(0.20, 0.21, 0.17), smoothstep(0.70, 0.86, noise(UV * 4.0 + 31.0)) * 0.16);
+		// Ivy climbs one trunk in four of a wood, some metres high and with a ragged edge. Palms, birches and dead firs stay bare.
+		float climb = fine && crowd > 0.3 && tall > 7.0 && layer < 8.0 && layer != 2.0 ? (own - 0.75) * 26.0 - rise : -1.0;
+		if (climb > 3.0 * noise(UV * vec2(4.0, 1.5) + own * 90.0) - 0.5) {
+			for (float i = 0.0; i < 3.0; i++) {  // three layers of leaves, each in the shadow of the next
+				vec4 leaf = textureGrad(leaves, vec3(fract(UV * 2.0 + own + vec2(0.37, 0.53) * i), IVY), ux * 2.0, uy * 2.0);
+				float there = smoothstep(0.3, 0.6, leaf.a);
+				wood = mix(wood * 0.7, leaf.rgb * vec3(0.85, 0.95, 0.80), there);
+				relief.b = mix(relief.b, 0.66 + 0.17 * i, there);
+			}
+		}
 		// In the shade of a wood trunks are dark with algae, and at the foot the earth takes half of the light.
 		wood *= mix(vec3(1.0), vec3(0.58, 0.64, 0.52), crowd);
 		ALBEDO = wood;

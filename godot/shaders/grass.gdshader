@@ -23,7 +23,8 @@ float left_on_lawn(vec2 spot, int material) {
 		return 1.0;
 	}
 	float sky = sky_share(vec3(spot.x, land_height(round(spot / _vertex_spacing)), spot.y), vec3(0.0));
-	return 1.0 - land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
+	float bare = land_bare(textureLod(land_fields, spot / 41.0, 0.0), textureLod(land_fields, spot / 9.0, 0.0), sky);
+	return 1.0 - 0.95 * land_straw(bare, textureLod(land_fields, land_close(spot), 0.0));
 }
 
 void vertex() {

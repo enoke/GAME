@@ -5,6 +5,8 @@ extends Node3D
 
 const TILE := 1024.0
 const FAR_CELL := 256.0
+const MEAN := [Vector2(0, 27), Vector2(15, 27), Vector2(25, 22.5), Vector2(35, 15.5), Vector2(45, 11), Vector2(55, 7), Vector2(63, 4), Vector2(70, -7), Vector2(90, -18)]  # temperature of the year at the sea by latitude, as in planting.py
+const SWING := [Vector2(0, 1), Vector2(15, 3), Vector2(25, 6.5), Vector2(36, 11), Vector2(45, 11), Vector2(56, 13), Vector2(63, 6), Vector2(90, 15)]  # half of the way from winter to summer
 const PLOTS := 1024  # more than looks and their models
 const NEAR_CELL := 64.0
 const TALLEST := 60.0
@@ -37,6 +39,9 @@ var _solid_at := Vector3.INF
 var _shapes: Array[RID] = []
 var _around := {}  # plot * PLOTS + look * 4 + model -> MultiMeshInstance3D
 var _sorted: Variant = null  # what the job found: the same keys -> places and the room they take
+var _month := Vector2(6, 0)  # after midwinter, latitude
+var _season := Vector3(0, 1, 0)  # how far leaves have turned, how many are left, how many are new
+var _autumn: PackedVector4Array = []  # by kind: colour against the green, 1 for those that fall
 var _sorting := -1
 var _centre := Vector3.INF
 
@@ -45,6 +50,7 @@ func _ready() -> void:
 	_library = PlantLibrary.shared()
 	if _library == null:
 		push_warning("No plants. Run python -m worldgen plants")
+	add_to_group("night")  # hears of the month from daylight.gd
 
 
 func _exit_tree() -> void:
@@ -72,6 +78,10 @@ func add_tile(key: int, corner: Vector3, amount: int, data: PackedByteArray, hig
 	var list := ImageTexture.create_from_image(Image.create_from_data(width, rows, false, Image.FORMAT_RGBA8, padded))
 	var material := ShaderMaterial.new()
 	material.shader = load("res://shaders/plant_far.gdshader")
+	if _tiles.is_empty():
+		_dress(corner.y)
+	material.set_shader_parameter("season", _season)
+	material.set_shader_parameter("autumn", _autumn)
 	material.set_shader_parameter("trees", list)
 	material.set_shader_parameter("pictures", _library.pictures)
 	material.set_shader_parameter("shapes", _library.shapes)
@@ -182,6 +192,52 @@ func _make_materials() -> void:
 		material.set_shader_parameter("casts", SHADE)
 		_materials.append(material)
 	_spans()
+
+
+## Which leaves have turned or fallen in this month. after_winter counts from January, in the south from July.
+func set_month(after_winter: int, latitude: float) -> void:
+	if _month != Vector2(after_winter, latitude) and _library != null:
+		_month = Vector2(after_winter, latitude)
+		if not _tiles.is_empty():
+			_dress(_tiles.values()[0].corner.y)
+			for tile: Dictionary in _tiles.values():
+				tile.material.set_shader_parameter("season", _season)
+				tile.material.set_shader_parameter("autumn", _autumn)
+
+
+## Works that out from the temperatures of the year. ground: metres above the sea.
+func _dress(ground: float) -> void:
+	var at := func(table: Array) -> float:
+		for i in range(1, table.size()):
+			if _month.y <= table[i].x:
+				return remap(_month.y, table[i - 1].x, table[i].x, table[i - 1].y, table[i].y)
+		return table[-1].y
+	var mean: float = at.call(MEAN) - 0.0055 * maxf(ground, 0.0)
+	var swing: float = at.call(SWING)
+	var now := mean - swing * cos((_month.x - 0.2) / 12.0 * TAU)
+	var bare := maxf(5.0, mean - 6.0)
+	if _month.x > 6.0:
+		var turn := maxf(minf(11.0, 0.72 * (mean + swing)), mean - 3.0)
+		_season = Vector3(1.0 - smoothstep(turn - 1.0, turn + 2.0, now), smoothstep(bare - 1.0, bare + 2.5, now), 0.0)
+	else:
+		var out := smoothstep(bare - 0.5, bare + 2.5, now)
+		_season = Vector3(0.0, out, 4.0 * out * (1.0 - out))
+	_autumn.resize(48)
+	_autumn.fill(Vector4(1, 1, 1, 0))
+	var pictures := PackedVector4Array()
+	pictures.resize(64)
+	pictures.fill(Vector4(1, 1, 1, 0))
+	for k in _library.kinds.size():
+		var turned: Variant = _library.kinds[k].get("autumn")
+		if turned != null and mean - swing < turned[3] and _library.bare >= 0:
+			_autumn[k] = Vector4(turned[0], turned[1], turned[2], 1)
+			for picture: float in _library.kinds[k].leaf:
+				pictures[int(picture)] = _autumn[k]
+	_make_materials()
+	for material in _materials:
+		material.set_shader_parameter("season", _season)
+		material.set_shader_parameter("autumn", pictures)
+		material.set_shader_parameter("bare", float(_library.bare))
 
 
 static func _spans() -> void:
@@ -369,7 +425,7 @@ func _read(records: PackedByteArray, index: int, corner: Vector3) -> Array:
 	var tall := share * share * TALLEST
 	var hue := records[at + 9] / 255.0 - 0.5
 	# Darker and bluer than single leaves are: measured on photographs, a crown shades itself more than cards of leaves do.
-	var tint := Vector3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
+	var tint := Vector3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.92 - hue * 0.28) * pow(2.0, (records[at + 10] / 255.0 - 0.5) * 1.3)
 	var crowd := roundf(records[at + 11] / 255.0 * 31.0) + minf(tall / 64.0, 0.98)
 	var wide := (0.86 + 0.28 * ((records[at + 8] * 37) % 256) / 255.0) * (1.0 + 0.14 * records[at + 11] / 255.0)  # crowns of a wood meet
 	return [foot, look, tall / float(_library.kinds[look / 2].height), records[at + 8] / 256.0 * TAU, tint, crowd, wide]

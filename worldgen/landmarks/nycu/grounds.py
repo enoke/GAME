@@ -24,7 +24,7 @@ LAWNS = [[(332.8, -379.0), (363.7, -379.0), (363.7, -418.5), (358.6, -418.5), (3
          [(331.5, -418.0), (343.9, -418.0), (346.0, -419.2), (346.9, -421.2), (346.9, -426.1), (331.5, -426.1)],
          [(314.9, -433.8), (342.6, -433.8), (342.6, -457.2), (314.9, -457.2)], [(317.5, -402.3), (327.4, -402.3), (327.4, -410.8), (317.5, -410.8)]]
 RAISED = 0.06
-FLOOR = "worldgen:floor"
+FLOOR, LAWN = "worldgen:floor", "worldgen:lawn"  # grass that is called a floor is painted as asphalt
 
 
 def fields(features: list[dict]) -> dict[str, Polygon]:
@@ -33,12 +33,12 @@ def fields(features: list[dict]) -> dict[str, Polygon]:
 
 def pave(features: list[dict]) -> None:
     """The map paints every pitch as grass. A hard floor under the coloured ones keeps tufts from growing through them."""
-    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場", PLAZA}]  # a map that was paved before
+    features[:] = [f for f in features if f["tags"].get(FLOOR) not in {*COURTS, "操場"} and LAWN not in f["tags"]]  # a map that was paved before
     for f in [f for f in P.on_campus(features) if f["tags"].get("name") == PLAZA and f["kind"] == "highway" and f["shape"] == "area"]:
         shift = np.subtract(P.area(f).bounds[:2], CORNER)
         lawns = [(np.array([*ring, ring[0]]) + shift).tolist() for ring in LAWNS]
         f["holes"] = lawns
-        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {FLOOR: PLAZA}} for ring in lawns]
+        features += [{"kind": "landuse", "type": "grass", "shape": "area", "points": ring, "holes": [], "tags": {LAWN: PLAZA}} for ring in lawns]
     for name, shape in fields(features).items():
         if name in COURTS:
             features.append({"kind": "highway", "type": "service", "shape": "area", "points": [list(p[:2]) for p in shape.exterior.coords], "holes": [], "tags": {"area": "yes", "surface": "asphalt", FLOOR: name}})

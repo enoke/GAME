@@ -57,7 +57,7 @@ KINDS = {
     "flame": Kind("pinnate", "smooth", 10, width=1.35, clear=0.42, lobes=14, close=0.62, flat=0.36, belly=0.62, foot=0.4, twigs=950, cards=300, crooked=1.3),
     "cedar": Kind("cedar", "cedar", 21, form="cone", width=0.24, clear=0.28, trunk=0.0105, twigs=650, cards=620),
     "bald_cypress": Kind("cypress", "cedar", 14, form="cone", width=0.36, clear=0.10, trunk=0.016, twigs=450, cards=560),
-    "pine": Kind("pine", "pine", 14, width=0.62, clear=0.40, trunk=0.016, lobes=17, close=0.60, flat=0.36, belly=0.45, fork=0.85, twigs=850, cards=330, crooked=1.0),
+    "pine": Kind("pine", "pine", 14, width=0.56, clear=0.52, trunk=0.0118, lobes=17, close=0.60, flat=0.36, belly=0.45, fork=0.85, twigs=850, cards=330, crooked=1.0),
     "royal_palm": Kind("palm", "ringed", 13, form="palm", width=0.55, trunk=0.018, cards=17),
     "cherry": Kind("cherry", "sakura", 5.5, width=1.1, clear=0.24, trunk=0.020, lobes=13, flat=0.55, belly=0.5, twigs=800, cards=170, crooked=1.4),
     "bamboo": Kind("bamboo", "ringed", 11, form="bamboo", width=0.6, clear=0.25, trunk=0.004, twigs=620, cards=130, stems=20, solid=False),
@@ -86,6 +86,8 @@ KINDS = {
     "araucaria": Kind("cedar", "cedar", 22, form="cone", width=0.27, clear=0.07, trunk=0.011, twigs=1200, cards=1200),
     "creeper": Kind("mat", "cedar", 1.5, width=1.75, clear=0.02, trunk=0.022, lobes=18, close=0.78, flat=0.80, belly=0.25, foot=0.95, twigs=520, cards=130, stems=4, droop=-0.8, crooked=1.5, solid=False),
     "clipped": Kind("shrub", "cedar", 4.5, width=0.74, clear=0.24, trunk=0.021, lobes=8, close=0.70, flat=0.50, fork=0.80, twigs=2300, cards=560, crooked=1.8, clipped=True),
+    "terminalia": Kind("linden", "smooth", 11, width=0.74, clear=0.36, trunk=0.0105, lobes=42, flat=0.07, storeys=6, fork=0.97, twigs=1000, cards=270, crooked=0.3),
+    "date_palm": Kind("palm", "cedar", 5.5, form="palm", width=0.95, trunk=0.045, cards=30),
 }
 NAMES = list(KINDS)
 DEEP = 0.8  # metres that a trunk goes on below the ground, which may slope or lie a little lower than planned
@@ -136,8 +138,9 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
-def _tube(plant: Plant, path: np.ndarray, radius: np.ndarray, sides: int, bark: int, shade=1.0, swing=0.0, roots: float = 0.0, tile: float = 1.2) -> None:
-    """A stem through the points of path. shade and swing hold for the whole stem or for every point. roots: how far they spread at the foot."""
+def _tube(plant: Plant, path: np.ndarray, radius: np.ndarray, sides: int, bark: int, shade=1.0, swing=0.0, roots: float = 0.0, tile: float = 1.2, flutes: float = 0.05) -> None:
+    """A stem through the points of path. shade and swing hold for the whole stem or for every point. roots: how far they spread at the foot.
+    flutes: how far it is from round, in shares of its radius."""
     ahead = unit(np.gradient(path, axis=0))
     if roots:  # cut level, or the end of a leaning trunk would show
         ahead[0] = [0, 1, 0]
@@ -149,10 +152,12 @@ def _tube(plant: Plant, path: np.ndarray, radius: np.ndarray, sides: int, bark: 
     up = np.cross(ahead, side)
     angle = np.linspace(0, 2 * np.pi, sides + 1)
     ring = side[:, None] * np.cos(angle)[None, :, None] + up[:, None] * np.sin(angle)[None, :, None]
-    wide = np.broadcast_to(np.asarray(radius, float)[:, None], (len(path), sides + 1)).copy()
+    wide, facing = np.broadcast_to(np.asarray(radius, float)[:, None], (len(path), sides + 1)).copy(), ring
     if roots:
         low = np.exp(-np.maximum(path[:, 1], 0) / (1.5 * float(radius[0]) + 0.10))[:, None]
-        wide *= 1 + roots * low * (0.35 + 0.75 * np.maximum(np.cos(angle * 3 + 1.0) * 0.6 + np.cos(angle * 5) * 0.5, 0) ** 1.5) + 0.05 * np.cos(angle * 3 + path[:, 1:2] * 0.6)
+        wide *= 1 + roots * low * (0.35 + 0.75 * np.maximum(np.cos(angle * 3 + 1.0) * 0.6 + np.cos(angle * 5) * 0.5, 0) ** 1.5) + flutes * (np.cos(angle * 3 + path[:, 1:2] * 0.6 + path[0, 0] * 9) + 0.6 * np.cos(angle * 2 - path[:, 1:2] * 1.3 + path[0, 2] * 9))
+        slope = np.gradient(np.concatenate([wide[:, -2:-1], wide, wide[:, 1:2]], 1), angle[1], axis=1)[:, 1:-1] / wide
+        facing = unit(ring - slope[..., None] * (up[:, None] * np.cos(angle)[None, :, None] - side[:, None] * np.sin(angle)[None, :, None]))
     v = path[:, None] + ring * wide[..., None]
     run = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
     around = max(1.0, round(2 * np.pi * float(np.median(radius)) / tile))
@@ -161,7 +166,7 @@ def _tube(plant: Plant, path: np.ndarray, radius: np.ndarray, sides: int, bark: 
     corners, normals, uvs, shades, swings = [], [], [], [], []
     for a, b, c in (((0, 0), (1, 0), (1, 1)), ((0, 0), (1, 1), (0, 1))):
         pick = lambda f: np.stack([f[r:len(path) - 1 + r, s:sides + s] for r, s in (a, b, c)], 2).reshape(-1, 3, f.shape[2])
-        corners.append(pick(v)), normals.append(pick(ring)), uvs.append(pick(uv)), shades.append(pick(each(shade))[..., 0]), swings.append(pick(each(swing))[..., 0])
+        corners.append(pick(v)), normals.append(pick(facing)), uvs.append(pick(uv)), shades.append(pick(each(shade))[..., 0]), swings.append(pick(each(swing))[..., 0])
     plant.triangles(np.concatenate(corners), np.concatenate(normals), np.concatenate(uvs), bark, np.concatenate(shades), np.concatenate(swings), 0.0)
 
 
@@ -243,8 +248,8 @@ def _colonise(points: list, parents: list, goals: np.ndarray, step: float, kill:
     return points, np.array(parents)
 
 
-def _branches(points: np.ndarray, parents: np.ndarray, thick: float, thin: float) -> tuple[list, np.ndarray]:
-    """Paths from fork to fork, the thickest child carrying on. Thickness adds up like the wood in a rope."""
+def _branches(points: np.ndarray, parents: np.ndarray, thick: float, thin: float, least: np.ndarray) -> tuple[list, np.ndarray]:
+    """Paths from fork to fork, the thickest child carrying on. Thickness adds up like the wood in a rope. least: what the first points have at any rate."""
     n = len(points)
     tips = np.ones(n)
     tips[parents[parents >= 0]] = 0
@@ -253,6 +258,7 @@ def _branches(points: np.ndarray, parents: np.ndarray, thick: float, thin: float
     for i in range(n - 1, 0, -1):
         load[parents[i]] += load[i]
     radius = thin * np.maximum(load, 1) ** (1 / max(power, 1.0))
+    radius[: len(least)] = np.maximum(radius[: len(least)], least)
     heir = np.full(n, -1)
     for i in range(n - 1, 0, -1):
         if heir[parents[i]] < 0 or radius[i] > radius[heir[parents[i]]]:
@@ -332,7 +338,7 @@ def _limbs(plant: Plant, paths: list, kind: Kind, level: int, sky: Sky | None, r
             path = np.concatenate([near[[k]], path[1:]])
             thin = np.clip(moves[k, 0] + (moves[k, 1] - moves[k, 0]) * t[k] + thin - thin[0], 0, 0.5)
         laid, moves = np.concatenate([laid, np.stack([path[:-1], path[1:]], 1)]), np.concatenate([moves, np.stack([thin[:-1], thin[1:]], 1)])
-        _tube(plant, path, wide, sides, bark, shade, thin, roots if i < kind.stems else 0.0)
+        _tube(plant, path, wide, sides, bark, shade, thin, roots if i < kind.stems else 0.0, flutes=0.11 if kind.parts else 0.05)
 
 
 @lru_cache(maxsize=4)
@@ -381,7 +387,7 @@ def _crown_frame(name: str, variant: int) -> tuple:
     goals = centre[which] + way * (sizes[which] * dice.uniform(0.35, 1, count) ** 0.5)[:, None] * [1, kind.flat, 1]
     goals = goals[goals[:, 1] > low * 0.7]
 
-    points, parents = [], []
+    points, parents, least = [], [], []  # least: old wood is thicker than the few leaves of each stem ask for
     step = max(0.027 * high, 0.09)
     slant = dice.normal(0, 0.08 * kind.crooked, 3) * [1, 0, 1] + [0, 1, 0] if kind.parts else None
     for s in range(kind.stems):
@@ -402,6 +408,17 @@ def _crown_frame(name: str, variant: int) -> tuple:
         path[0] = foot + [0, -DEEP * min(1, high / 6), 0]
         parents += [-1 if s == 0 and i == 0 else 0 if i == 0 else len(points) + i - 1 for i in range(len(path))]
         points += list(path)
+        old = kind.trunk * high * 0.75 * np.interp(np.linspace(0, 1, len(path)), [0, 0.3, 0.75, 1], [1.0, 0.80, 0.42, 0.12]) * (dice.uniform(0.62, 1.0) if kind.parts else 0)
+        least += list(old)
+        if kind.parts:  # each stem forks once more below the leaves
+            k = int(len(path) * dice.uniform(0.42, 0.6))
+            turned, out = turned + dice.choice([-1, 1]) * dice.uniform(0.5, 1.0), reach * dice.uniform(0.35, 0.7)
+            goal = np.array([np.cos(turned) * out, low + tall * dice.uniform(0.2, 0.5), np.sin(turned) * out])
+            limb = _curve(path[k], goal, 0.05 * high, max(4, int(np.linalg.norm(goal - path[k]) / step)))[1:]
+            limb[:-1] += gaussian_filter(dice.normal(0, 0.012 * high * min(kind.crooked, 2), (len(limb) - 1, 3)), (0.8, 0))
+            parents += [len(points) - len(path) + k] + [len(points) + i for i in range(len(limb) - 1)]
+            points += list(limb)
+            least += list(old[k] * np.linspace(0.8, 0.2, len(limb)))
     # The first shoots leave the trunk above its bare part.
     bare = np.array(points)[:, 1] < low * 0.75
     points, parents = np.array(points), np.array(parents)
@@ -409,7 +426,7 @@ def _crown_frame(name: str, variant: int) -> tuple:
     lift[bare] += [0, -1e3, 0]
     grown, parents = _colonise(lift, parents, goals, step, step * 1.25, dice, kind.crooked)
     grown[: len(points)] = points
-    paths, radius = _branches(grown, parents, kind.trunk * high * (1.0 if kind.stems == 1 else 1.25), max(0.0045, 0.00045 * high))
+    paths, radius = _branches(grown, parents, kind.trunk * high * (1.0 if kind.stems == 1 else 1.25), max(0.0045, 0.00045 * high), np.array(least))
     trunks = []
     for path, wide in paths:
         trunks.append((path, wide))
@@ -417,10 +434,6 @@ def _crown_frame(name: str, variant: int) -> tuple:
     paths = [trunks[i] for i in order]
     if kind.stems > 1:
         paths = [(p, np.minimum(w, kind.trunk * high * 0.75)) for p, w in paths]
-    if kind.parts:  # old wood is thicker than the few leaves of each stem ask for
-        for i in range(kind.stems):
-            path, wide = paths[i]
-            paths[i] = path, np.maximum(wide, kind.trunk * high * np.interp(np.linspace(0, 1, len(path)), [0, 0.3, 0.75, 1], [1.0, 0.8, 0.35, 0.1]))
 
     # Twigs sit on the thin shoots, most of them at the ends.
     ahead = unit(grown - grown[np.maximum(parents, 0)])
@@ -443,7 +456,17 @@ def _crown(kind: Kind, name: str, variant: int, level: int) -> Plant:
     wide, tall = span(kind.leaf)
     sky = Sky(spot + way * tall / 2, 0.36 * wide * tall, high)
     _limbs(plant, paths, kind, level, sky, 0.9)
-    if kind.hanging and level < 2:  # aerial roots of a banyan
+    if kind.hanging:  # Roots of a banyan that have reached the ground become posts beside the stems.
+        for i in range(9):
+            path, wide = paths[i % kind.stems]
+            k = int(np.searchsorted(path[:, 1], high * dice.uniform(0.14, 0.30)))
+            if k < len(path):
+                top, thick = path[k], high * dice.uniform(0.0016, 0.0042)
+                foot = top * [0.9, 0, 0.9] + dice.normal(0, 0.012 * high, 3) * [1, 0, 1]
+                line = np.linspace(foot - [0, 0.3, 0], top, 5) + dice.normal(0, 0.004 * high, (5, 3)) * [1, 0, 1]
+                line[-1] = top
+                _tube(plant, line, thick * np.array([2.0, 1.2, 0.9, 1.0, 1.5]), (6, 4, 3)[level], BARK[kind.bark], 0.5)
+    if kind.hanging and level < 2:  # aerial roots
         for path, thick in paths[1:]:
             if thick[0] < 0.035 or level == 1 and dice.uniform() < 0.5:
                 continue
@@ -557,7 +580,7 @@ def _cone(kind: Kind, name: str, variant: int, level: int) -> Plant:
         foot = foot - up * (span(layer)[1] * 0.22 * sizes)[:, None]
         outward = unit(foot + up * 0.5 - axis(foot) + [0, 1e-3, 0])
         flat = unit(np.cross(np.cross(up, [0, 1.0, 0]), up))
-        tilt = dice.normal(0, {"cedar": 0.9, "bald_cypress": 0.7, "larch": 0.65}.get(name, 0.50), len(pick))[:, None]
+        tilt = dice.normal(0, {"cedar": 0.9, "larch": 0.9, "fir": 1.2}.get(name, 1.0), len(pick))[:, None]  # twigs hang from a bough, or nothing would be seen of it from the side
         facing = unit(flat * np.cos(tilt) + unit(np.cross(up, flat)) * np.sin(tilt))
         if upright:
             facing = unit(outward + dice.normal(0, 0.4, outward.shape))
@@ -586,12 +609,12 @@ def _palm(kind: Kind, name: str, variant: int, level: int) -> Plant:
     """Palms and tree ferns: a column and feather fronds that bend down."""
     plant, high = Plant(), kind.height
     dice = np.random.default_rng(1000 * variant + NAMES.index(name))
-    top = high - {"royal_palm": 0.9, "betel": 0.8, "tree_fern": 0.35}[name]
-    rough = name == "tree_fern"
+    top = high - {"royal_palm": 0.9, "betel": 0.8, "tree_fern": 0.35, "date_palm": 2.9}[name]
+    rough = name in ("tree_fern", "date_palm")
     steps = np.linspace(0, 1, (18, 9, 5)[level])
     bow = dice.normal(0, 0.012, 2) * high * (1.8 if rough else 1)
     path = np.stack([np.sin(steps * 2) * bow[0], steps * top - DEEP * (steps == 0), np.sin(steps * 1.7) * bow[1]], 1)
-    swell = {"royal_palm": ([0, 0.05, 0.10, 0.5, 0.80, 0.815, 1], [1.5, 1.15, 0.95, 1.12, 0.80, 0.70, 0.34]), "betel": ([0, 0.03, 0.84, 0.86, 0.92, 1], [1.5, 1.0, 0.9, 1.35, 1.25, 0.6]), "tree_fern": ([0, 0.15, 1], [1.7, 1.0, 0.8])}[name]
+    swell = {"royal_palm": ([0, 0.05, 0.10, 0.5, 0.80, 0.815, 1], [1.5, 1.15, 0.95, 1.12, 0.80, 0.70, 0.34]), "betel": ([0, 0.03, 0.84, 0.86, 0.92, 1], [1.5, 1.0, 0.9, 1.35, 1.25, 0.6]), "tree_fern": ([0, 0.15, 1], [1.7, 1.0, 0.8]), "date_palm": ([0, 0.2, 0.8, 1], [1.15, 1.0, 1.1, 0.7])}[name]
     _tube(plant, path, kind.trunk * high * np.interp(steps, *swell), (14, 8, 5)[level], BARK["cedar" if rough else "ringed"], 0.9)
     if not rough:  # the green shaft of leaf sheaths
         low = 0.80 if name == "royal_palm" else 0.84
@@ -604,8 +627,8 @@ def _palm(kind: Kind, name: str, variant: int, level: int) -> Plant:
     crown = path[-1] - [0, 0.05, 0]
     for i in range(fronds):
         share = i / fronds
-        turn, lift = i * 2.39996 + dice.normal(0, 0.12), {"royal_palm": 1.25 - 1.55 * share, "betel": 1.30 - 1.25 * share, "tree_fern": 0.95 - 0.75 * share}[name] + dice.normal(0, 0.07)
-        drop = {"royal_palm": 1.35, "betel": 0.75, "tree_fern": 1.05}[name] * dice.uniform(0.85, 1.15)
+        turn, lift = i * 2.39996 + dice.normal(0, 0.12), {"royal_palm": 1.25 - 1.55 * share, "betel": 1.30 - 1.25 * share, "tree_fern": 0.95 - 0.75 * share, "date_palm": 1.40 - 1.75 * share}[name] + dice.normal(0, 0.07)
+        drop = {"royal_palm": 1.35, "betel": 0.75, "tree_fern": 1.05, "date_palm": 1.45}[name] * dice.uniform(0.85, 1.15)
         out, twist = np.array([np.cos(turn), 0, np.sin(turn)]), dice.normal(0, 0.25)
         size = dice.uniform(0.88, 1.08)
         line = [crown + out * 0.04]

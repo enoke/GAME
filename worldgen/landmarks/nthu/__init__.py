@@ -11,7 +11,7 @@ from shapely.prepared import prep
 
 from ...indoors import shell
 from ...mesh import Mesh
-from . import buildings, courts, garden, gate, grounds, lake, north, planting, roofs, rooms, south, stops
+from . import buildings, courts, garden, gate, grounds, lake, north, planting, roofs, rooms, slopes, south, stops
 from . import kit as K
 
 NAME = "國立清華大學"
@@ -81,7 +81,7 @@ def amend(features: list[dict]) -> None:
             if buildings.PLAIN in tags:
                 modelled.append(p)
             continue
-        if any(q.contains(p.representative_point()) for q in modelled):
+        if any(q.contains(p.representative_point()) or f["kind"] == "building:part" and q.intersects(p) for q in modelled):  # the map's tower of 人文社會館 stands beside the house
             tags[OWN] = "nthu"  # a part of a building that is modelled
         elif f["kind"] == "building" and f["type"] != "roof" and p.area >= SMALL and tags.get("amenity") not in ("bicycle_parking", "shelter") and np.hypot(*(np.array(p.centroid.coords[0]) - shift - OPEN_AIR)) > 9:
             high = buildings.height_of(FOLDER, np.array(p.centroid.coords[0]) - shift)
@@ -95,9 +95,15 @@ def amend(features: list[dict]) -> None:
 def site(frame, ground, features) -> list[dict]:
     m, plain = K.Campus(frame, ground), K.Campus(frame, ground, far=True)
     _houses(plain, features)
+    cuts = K.cuts(plain, features)
+    if K.lift(plain, features, {"劉炯朗館"}):
+        plain = K.Campus(frame, ground, far=True)
+        _houses(plain, features)
+        cuts = K.cuts(plain, features)
+    stands = courts.aside(plain, features, cuts)
     courts.lay(plain, features, "nthu")
     known, exact = lake.site(m, features) + grounds.sites(m) + garden.sites(m), north.sites(plain) + south.sites(plain)
-    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, K.cuts(plain, features)) + exact
+    return known + courts.humps(plain, features, NAME, known + exact) + courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu") + stands + exact
 
 
 def trees(frame, features) -> list[dict]:
@@ -137,6 +143,7 @@ def _houses(m: K.Campus, features: list[dict]) -> None:
 def build(frame, ground, features) -> Mesh:
     m = K.Campus(frame, ground)
     _houses(m, features)
+    slopes.lay(m, features)
     lake.build(m, features)
     gate.build(m, features)
     garden.build(m)

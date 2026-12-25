@@ -42,7 +42,7 @@ def name_trees(features: list[dict], shift: np.ndarray) -> None:
             spot = np.mean([p[:2] for p in f["points"]], axis=0) - shift
             for x, y, high in UMBRELLAS:
                 if np.hypot(*(spot - (x, y))) < 8:
-                    f["tags"].update({"species": "Alstonia scholaris", "height": str(high)})
+                    f["tags"].update({"species": "Terminalia mantaly", "height": str(high)})
         if f["type"] == "tree" and f["shape"] == "point" and np.hypot(*(np.asarray(f["points"][0][:2]) - shift - (46.0, 458.0))) < 14:
             f["tags"].setdefault("species", "Juniperus chinensis")
             f["tags"].setdefault("height", "4")

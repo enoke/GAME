@@ -40,10 +40,14 @@ def build(m: K.Campus, shape: Polygon, ground) -> float:
     for s in (aside, long - aside):
         K.entrance(m, low, *front.at(s, TERRACE), base, SH, 4.0, 1.6, colour=STONE, surface="stone", posts_=False, wing=0.8, stone=None)
     K.door(m, *front.at(half, 0.02), front.heading, 5.0, first, 2.7)
+    # The annex takes up the inner end of the northern stair bay. Leave a passage
+    # along it and keep the edge of the terrace guarded above the annex.
+    end = s0 - 5.2
+    for a, b in ((s0 - STEPS, end), (s1, s1 + STEPS)):
+        K.stairs(m, *front.at((a + b) / 2, TERRACE), front.heading, b - a - 0.62, first, "stone", (0.24, 0.20, 0.17), tread=0.30, landing=0.3)
     if m.far:
         return top + SH
-    for s in (s0 - STEPS / 2, s1 + STEPS / 2):
-        K.stairs(m, *front.at(s, TERRACE), front.heading, STEPS - 0.62, first, "stone", (0.24, 0.20, 0.17), tread=0.30, landing=0.3)
+    front.box(m, end, s0, TERRACE - 0.3, TERRACE, first, first + 1.05, "stone", STONE)
     for a, b, near, far in ((0.0, 2 * aside, TERRACE - 0.3, TERRACE), (long - 2 * aside, long, TERRACE - 0.3, TERRACE), (s0, s1, BLOCK - 0.3, BLOCK), (s0, s0 + 0.3, TERRACE, BLOCK - 0.3), (s1 - 0.3, s1, TERRACE, BLOCK - 0.3)):
         front.box(m, a, b, near, far, first, first + 1.05, "stone", STONE)
     front.box(m, half - 5.4, half + 5.4, BLOCK, BLOCK + 0.05, first - 0.42, first + 0.72, "painted_metal", (0.030, 0.032, 0.033), solid=False)

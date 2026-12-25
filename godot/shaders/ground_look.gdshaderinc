@@ -26,6 +26,8 @@ vec2 land_close(vec2 spot) {
 	return vec2(spot.x * 0.6 - spot.y * 0.8, spot.y * 0.6 + spot.x * 0.8) / 3.7;
 }
 
+global uniform float winter;  // 1 in January, 0 in July
+
 // A lawn is cut everywhere alike, but every step another kind of grass has the upper hand, dark leaves of weeds sit between them,
 // thin places dry to straw, and every tuft throws a little shade. Patches a few metres wide are thick and dark or short and pale.
 // Without that it looks like cloth. fine: the fields every nine metres, close: see land_close().
@@ -34,12 +36,20 @@ vec3 land_even(vec3 mood, vec4 patches, vec4 fine, vec4 close) {
 	float weeds = smoothstep(0.48, 0.68, fine.g * 0.40 + close.r * 0.35 + fine.a * 0.25);
 	float dry = smoothstep(0.52, 0.82, fine.r * 0.45 + close.g * 0.35 + fine.a * 0.20);
 	vec3 kind = mix(vec3(0.77, 0.91, 0.87), vec3(1.24, 1.09, 0.93), smoothstep(0.22, 0.78, fine.a * 0.6 + fine.g * 0.4));
-	return grown * mix(vec3(1.0), mood, 0.5) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.68, 1.40, smoothstep(0.10, 0.90, close.a));
+	return grown * mix(vec3(1.0), mood, 0.5) * mix(vec3(1.0), vec3(1.14, 0.97, 0.90), smoothstep(0.6, 1.0, winter)) * kind * mix(vec3(1.0), vec3(0.62, 0.74, 0.60), weeds) * mix(vec3(1.0), vec3(1.52, 1.30, 1.28), dry) * mix(0.68, 1.40, smoothstep(0.10, 0.90, close.a));
 }
 
 // Where a lawn wears thin and the soil shows: in the shade of trees and walls, and in spots here and there. sky: see sky_share().
 float land_bare(vec4 patches, vec4 fine, float sky) {
-	return max(smoothstep(0.58, 0.16, sky + (fine.r - 0.5) * 0.40) * 0.9, smoothstep(0.60, 0.88, patches.g * 0.5 + fine.a * 0.5) * 0.5);
+	float cold = smoothstep(0.6, 1.0, winter) * smoothstep(0.25, 0.80, patches.g * 0.4 + patches.a * 0.3 + fine.b * 0.3);  // in winter it turns in patches
+	return max(smoothstep(0.76, 0.20, sky + (fine.r - 0.5) * 0.40) * 0.9, max(smoothstep(0.60, 0.88, patches.g * 0.5 + fine.a * 0.5) * 0.5, cold * 0.6));
+}
+
+const vec3 STRAW = vec3(0.112, 0.092, 0.064);  // dead grass
+
+// Grass starves clump by clump. Green islands a hand wide are left between the straw. bare: see land_bare(), close: see land_close(). Returns the share of straw.
+float land_straw(float bare, vec4 close) {
+	return smoothstep(-0.12, 0.12, bare * 1.1 - 0.12 - close.a * 0.7 - close.r * 0.3);
 }
 
 // The tracks of the mower, 1.2 m wide, there and back, -1 to 1. They fade where the last cut is long ago.

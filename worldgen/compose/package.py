@@ -23,7 +23,7 @@ from ..indoors import store as indoors
 from ..materials import AERIAL, LAID, MATERIALS, MATES
 from ..sources import canopy, elevation, geology, landcover, osm, photos, species
 from ..sources.geocode import Place
-from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, roads, skyline, street, terrain, town, walks, water
+from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, plots, report, roads, skyline, street, terrain, town, walks, water
 
 FORMAT_VERSION = 1
 SEA_FLOOR = -12.0
@@ -132,6 +132,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
     if running:
         wet |= running["wet"]
     near = terrain.lay_paths(near, near_grid, found["map"], wet)
+    near = terrain.keep_edge(near, plots.level(near, near_grid, found["map"]), near_grid, BLEND_WIDTH / 4)
     for landmark in famous:
         if hasattr(landmark, "site"):
             before = near

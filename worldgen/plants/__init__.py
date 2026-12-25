@@ -21,7 +21,7 @@ FOLDER = ROOT / "godot" / "assets" / "plants"
 GODOT = ROOT / "tools" / "godot" / "Godot_v4.8-stable_win64_console.exe"
 # Scan of Poly Haven (CC0), average reflectance, how much of its contrast stays. Strong spots would repeat all the way up the trunk.
 BARKS = {
-    "hackberry": ("chinese_hackberry_bark", (0.112, 0.098, 0.078), 0.9), "smooth": ("chinese_hackberry_bark", (0.120, 0.106, 0.088), 0.7), "ringed": None,
+    "hackberry": ("chinese_hackberry_bark", (0.112, 0.098, 0.078), 0.9), "smooth": ("chinese_hackberry_bark", (0.098, 0.088, 0.072), 1.0), "ringed": None,
     "camphor": ("japanese_camphor_bark", (0.105, 0.086, 0.064), 0.9), "cedar": ("japanese_cedar_bark", (0.115, 0.074, 0.052), 0.8), "pine": ("pine_bark", (0.125, 0.092, 0.068), 0.9),
     "sakura": ("sakura_bark", (0.080, 0.066, 0.056), 0.8), "maple": ("trident_maple_bark", (0.120, 0.102, 0.080), 0.8), "birch": None, "dead": None, "fir": ("bark_brown_02", (0.105, 0.088, 0.070), 0.8), "shaft": None,
 }
@@ -92,6 +92,10 @@ def _strip(pictures: list[Image.Image], file: str) -> None:
     strip.save(FOLDER / file)
 
 
+# How leaves turn before they fall, against their green, and how cold the coldest month has to be for that.
+AUTUMN = {"sweetgum": (4.2, 0.85, 0.7, 99), "cherry": (3.7, 1.05, 0.9, 99), "cypress": (2.5, 0.72, 0.8, 99), "larch": (4.4, 1.8, 0.9, 99), "birch": (5.0, 2.2, 0.9, 99), "linden": (4.6, 2.0, 0.9, 99), "broadleaf": (3.4, 1.25, 0.9, 3), "shrub": (2.6, 1.1, 0.9, -3)}
+
+
 def install(log=print, pictures: bool = True) -> None:
     """Everything that is needed to show plants. Without pictures only the models are grown again."""
     FOLDER.mkdir(parents=True, exist_ok=True)
@@ -106,14 +110,15 @@ def install(log=print, pictures: bool = True) -> None:
     listing, at = [], 0
     with open(FOLDER / "models.bin", "wb") as models:
         for name, kind in growth.KINDS.items():
-            entry = {"key": name, "height": kind.height, "solid": kind.solid, "radius": round(kind.trunk * kind.height * (0.8 + 0.26 * kind.stems if kind.parts else 1), 3), "tuft": kind.form == "tuft", "models": []}
+            entry = {"key": name, "height": kind.height, "solid": kind.solid, "radius": round(kind.trunk * kind.height * (0.8 + 0.26 * kind.stems if kind.parts else 1), 3), "tuft": kind.form == "tuft", "models": [],
+                     "leaf": [leaves.LAYERS.index(n) for n in (kind.leaf, kind.leaf + "+") if n in leaves.LAYERS], "autumn": AUTUMN.get(kind.leaf)}
             for variant in range(growth.VARIANTS):
                 for level in range(growth.LEVELS):
                     arrays = growth.grow(name, variant, level).arrays()
                     entry["models"].append({"variant": variant, "level": level, "at": at, "corners": len(arrays[0])})
                     at += models.write(b"".join(a.astype("<f4").tobytes() for a in arrays))
             listing.append(entry)
-    (FOLDER / "plants.json").write_text(json.dumps({"kinds": listing, "leaves": leaves.LAYERS, "side": leaves.SIDE}, indent=1), "utf-8")
+    (FOLDER / "plants.json").write_text(json.dumps({"kinds": listing, "leaves": leaves.LAYERS, "bare": leaves.LAYERS.index("bare"), "side": leaves.SIDE}, indent=1), "utf-8")
     log(f"{len(listing)} kinds of plants grown")
     # The game packs it all into one file, and takes the pictures that stand in for distant trees.
     done = subprocess.run([str(GODOT), "--path", str(ROOT / "godot"), "--", "--bake-plants"], capture_output=True, text=True, encoding="utf-8", timeout=400)

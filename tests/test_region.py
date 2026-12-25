@@ -331,3 +331,13 @@ def test_the_tide_covers_level_ground_up_to_the_dike():
     height[:, :60], height[:, 200:206] = -3.0, 4.0  # sea, flat, dike, land behind it
     flat = squares.tide_flats(height, height < 0)
     assert flat[200, 100] == 1 and flat[200, 180] == 1 and flat[200, 300] == 0
+
+
+def test_a_square_moves_the_walls_and_both_ends_of_a_ramp_with_the_house():
+    ring = [[0, 0], [0, 4], [5, 4], [5, 0]]
+    site = {"ring": ring, "wall": [ring], "keep": [ring], "ramp": [[1, 2, 32], [4, 2, 33]]}
+    tile = squares._moved_site(site, np.array([110, -60]))
+    assert tile["ring"][0] == [110, -60]
+    assert tile["wall"] == tile["keep"] == [tile["ring"]]
+    assert tile["ramp"] == [[111, -58, 32], [114, -58, 33]]
+    assert site["ramp"][0] == [1, 2, 32]

@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 // Footpaths, stairs, squares, parking places and sports grounds, see walks.py. UV: metres across and along the pattern.
-// CUSTOM0: style, two lengths of the pattern (for a strip its width and nothing), a number of its own from 0 to 1.
+// CUSTOM0: style, two lengths of the pattern (for a strip its width and nothing, for the edge of a step -1), a number of its own from 0 to 1.
 
 #include "ground_look.gdshaderinc"
 #include "shade.gdshaderinc"
@@ -43,6 +43,13 @@ void vertex() {
 
 float band(float x, float half_width, float blur) {
 	return smoothstep(half_width + blur, half_width - blur, abs(x)) * min(1.0, half_width / max(blur, 0.001));
+}
+
+// The same for lines that come back every few metres. blur: metres across the pixel, for each direction by itself, so that
+// lines which run away from the eye stay sharp where those across them have long become one grey.
+vec2 rows(vec2 off, float half_width, float apart, vec2 blur) {
+	vec2 near_ = smoothstep(half_width + blur, half_width - blur, abs(off)) * min(vec2(1.0), half_width / blur);
+	return mix(near_, vec2(min(2.0 * half_width / apart, 1.0)), smoothstep(0.2, 0.5, blur / apart));
 }
 
 // The outline of a rectangle around the origin, given by half its lengths.
@@ -114,7 +121,7 @@ void fragment() {
 	vec3 to_eye = CAMERA_POSITION_WORLD - world;
 	face *= dot(face, to_eye) < 0.0 ? -1.0 : 1.0;
 	float grain = foot * 0.6 + 0.002;
-	bool strip = kind.z == 0.0 && kind.y > 0.0 && style < CARS;
+	bool strip = kind.z == 0.0 && kind.y > 0.0 && style < CARS, lip = kind.y < 0.0;
 
 	float wall = smoothstep(0.75, 0.5, face.y);  // the side of a slab or step
 	vec2 flat_ = world.xz + vec2(0.61, 0.79) * world.y * wall;  // so that nothing smears down there
@@ -124,8 +131,8 @@ void fragment() {
 	float edge = strip ? max(kind.y * 0.5 - abs(UV.x), border.x - 0.5) : border.x;  // metres to the grass beside
 	float sky_seen = sky_share(world, vec3(0.0));
 
-	bool banded = kind.z > 0.5 && style < CARS;
-	bool grown = style == GRANITE && !strip && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
+	bool banded = kind.z > 0.5 && style < TILED;
+	bool grown = style == GRANITE && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
 	int layer = grown || style == TILED ? POURED : style < CARS ? style : style == CARS && fract(kind.x) > 0.3 ? TURFSTONE : TAR;
 	vec2 uv = mix(UV, vec2(UV.x + UV.y, world.y), wall) / TILES[layer];
 	gx = mix(gx, vec2(gx.x + gx.y, wx.y), wall);
@@ -141,8 +148,8 @@ void fragment() {
 	// ---- what it is made of
 	vec3 green = mix(vec3(0.060, 0.050, 0.032), vec3(0.060, 0.082, 0.026), smoothstep(0.25, 0.55, fine.r + fine.a * 0.3)) * (0.7 + 0.6 * close.b);
 	if (grown) {
-		vec2 slab = vec2(1.2, 0.8), at = UV / slab;
-		at.x += 0.5 * mod(floor(at.y), 2.0);
+		vec2 slab = strip ? vec2(kind.y * 0.5, 0.55) : vec2(1.2, 0.8), at = UV / slab;  // two beside each other on a path
+		at.x += strip ? 0.0 : 0.5 * mod(floor(at.y), 2.0);
 		vec2 off = (0.5 - abs(fract(at) - 0.5)) * slab;
 		float gap = smoothstep(0.030 + grain, 0.030 - grain, min(off.x, off.y) - 0.035 * (close.b - 0.4)) * min(1.0, 0.030 / grain);
 		colour = mix(picture * mix(DARK, GREY, 0.25 + 0.35 * hash(floor(at) + seed * 50.0)), green, gap);
@@ -166,12 +173,24 @@ void fragment() {
 	} else if (layer == PEBBLES) {
 		colour = picture * mix(GREY, SAND, 0.4) * 0.95;
 	} else if (style == TILED) {
-		// Squares have small sandy tiles, paths in parks larger ones, grey and reddish without order.
-		float side = strip ? 0.4 : 0.3;
-		vec2 number = floor(UV / side) + seed * 40.0, off = (0.5 - abs(fract(UV / side) - 0.5)) * side;
-		vec3 tile = strip ? mix(vec3(0.215, 0.208, 0.196), vec3(0.170, 0.142, 0.134), step(0.5, hash(number + 7.0))) : vec3(0.285, 0.238, 0.190);
-		colour = mix(picture, vec3(1.0), 0.4) * tile * (0.84 + 0.28 * hash(number));
-		colour *= 1.0 - 0.6 * band(min(off.x, off.y), 0.006, grain);
+		// Squares have small pink or white tiles, paths in parks larger ones, grey and reddish without order.
+		float side = strip ? 0.4 : 0.1875;
+		vec2 number = floor(UV / side) + seed * 40.0, off = (0.5 - abs(fract(UV / side) - 0.5)) * side, blur = 0.6 * (abs(gx) + abs(gy)) + 0.001;
+		float apart = smoothstep(1.0, 0.3, max(blur.x, blur.y) / side);  // whether one tile can be told from the next
+		vec3 tile = strip ? mix(vec3(0.215, 0.208, 0.196), vec3(0.170, 0.142, 0.134), mix(0.5, step(0.5, hash(number + 7.0)), apart)) : seed < 0.5 ? vec3(0.325, 0.315, 0.290) : vec3(0.285, 0.203, 0.144);
+		if (kind.z > 0.5) {  // rows of another colour, three tiles wide, between the fields, every second time two of them, and grey where they meet
+			float half_ = kind.y > 2.0 ? 1.5 * side : side, back = kind.y * 2.0;
+			vec2 at = mod(UV + 0.25 * kind.y, back) - 0.25 * kind.y;
+			vec2 belt = max(rows(at - half_, half_, back, blur), rows(at - kind.y - half_, half_, back, blur));
+			belt = kind.y > 4.0 ? max(belt, rows(at - 5.0 * half_, half_, back, blur)) : belt;
+			vec3 other = int(kind.z) == 1 ? vec3(0.215, 0.092, 0.066) : int(kind.z) == 2 ? vec3(0.125, 0.122, 0.118) : vec3(0.330, 0.318, 0.285);
+			tile = mix(mix(tile, other, max(belt.x, belt.y)), int(kind.z) == 3 ? vec3(0.150, 0.143, 0.134) : other, belt.x * belt.y);
+		}
+		colour = mix(picture, vec3(1.0), 0.4) * tile * mix(1.0, 0.86 + 0.28 * hash(number), apart);
+		vec2 joint = rows(off, strip ? 0.006 : 0.007, side, blur);
+		colour *= 1.0 - (strip ? 0.6 : 0.8) * (joint.x + joint.y - joint.x * joint.y);
+	} else if (lip) {
+		colour = picture * GREY * 1.5;
 	} else if (layer == POURED) {
 		colour = picture * GREY * (0.92 + 0.16 * seed);
 		// A joint every three metres, on squares both ways, and fields that dried in different shades.
@@ -200,7 +219,7 @@ void fragment() {
 	if (banded) {  // bands of small stones, red, dark or pale, divide the square before a door into fields
 		vec2 off = abs(fract(UV / kind.y + 0.5) - 0.5) * kind.y;
 		float belt = smoothstep(0.20 + grain, 0.20 - grain, min(off.x, off.y)) * (1.0 - wall);
-		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * (style == TILED ? 1.7 : 1.2)};
+		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * 1.2};
 		vec4 beds = textureGrad(bumps, at, gx / TILES[PAVERS], gy / TILES[PAVERS]);
 		colour = mix(colour, textureGrad(pictures, at, gx / TILES[PAVERS], gy / TILES[PAVERS]).rgb / 0.30 * stones[int(kind.z) - 1], belt);
 		lean = mix(lean, (beds.rg * 2.0 - 1.0) * vec2(1.0, -1.0), belt);
@@ -266,7 +285,7 @@ void fragment() {
 	colour = mix(colour, vec3(0.046, 0.058, 0.020) * (0.7 + 0.6 * close.b), moss * 0.75);
 	colour *= 1.0 - 0.30 * at_wall;
 	// Soil and roots creep over the edge.
-	colour *= 1.0 - 0.35 * wall;  // splashed with earth
+	colour *= 1.0 - (lip ? 0.10 : 0.35) * wall;  // splashed with earth
 	float soil = (1.0 - 0.6 * wall) * smoothstep(0.035, -0.02, edge - 0.17 * max(fine.a - 0.38, 0.0) * age - 0.05 * close.b) * (1.0 - 0.7 * sports);
 	colour = mix(colour, mix(vec3(0.075, 0.058, 0.038), vec3(0.052, 0.062, 0.022), smoothstep(0.4, 0.7, patches.a)) * (0.6 + 0.8 * close.b), soil);
 	// Fallen leaves: whole drifts where the wind leaves them, along the edges and under trees.

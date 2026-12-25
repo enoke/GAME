@@ -17,7 +17,7 @@ from . import parts as P
 EAST, SOUTH = np.array([0.99961, -0.02792]), np.array([-0.02792, -0.99961])
 STOREY, STOREYS = 3.9, 8
 SLATE = "cladding"  # upright slabs and a course of small ones between dark joints
-TILE, SOFFIT, STONE, PAVING = (0.45, 0.362, 0.320), (0.50, 0.42, 0.33), (0.50, 0.385, 0.305), (0.40, 0.30, 0.255)
+TILE, SOFFIT, STONE, PAVING = (0.42, 0.355, 0.275), (0.50, 0.42, 0.33), (0.47, 0.345, 0.255), (0.285, 0.203, 0.144)
 SILL, HEAD, UNDER = 1.1, 0.5, 0.5  # of the ribbons; the bands reach so far below a floor
 DEEP, THIN = 1.1, 0.25  # the glass lies so far behind the bands, and behind a plain wall
 WIDE, LONG, STEP = 54.1, 78.1, (2.3, 63.0)  # the high house, and the corner that is missing in the south-west
@@ -25,6 +25,7 @@ ROOF = (0.13, 0.12, 0.112)  # felt that has weathered for thirty years
 LOW, ANNEX = (2.3, 26.7, 51.5), (45.6, 93.5)  # western, northern and eastern side of the lower storeys, eastern and southern side of the annex
 GROUNDS = (2.29, 3.39, -0.81)  # over the lowest floor: lawn in the north-west, plaza before the main door, garden in the east
 WINDOW = (20.9, 34.7, 2.2)  # the large window in the eastern front: from, to, and how far it stands back
+BELLY = (-11.75, -1.9, 35.4, 42.75)  # the canopy of stone before the main door: west, east, north, south
 CROWN = 3.0  # the top storey stands back so far behind the open frame
 ARC = [(-0.05, 26.8), (-1.15, 28.2), (-3.2, 31.4), (-3.55, 32.0), (-5.2, 35.8), (-5.72, 37.4), (-6.39, 39.9), (-6.92, 42.3), (-7.16, 44.4), (-7.18, 47.9)]
 BAY = [(51.5, 62.5), (53.45, 61.1), (54.65, 59.6), (55.65, 57.35), (56.55, 55.05), (57.2, 52.65), (57.62, 50.2), (57.8, 47.7), (57.8, 45.2), (57.62, 42.7), (57.2, 40.25), (56.55, 37.8), (55.65, 35.5), (54.65, 33.3), (53.5, 30.9), (52.5, 28.7), (51.5, 26.7)]
@@ -101,13 +102,18 @@ def build(m: K.Campus, shape: Polygon, ground) -> float:
     return h.z(STOREYS)
 
 
+def canopy(m: K.Campus, shape: Polygon) -> Polygon:
+    """The survey takes this roof for a shed of its own."""
+    return Frame(m, shape).rect(*BELLY)
+
+
 def site(m: K.Campus, shape: Polygon) -> list[dict]:
     """The ground around the house, in campus metres: one storey and a half higher before its western front than in the garden behind it."""
     h = Frame(m, shape)
     place = lambda ring, height, fade: {"ring": ring, "height": height, "fade": fade}
     return [place(h.ring((-24, 27), (-24, 62), (4.2, 62), (4.2, 27)), h.plaza, 10.0), place(h.ring((-7.5, 62), (-7.5, 99.5), (4.2, 99.5), (4.2, 62)), h.walk - 0.1, 8.0),
             place(h.ring((-8, -6), (-8, 26.4), (40, 26.4), (40, -6)), h.lawn - 0.1, 8.0), place(h.ring((41, -3), (41, 27), (51, 27), (51, 66), (60, 66), (60, -3)), h.garden, 6.0),
-            place(h.ring((5.4, 27), (5.4, 93), (51.2, 93), (51.2, 27)), h.floor - 0.35, 0.0)]
+            place(h.ring((5.4, 27), (5.4, 95.2), (51.2, 95.2), (51.2, 27)), h.floor - 0.35, 0.0)]  # to beyond the wall of the annex, for the ground falls over two metres
 
 
 # ---------------------------------------------------------------- walls
@@ -138,7 +144,7 @@ def _ribbon(m: K.Campus, h: Frame, p, q, first: int, count: int, turns=(False, F
 def _wall(m: K.Campus, h: Frame, p, q, level: int, count: int, foot: float | None = None, windows=(), **style) -> None:
     """Plain tile, with windows (from, to) in every storey."""
     look = dict(sill=1.0, head=1.4, depth=THIN, parapet=0.0, pipes=False, corner=0.4) | style
-    K.facade(m, *h.ring(p, q), h.z(level), h.z(level) if foot is None else foot, count, STOREY, TILE, "mosaic", K.FRAME_WHITE, **look, **({"axes": list(windows)} if windows else {"blank": True}))
+    K.facade(m, *h.ring(p, q), h.z(level), h.z(level) if foot is None else foot, count, STOREY, TILE, SLATE, K.FRAME_WHITE, **look, **({"axes": list(windows)} if windows else {"blank": True}))
 
 
 def _spans(long: float, bay: float, pier: float = 0.5) -> list[tuple]:
@@ -260,28 +266,35 @@ def _along(m: Mesh, h: Frame, line, thick: float, low: float, high: float) -> No
 
 
 def _belly(m: K.Campus, h: Frame) -> None:
-    """The canopy over the way in: a trough of stone with a rounded front, skylights in its top and dark lamps below."""
-    b0, b1, low, high = 35.4, 42.75, h.z(2) - 0.02, h.z(2) + 1.5
+    """The canopy over the way in: a trough of polished slabs with a rounded front, skylights in its top and dark lamps below."""
+    (west, east, b0, b1), low, high = BELLY, h.z(2) - 0.02, h.z(2) + 1.5
     t = np.linspace(0, np.pi / 2, 7)
-    profile = np.vstack([[(-11.75, high)], np.c_[-9.6 - 2.15 * np.cos(t), low + 1.3 - 1.3 * np.sin(t)], [(-1.9, low), (-1.9, high)]])
+    profile = np.vstack([[(west, high)], np.c_[west + 2.15 - 2.15 * np.cos(t), low + 1.3 - 1.3 * np.sin(t)], [(east, low), (east, high)]])
     n, i = len(profile), np.arange(len(profile) - 1)
     rows = [[(*h.at(a, b), z) for a, z in profile] for b in (b0, b1)]
-    m.add(np.concatenate(rows), np.concatenate([np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]]), "concrete", STONE)
+    m.add(np.concatenate(rows), np.concatenate([np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]]), "plaster", STONE)
     fan = np.array([[0, k, k + 1] for k in range(1, n - 1)])
-    m.add(rows[0], fan[:, ::-1], "concrete", STONE)
-    m.add(rows[1], fan, "concrete", STONE)
-    K.lid(m, h.rect(-11.75, -1.9, b0, b1), high, "concrete", STONE)
+    m.add(rows[0], fan[:, ::-1], "plaster", STONE)
+    m.add(rows[1], fan, "plaster", STONE)
+    K.lid(m, h.rect(west, east, b0, b1), high, "stone", STONE)
     if m.far:
         return
+    seam = (0.165, 0.12, 0.09)
+    for b in np.linspace(b0, b1, 4)[1:-1]:  # the joints between the slabs
+        line = np.array([(*h.at(a, b), z) for a, z in profile[:-1]]) - (0.0, 0.0, 0.004)
+        for p, q in zip(line, line[1:]):
+            m.beam(p, q, 0.012, 0.012, "plaster", seam, solid=False)
+    for a, z in (profile[1], profile[4], profile[7]):
+        m.beam((*h.at(a, b0), z - 0.004), (*h.at(a, b1), z - 0.004), 0.012, 0.012, "plaster", seam, solid=False)
     K.lid(m, h.rect(-11.2, -4.0, b0 + 0.5, b1 - 0.5), high + 0.02, "glass", P.GLASS, solid=False)
     for a in np.linspace(-11.2, -4.0, 4):
         m.beam((*h.at(a, b0 + 0.5), high + 0.05), (*h.at(a, b1 - 0.5), high + 0.05), 0.28, 0.12, "concrete", STONE)
     for b in np.linspace(b0 + 0.5, b1 - 0.5, 5):
         m.beam((*h.at(-11.2, b), high + 0.05), (*h.at(-4.0, b), high + 0.05), 0.12, 0.12, "concrete", STONE)
-    west = K.compass(h.at(0, 0), h.at(0, 1))
+    ahead = K.compass(h.at(0, 0), h.at(0, 1))
     for a, b in ((-8.1, 36.1), (-8.1, 38.4), (-8.1, 40.7), (-6.0, 38.4), (-6.0, 40.9)):
         m.lathe((*h.at(a, b), low - 0.55), [(0.17, 0), (0.17, 0.55)], "painted_metal", P.DARK, segments=10, solid=False)
-        K.downlight(m, h.at(a, b), low - 0.55, west)
+        K.downlight(m, h.at(a, b), low - 0.55, ahead)
 
 
 def _bay(m: K.Campus, h: Frame) -> None:
@@ -306,13 +319,13 @@ def _hall(m: K.Campus, h: Frame, rooms: dict) -> None:
     foot, tread = UPPER_STAIRS
     count = round((h.lawn - h.floor) / 0.164)
     top = foot - count * tread
-    m.prism(h.ring((-0.6, 0.6), (-0.6, 26.75), (top, 26.75), (top, 0.6)), h.lawn - 1.2, h.lawn, "tiles", PAVING)
-    m.prism(h.ring((foot - 0.1, 0.3), (foot - 0.1, 26.75), (52.4, 26.75), (52.4, 0.3)), h.garden - 1.0, h.floor, "tiles", PAVING)
+    m.prism(h.ring((-0.6, 0.6), (-0.6, 26.75), (top, 26.75), (top, 0.6)), h.lawn - 1.2, h.lawn, "squares", PAVING)
+    m.prism(h.ring((foot - 0.1, 0.3), (foot - 0.1, 26.75), (52.4, 26.75), (52.4, 0.3)), h.garden - 1.0, h.floor, "squares", PAVING)
     for k in range(count):
         high = h.lawn - (k + 1) * (h.lawn - h.floor) / count
-        m.prism(h.ring((top + k * tread, 6.9), (top + k * tread, 26.75), (top + (k + 1) * tread, 26.75), (top + (k + 1) * tread, 6.9)), h.floor - 0.6, high + (h.lawn - h.floor) / count, "tiles", PAVING)
+        m.prism(h.ring((top + k * tread, 6.9), (top + k * tread, 26.75), (top + (k + 1) * tread, 26.75), (top + (k + 1) * tread, 6.9)), h.floor - 0.6, high + (h.lawn - h.floor) / count, "squares", PAVING)
     for k in range(5):
-        m.prism(h.ring((52.3, 6.9), (52.3, 26.75), (52.75 + 0.36 * k, 26.75), (52.75 + 0.36 * k, 6.9)), h.garden - 0.6, h.floor - 0.16 * k, "tiles", PAVING)
+        m.prism(h.ring((52.3, 6.9), (52.3, 26.75), (52.75 + 0.36 * k, 26.75), (52.75 + 0.36 * k, 6.9)), h.garden - 0.6, h.floor - 0.16 * k, "squares", PAVING)
     for a in (1.5, 14.0, 27.0, 36.5, 52.6):
         for b in (9.9, 18.0, 25.1) if a > 50 else (10.7, 18.9):
             foot_, base = (h.lawn if a < top else h.garden) - 1.0, h.lawn if a < top else h.floor
@@ -500,19 +513,19 @@ def _pergolas(m: K.Campus, h: Frame, ground) -> None:
     for z in (top, h.walk - 0.02):
         frame((45.0, 49.4, 53.8), np.linspace(95.0, 108.6, 4), z, 0.4, True)
     # Under the posts one walks at the level of the main floor around the house, to the stairs in the cage and by these into the garden.
-    m.prism(h.ring((-6.8, 62.0), (-6.8, 98.8), (2.4, 98.8), (2.4, 62.0)), h.walk - 0.5, h.walk, "tiles", PAVING)
-    m.prism(h.ring((2.3, 94.9), (2.3, 98.5), (53.6, 98.5), (53.6, 94.9)), h.walk - 0.9, h.walk + 0.002, "tiles", PAVING, bottom=True)
+    m.prism(h.ring((-6.8, 62.0), (-6.8, 98.8), (2.4, 98.8), (2.4, 62.0)), h.walk - 0.5, h.walk, "squares", PAVING)
+    m.prism(h.ring((2.3, 94.9), (2.3, 98.5), (53.6, 98.5), (53.6, 94.9)), h.walk - 0.9, h.walk + 0.002, "squares", PAVING, bottom=True)
     count = 14
     rise = (h.walk - h.garden) / (2 * count)
     for k in range(count):  # one flight south, a landing, one flight back
         for a, b, z in ((49.6, 98.5 + 0.3 * k, h.walk - rise * (k + 1)), (45.3, 102.7 - 0.3 * (k + 1), h.walk - rise * (count + k + 1))):
-            m.prism(h.ring((a, b), (a, b + 0.32), (a + 3.9, b + 0.32), (a + 3.9, b)), z - 0.25, z + 0.001, "tiles", PAVING, bottom=True)
+            m.prism(h.ring((a, b), (a, b + 0.32), (a + 3.9, b + 0.32), (a + 3.9, b)), z - 0.25, z + 0.001, "squares", PAVING, bottom=True)
     middle = h.walk - rise * count
-    m.prism(h.ring((45.2, 102.65), (45.2, 104.6), (53.6, 104.6), (53.6, 102.65)), middle - 0.25, middle, "tiles", PAVING, bottom=True)
+    m.prism(h.ring((45.2, 102.65), (45.2, 104.6), (53.6, 104.6), (53.6, 102.65)), middle - 0.25, middle, "squares", PAVING, bottom=True)
     for k in range(count):  # and north, down to the gallery along the garden
         z = h.walk - 0.165 * (k + 1)
-        m.prism(h.ring((49.2, 94.9 - 0.3 * (k + 1)), (49.2, 94.92 - 0.3 * k), (52.0, 94.92 - 0.3 * k), (52.0, 94.9 - 0.3 * (k + 1))), z - 0.25, z, "tiles", PAVING, bottom=True)
-    m.prism(h.ring((49.0, 78.6), (49.0, 90.75), (52.2, 90.75), (52.2, 78.6)), gallery - 0.3, gallery + 0.001, "tiles", PAVING, bottom=True)
+        m.prism(h.ring((49.2, 94.9 - 0.3 * (k + 1)), (49.2, 94.92 - 0.3 * k), (52.0, 94.92 - 0.3 * k), (52.0, 94.9 - 0.3 * (k + 1))), z - 0.25, z, "squares", PAVING, bottom=True)
+    m.prism(h.ring((49.0, 78.6), (49.0, 90.75), (52.2, 90.75), (52.2, 78.6)), gallery - 0.3, gallery + 0.001, "squares", PAVING, bottom=True)
     if m.far:
         return
     rails = [((2.4, 98.45), (49.4, 98.45), h.walk, h.walk), ((45.7, 94.95), (49.1, 94.95), h.walk, h.walk), ((52.1, 94.95), (53.6, 94.95), h.walk, h.walk), ((53.55, 94.95), (53.55, 98.5), h.walk, h.walk),
@@ -558,7 +571,7 @@ def _terrace(m: K.Campus, h: Frame) -> None:
     for k in range(11):
         ring = edge.buffer(0.36 * k, quad_segs=5).intersection(keep)
         z = top - 0.152 * k
-        m.prism(h.ring(*np.asarray(ring.exterior.coords)[:-1, :2]), z - 0.4, z, "tiles", PAVING)
+        m.prism(h.ring(*np.asarray(ring.exterior.coords)[:-1, :2]), z - 0.4, z, "squares", PAVING)
     if m.far:
         return
     for a in (-1.6, -4.2):  # hand rails down the northern steps

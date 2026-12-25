@@ -104,8 +104,9 @@ SPRAYS = {
     "betel": Spray(Leaf(0.62, 0.095, (0.034, 0.066, 0.018), (0.2, 0.45), stalk=0.0, curl=0.35, gloss=0.6), 2.2, 0, 0.030, lean=52, start=0.08, loose=0.15, wood=(0.08, 0.10, 0.035), thick=0.018, bough=0),
     "tree_fern": Spray(Leaf(0.017, 0.34, (0.044, 0.080, 0.020), (0.3, 0.9), stalk=0.0, curl=0.2, gloss=0.35), 1.9, 60, 0.0055, angle=74, reach=0.30, taper=0.15, lean=72, plane=0.12, start=0.02, loose=0.2, wood=(0.05, 0.055, 0.02), thick=0.008, bough=0),
     "mat": Spray(Leaf(0.007, 0.42, (0.053, 0.051, 0.021), young=(0.088, 0.074, 0.028), stalk=0.0, gloss=0.2, needle=True), 0.32, 40, 0.0009, angle=36, reach=0.40, taper=0.4, lean=24, ranks=0, start=0.0, plane=0.7, bough=0.72, boughs=17, wood=(0.045, 0.040, 0.026), thick=0.0014),
+    "bare": Spray(Leaf(0.007, 0.30, (0.070, 0.045, 0.034), stalk=0.0, gloss=0.3, needle=True), 0.60, 15, 0.035, angle=46, reach=0.55, taper=0.45, lean=22, plane=0.8, start=0.10, wood=(0.105, 0.086, 0.070), thick=0.0032),  # any tree in winter
 }
-LATER = ("mat",)  # sprays of later: at the end, because the shape of every bough hangs on its place in the list
+LATER = ("mat", "bare")  # sprays of later: at the end, because the shape of every bough hangs on its place in the list
 LAYERS = [n for n in SPRAYS if n not in LATER] + [n + "+" for n, spray in SPRAYS.items() if spray and spray.bough and n not in LATER] + [n + end for n in LATER for end in ("", "+")]
 
 

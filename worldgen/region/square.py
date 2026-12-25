@@ -13,7 +13,7 @@ from scipy import ndimage
 
 from .. import landmarks
 from ..colour import encode
-from ..compose import bridges, buildings, falls, ground, planting, roads, skyline, street, terrain, town, walks, water
+from ..compose import bridges, buildings, falls, ground, planting, plots, roads, skyline, street, terrain, town, walks, water
 from ..mesh import Mesh
 from ..sources import canopy, houses_taiwan, landcover, osm, osm_extract
 from . import CELLS, CORE, MARGIN, SIDE, SPACING, WIDE_SPACING, Region, files, plan as planning
@@ -22,6 +22,18 @@ from .sources import heights, use, wide_grid
 HALF = SIDE / 2
 RESOLUTION = 20.0
 REACH = 900.0  # how far a landmark may reach from its position, unless it says so itself
+
+
+def _moved_site(site: dict, move: np.ndarray) -> dict:
+    """Carry a landmark's ground plan into a square, keeping the heights along ramps."""
+    moved = lambda ring: (np.asarray(ring, float)[:, :2] + move).tolist()
+    result = site | {"ring": moved(site["ring"])}
+    for key in ("keep", "wall"):
+        if key in site:
+            result[key] = [moved(ring) for ring in site[key]]
+    if "ramp" in site:
+        result["ramp"] = (np.asarray(site["ramp"], float) + [*move, 0.0]).tolist()
+    return result
 
 
 class Builder:
@@ -75,12 +87,12 @@ class Builder:
         near, level, wet = water.apply(local, near, grid, sea)
         near = self._heads(near, grid)
         near = terrain.lay_paths(near, grid, features, wet)
+        near = plots.level(near, grid, features)
         east, north = grid.origin
         places = [place for landmark in famous if (place := self.place(landmark))]
         for place in places:
             move = np.array([place["x"] - east, place["y"] - north])
-            moved = lambda ring: (np.asarray(ring, float)[:, :2] + move).tolist()
-            sites = [site | {"ring": moved(site["ring"]), "keep": [moved(ring) for ring in site.get("keep", ())]} for site in place["sites"]]
+            sites = [_moved_site(site, move) for site in place["sites"]]
             near = terrain.level_sites(near, grid, [s for s in sites if (np.abs(s["ring"]).min(0) < grid.half + s.get("fade", 0.0)).all()])
             features += [f | {"points": (np.asarray(f["points"], float)[:, :2] + move).tolist()} for f in place.get("floors", ())]
         dry = wet & (near > level + 0.05)  # filled in for a landmark
@@ -203,7 +215,7 @@ class Builder:
         built_up = solid | buildings.mask(houses, grid) | town.outlines_mask(others, grid)
         chosen = [t | {"x": t["x"] + p["x"] - move[0], "y": t["y"] + p["y"] - move[1]} for p in land["places"] for t in p["trees"]]
         chosen = [t for t in chosen if max(abs(t["x"]), abs(t["y"])) < grid.half - 4]
-        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, seed, frame.lon, land["canopy"], built_up, walks.footways(laid))
+        trees = planting.scatter(near, grid, share, land["cover"], land["reflect"], features, built_up | land["wet"], frame.lat, chosen, frame.lon, land["canopy"], built_up, walks.footways(laid))
         crowns = ground.colours(share, reflect, table)
         ground.under_crowns(share, trees, grid, features, near)
         local = ground.colours(share, reflect, below)
@@ -282,7 +294,7 @@ class Builder:
 
         inside = (np.abs(trees["x"]) < HALF - 0.01) & (np.abs(trees["y"]) < HALF - 0.01)
         trees = {k: v[inside] for k, v in trees.items()}
-        listing = planting.write(folder / "squares" / f"{name}.wood", planting.tiles(trees, HALF, seed))
+        listing = planting.write(folder / "squares" / f"{name}.wood", planting.tiles(trees, HALF))
 
         top = np.where(land["wet"], land["level"], near)[CORE]
         step = int(WIDE_SPACING / SPACING)

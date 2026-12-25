@@ -13,6 +13,8 @@ uniform sampler2D trees : filter_nearest, repeat_disable;  // three pixels per t
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray shapes : filter_linear_mipmap, repeat_disable;
 uniform vec3 frames[96];  // per look: side of the picture and height of its middle at usual height, usual height
+uniform vec3 season = vec3(0.0, 1.0, 0.0);  // as in plant.gdshader
+uniform vec4 autumn[48];  // by kind
 uniform vec3 corner;  // of the tile, y is its lowest tree
 uniform float from = 120.0;
 uniform float until = 3000.0;
@@ -32,6 +34,7 @@ varying flat float crowd;  // 0 for a tree that stands alone, 1 deep in a wood
 varying flat float tall;
 varying float rise;  // height above the foot
 varying flat float off;
+varying flat vec4 autumnal;  // colour of autumn, and how much of the crown is bare
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -88,8 +91,15 @@ void vertex() {
 				VERTEX -= sunward * min(crown * 0.7, 3.0);
 			}
 		}
+		autumnal = vec4(1.0, 1.0, 1.0, 0.0);
+		if (autumn[int(b.z) / 2].a > 0.5) {
+			float own = hash(vec2(float(c.x), float(c.y))) - 0.5;
+			autumnal.rgb = mix(vec3(1.0), autumn[int(b.z) / 2].rgb, clamp(season.x * 1.5 - 0.25 + 0.8 * own, 0.0, 1.0) * min(season.x * 9.0, 1.0));
+			autumnal.rgb = mix(autumnal.rgb, vec3(1.35, 1.2, 0.8), season.z);
+			autumnal.a = 1.0 - clamp(season.y + 2.8 * own * season.y * (1.0 - season.y), 0.0, 1.0);
+		}
 		float hue = float(c.y) / 255.0 - 0.5;
-		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * exp2((float(c.z) / 255.0 - 0.5) * 1.3) * 0.7;
+		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.92 - hue * 0.28) * exp2((float(c.z) / 255.0 - 0.5) * 1.3) * 0.7;
 	}
 	MODELVIEW_MATRIX = VIEW_MATRIX;
 	MODELVIEW_NORMAL_MATRIX = mat3(VIEW_MATRIX);
@@ -112,14 +122,14 @@ void fragment() {
 	vec2 spot = floor(uv * size / exp2(floor(level))) + look;
 	float dice = hash(spot);
 	float height = rise / max(tall, 0.5);
-	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
+	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) * (1.0 - 0.45 * autumnal.a) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	float shade = clamp(shape.a / max(seen.a, 0.05), 0.0, 1.0);
 	// Between the crowns of a wood it is dark. Where no shadows reach any more, neighbours stand in the way of a low sun as well.
 	shade = min(shade, mix(1.0, 0.1 + 0.9 * smoothstep(0.3, 0.95, height), crowd));
 	float lit = 0.92 - 0.42 * sunward.y / max(length(sunward.xz), 0.1);
 	lit = mix(1.0, 0.15 + 0.85 * smoothstep(lit - 0.15, lit + 0.2, height), crowd * smoothstep(400.0, 650.0, off));
-	vec3 colour = seen.rgb / max(seen.a, 0.05) * tint;
+	vec3 colour = mix(seen.rgb / max(seen.a, 0.05) * tint * autumnal.rgb, vec3(0.082, 0.070, 0.060), autumnal.a);
 	// The picture only knows the mean of leaves in the light and in the shade, from afar the mean of whole twigs.
 	colour *= mix(0.62 + 0.76 * dice, 0.75 + 0.5 * dice, smoothstep(0.5, 3.0, level));
 	// Seen from afar a crown is a heap of bright boughs with dark gaps between them, and the sun does not reach into those either.
@@ -129,7 +139,7 @@ void fragment() {
 	n = normalize(n + vec3(dice, hash(spot + 3.7), hash(spot + 9.1)) - 0.5);  // twigs point every way
 	AO = min(shade, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * n));
 	AO_LIGHT_AFFECT = 0.85;
-	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55;
+	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55 * (1.0 - autumnal.a);
 	EMISSION = colour * (open_light * vec3(0.028, 0.035, 0.018) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
 	ROUGHNESS = 0.75;
 	SPECULAR = 0.25 * AO;

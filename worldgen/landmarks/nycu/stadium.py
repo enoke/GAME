@@ -125,7 +125,7 @@ def _terrace(m: Mesh, line: np.ndarray, z: float, rows: int, deep: float, rise: 
 
 
 def _stairs(m: Mesh, field: Field, ground) -> None:
-    """From the courts down to the track. A ramp hidden in the steps carries the feet, as in kit.stairs."""
+    """From the courts down to the track. A ramp carries the feet, as in kit.stairs."""
     foot, top = field.at(*STAIRS[:2]), field.at(*STAIRS[2:4])
     deep = float(np.linalg.norm(foot - top))
     down = (foot - top) / deep
@@ -135,7 +135,7 @@ def _stairs(m: Mesh, field: Field, ground) -> None:
     for k in range(count):
         K.slab(m, K.rect(*(top + down * tread * (k + 0.5)), STAIRS[4], tread, heading + 180), field.z - 0.6, high - rise * (k + 1) + 0.02, "concrete", FOOT, solid=False)
     K.slab(m, K.rect(*(top - down * 0.8), STAIRS[4], 1.6, heading + 180), field.z - 0.6, high + 0.02, "concrete", FOOT)
-    K.wall_along(m, np.array([top, foot]), field.z - 0.6, np.array([high - 0.01, field.z - 0.01]), STAIRS[4] - 0.02, "concrete", FOOT)
+    K.ramp(m, top, foot + down * tread, field.z - 0.6, high, field.z - rise, STAIRS[4])
 
 
 def _floors(m: Mesh, field: Field, track: Polygon) -> None:

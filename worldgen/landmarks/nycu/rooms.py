@@ -176,6 +176,8 @@ def plain(name: str, tags: dict, shape, storeys: int, walls: str) -> tuple[str, 
         return name or "機車停車場", "parking", dict(open=("parking", "parking"), floors=_floors("guard storage", "storage plant"))
     if walls != "R" or area < 60 or storeys == 1 and area < 130:
         return name or ("倉庫" if area > 25 else "工具間"), "shed", {}
+    if 320 < x < 420 and -110 < y < 0 and storeys > 4:  # towers of flats beside the campus
+        return name or "集合住宅", "flats", dict(lift=True)
     if 320 < x < 420 and -110 < y < 0:
         return name or "宿舍服務站", "clubs", dict(ground=_floors("commons_dorm laundry study")[1])
     if y < -690 or 440 < x < 540 and -675 < y < -560:

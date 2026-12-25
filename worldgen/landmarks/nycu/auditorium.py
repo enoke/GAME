@@ -14,8 +14,8 @@ from ...indoors.house import Volume, whole
 from ..nthu import kit as K
 from . import parts as P
 
-ORANGE, SEAM, PLASTER, TILE, RAW = (0.46, 0.205, 0.013), (0.085, 0.045, 0.014), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
-SH, PANEL = 3.8, 1.27  # metres per storey, and between two seams of the tiles
+ORANGE, SEAM, FAINT, PLASTER, TILE, RAW = (0.36, 0.155, 0.010), (0.11, 0.055, 0.015), (0.22, 0.10, 0.014), (0.50, 0.49, 0.44), (0.60, 0.60, 0.57), (0.30, 0.29, 0.265)
+SH, PANEL, COURSE = 3.8, 1.21, 2.42  # metres per storey, and between two upright and two level seams of the tiles
 SQUARE = (442.0, -262.0)  # on the road before the steps
 WEST, WING, HALL, STAGE = box(370, -270, 390.9, -222), box(429.5, -252.4, 436.2, -229.4), box(400.5, -256.5, 429.5, -224.5), box(401.0, -224.5, 430.0, -212.5)
 RECESS, PIER, CORNER, SOUTH = ((431.9, -265.0), (432.1, -255.9)), ((432.1, -255.9), (436.0, -252.7)), ((428.0, -269.0), (431.9, -265.0)), ((390.9, -269.0), (428.0, -269.0))
@@ -75,8 +75,8 @@ def _side(m, a, b, floor: float, foot: float, high: float, parapet: float, look:
     upstairs = lambda z: floor + SH + 0.1 < z < floor + 2 * SH - 0.1
     for s in np.arange(PANEL, f.length - 0.3, PANEL):
         if not back and not (south and WINDOWS[0] - 0.1 < s < WINDOWS[1] + 0.1):
-            f.trim(m, s, s + 0.025, 0.014, max(foot, floor - 1.2), top, SEAM, "tiles")
-    for z in np.arange(floor - PANEL, top, PANEL):
+            f.trim(m, s, s + 0.015, 0.012, max(foot, floor - 1.2), top, FAINT, "tiles")
+    for z in np.arange(floor + 1.62 - COURSE, top, COURSE):
         if z > foot and not (back and upstairs(z)):
             for s0, s1 in ((0.0, WINDOWS[0]), (WINDOWS[1], f.length)) if south and upstairs(z) else ((0.0, f.length),):
                 f.trim(m, s0, s1, 0.014, z, z + 0.025, SEAM, "tiles")
@@ -144,9 +144,9 @@ def _terrace(m, floor: float) -> None:
     for k in range(1, count + 1):
         m.prism(np.concatenate([EDGE + side * tread * k, EDGE[::-1]]), low, floor - rise * k, "concrete", (0.27, 0.262, 0.24), solid=False)
     # The player glides over slopes but hangs on edges.
-    near, far = np.c_[EDGE, np.full(len(EDGE), floor - 0.01)], np.c_[EDGE + side * tread * count, np.full(len(EDGE), floor - rise * count - 0.17)]
+    near, far = np.c_[EDGE, np.full(len(EDGE), floor - 0.01)], np.c_[EDGE + side * tread * (count + 1), np.full(len(EDGE), floor - rise * (count + 1) - 0.01)]
     for i in range(len(EDGE) - 1):
-        m.quad(far[i], far[i + 1], near[i + 1], near[i], "concrete", RAW)
+        m.quad(far[i], far[i + 1], near[i + 1], near[i], "ramp", RAW)
     f = P.Face(EDGE[-1], EDGE[-2])  # rails at the end of the steps, seen by somebody who comes up
     for s in (0.25, 2.1):
         p, q = (*f.at(s, 0.25), floor), (*f.at(s, -tread * count - 0.1), floor - rise * count)

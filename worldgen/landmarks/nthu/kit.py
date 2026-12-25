@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from shapely import STRtree, constrained_delaunay_triangles, union_all
+from shapely import STRtree, constrained_delaunay_triangles, get_coordinates, union_all
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 
@@ -38,10 +38,14 @@ ROOF, SOLAR, WATER, RUST = (0.20, 0.195, 0.185), (0.020, 0.032, 0.075), (0.040, 
 
 
 CUT = 0.3  # how far the ground stays below a floor
+BESIDE = 2.6  # metres around a house in which it does
+CLOSE = 2.1  # nearer than that it has to, for the ground knows a height every 2 m only, and between them it would come through the wall
 FLOOR = "worldgen:floor"  # marks the paved areas that amend() adds
 COURT = "worldgen:court"  # marks the squares before main doors, see courts.py
+KERB = "worldgen:kerb"  # house key and distance to the road across its entrance
 BASE = "worldgen:base"  # tells the height of the ground floor of a house, see cuts()
 DOOR = "worldgen:door"  # tells the house whose door way_in() put here, see cuts()
+LIFTED = "worldgen:lifted"  # metres by which lift() has moved the floor
 
 
 def _whole(shape) -> list[Polygon]:
@@ -115,6 +119,9 @@ class Campus(Mesh):
         self.built: STRtree | None = None  # outlines of all houses, so that no door opens into a wall
         self.known: tuple | None = None  # outlines of houses whose floors are settled, and their heights
         self.chosen: dict[str, np.ndarray] = {}  # doors that way_in() found, by the key of the house
+        self.flights: list[Polygon] = []  # steps before doors: nobody walks through the walls beside them
+        self.kerbs: dict[str, float] = {}
+        self._yards: tuple | None = None
 
     @contextmanager
     def house(self, name: str, shape: Polygon, kind: str = "teaching", **spec):
@@ -142,9 +149,21 @@ class Campus(Mesh):
         lines = [self.campus(np.asarray(f["points"], float)[:, :2]) for f in features if f["kind"] == "highway" and len(f["points"]) > 1 and FLOOR not in f["tags"] and COURT not in f["tags"]]
         self.ways = STRtree([LineString(p) for p in lines]) if lines else None
         self.built = STRtree([self.shape(f) for f in features if f["kind"] == "building" and f["type"] != "roof" and f["shape"] == "area" and len(f["points"]) > 3] + self.stands(features))
+        self.kerbs = dict(f["tags"][KERB] for f in features if KERB in f["tags"])
+        # On the final pass the map also has flights between the squares and the roads.
+        self.flights = [LineString(self.points(f)).buffer(float(f["tags"]["width"]) / 2 + 0.3, cap_style="flat")
+                        for f in features if f["type"] == "steps" and COURT in f["tags"] and "width" in f["tags"]]
         settled = [f for f in features if BASE in f["tags"]]
         self.known = (STRtree([self.shape(f) for f in settled]), [f["tags"][BASE] for f in settled])
         self.chosen = {f["tags"][DOOR]: self.points(f)[0] for f in features if DOOR in f["tags"]}
+
+    def yards(self) -> list[Polygon]:
+        """Yards that houses close all round and no path leads into."""
+        if self._yards is None or self._yards[0] is not self.built:
+            walls = union_all([q.buffer(0.4) for q in self.built.geometries]) if self.built is not None else Polygon()
+            holes = [Polygon(h) for q in getattr(walls, "geoms", [walls]) for h in q.interiors]
+            self._yards = self.built, [h for h in holes if self.ways is None or not len(self.ways.query(h, predicate="intersects"))]
+        return self._yards[1]
 
     def stands(self, features: list[dict]) -> list[Polygon]:
         """Rows of bicycles below their roofs: no door shall open into them either."""
@@ -388,7 +407,7 @@ def log_railing(m: Mesh, line: np.ndarray, z: np.ndarray, colour=TIMBER, spacing
 def _sashes(m: Mesh, a, u, n, depth: float, frame, rows, panes: int, division: int | None = None) -> None:
     """The windows of a wall that starts at a and runs along u, n is its outside: (low, high, [(from, to), ...]) for every storey. A wide window has more than one pair of sashes.
 
-    division tells the shader how they are divided, else every house has its own: 0 fixed lights above wide sashes, 1 above and below narrow ones, 2 wide sashes alone, 3 fixed lights above narrow ones; 4 to 7 are the same with green glass.
+    division tells the shader how they are divided, else every house has its own: 0 fixed lights above wide sashes, 1 above and below narrow ones, 2 wide sashes alone, 3 fixed lights above narrow ones; 4 to 7 are the same with green glass, 8 to 11 without curtains before a room that is lit by day.
     """
     first = int(abs(a[0]) * 7 + abs(a[1]) * 13) % 80  # walls beside each other shall not have the same curtains
     if division is None:
@@ -426,7 +445,7 @@ def lattice(a, b, bay: float, below: Polygon | None = None) -> np.ndarray:
 
 def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wall=WHITE, surface: str = "plaster", glass=FRAME_DARK, bay: float = 3.6, pier: float = 0.6,
            sill: float = 0.95, head: float = 0.45, depth: float = 0.35, corner: float = 0.7, parapet: float = 1.0, panes: int = 1, down: int = 0, ground: str = "", pier_colour=None, blank: bool = False, band=None, band_out: float = 0.0, note: bool = True,
-           split: int = 1, mullion: float = 0.2, ledge: float = 0.06, fins: float = 0.0, fin_wide: float = 0.3, hood: float = 0.0, stripes=(), units: float = 0.0, pipes: bool = True, axes=None, lintel=None, division: int | None = None) -> None:
+           split: int = 1, mullion: float = 0.2, ledge: float = 0.06, fins: float = 0.0, fin_wide: float = 0.3, hood: float = 0.0, stripes=(), units: float = 0.0, pipes: bool = True, axes=None, lintel=None, division: int | None = None, buried: bool = False) -> None:
     """One side of a building: glass set back behind real piers and spandrels, so that light and shade fall on it.
 
     base is the floor of the first storey, foot the depth to which the wall reaches. down adds storeys below base for a slope.
@@ -492,11 +511,17 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
                 face(s0, s1, z - head, z - head + lintel[0], depth - 0.015, lintel[1], lintel[2])
         head -= lintel[0]  # from here on it is the wall above the opening
     band = band or wall
+    tint = pier_colour or wall
+    # A continuous pier runs behind each band. A small lip keeps the two faces apart.
+    if band_out == 0 and tint == band:
+        band_out = 0.015
 
     def spandrel(z0, z1, colour):
         out = -band_out
         face(0, length, z0, z1, out, surface, colour)
         for z, up in ((z1, True), (z0, False)):
+            if buried and not up and z == foot:
+                continue  # underside of the foundation
             p, q = (*(a - n * out), z), (*(b - n * out), z)
             r, s = (*(a + u * last_s - n * depth), z), (*(a + u * first_s - n * depth), z)
             m.quad(p, q, r, s, surface, colour) if up else m.quad(s, r, q, p, surface, colour)
@@ -514,17 +539,11 @@ def facade(m: Mesh, a, b, base: float, foot: float, storeys: int, sh: float, wal
     walls = np.r_[0.0, bays.ravel(), length].reshape(-1, 2)
     piers = [walls[0], walls[-1], *walls[1:-1]]
     start = low + (sh if ground == "open" and not down else 0)
-    tint = pier_colour or wall
     apart = -0.03 if band_out == 0.0 and tint != band else 0.0  # two colours never lie in one plane
     for k, (s0, s1) in enumerate(piers + ribs):
         rib = k >= len(piers)
         z0, z1 = foot if k < 2 else start, top  # the mullions run on behind the spandrels
-        if rib or tint != band or band_out:
-            face(s0, s1, z0, z1, 0.06 if rib else apart, surface, tint)
-        else:  # in one plane with the spandrels
-            for i in range(storeys + down):
-                if k < 2 or start < levels[i + 1]:
-                    face(s0, s1, levels[i] + sill_at(i), levels[i + 1] - head, 0, surface, tint)
+        face(s0, s1, z0, z1, 0.06 if rib else apart, surface, tint)
         for s, turn in ((s0, True), (s1, False)):
             if 0.01 < s < length - 0.01:
                 p, q = a + u * s, a + u * s - n * depth
@@ -611,6 +630,12 @@ def conditioner() -> Mesh:
     return m
 
 
+def _yard_floor(m: Campus, shape: Polygon) -> float | None:
+    """A cut fills the entire outer ring, including its yard. Small houses inside share that floor."""
+    return min((v.base for h in m.houses for v in h.volumes for ring in v.shape.interiors
+                if Polygon(ring).covers(shape)), default=None)
+
+
 def level(m: Campus, shape: Polygon) -> float:
     """Height of the ground floor of a house: the middle height of the terrain around it.
 
@@ -619,6 +644,8 @@ def level(m: Campus, shape: Polygon) -> float:
     ground has been cut end in a flat top just below its floor.
     """
     base = settled(m, shape)
+    if base is None:
+        base = _yard_floor(m, shape)
     if base is None:
         ground = m.at(*np.asarray(shape.exterior.segmentize(4.0).coords)[:, :2].T)
         top = float(np.percentile(ground, 97))
@@ -652,15 +679,44 @@ def cuts(m: Campus, features: list[dict]) -> list[dict]:
         low = min(v.base for v in house.volumes)
         bare = [(v.shape, v.base) for v in house.volumes if v.base < low + 1.0 and not any(shape.buffer(0.5).contains(v.shape) for shape, _ in house.grounds)]  # what the builder set down without asking for the ground
         for shape, base in (*house.grounds, *bare):
-            ring = Polygon(shape.exterior).buffer(2.6, join_style="mitre").simplify(0.5)
+            ring = Polygon(shape.exterior).buffer(BESIDE, join_style="mitre").simplify(0.5)
             rise = max(0.0, float(m.at(*np.asarray(ring.exterior.coords)[:, :2].T).max()) - base)
-            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut"})
+            result.append({"ring": m.scene(np.asarray(ring.exterior.coords)[:, :2]).tolist(), "height": base - CUT, "fade": float(np.clip(1.5 * rise, 2.0, 9.0)), "only": "cut",
+                           "wall": [m.scene(np.asarray(Polygon(shape.exterior).buffer(CLOSE).exterior.coords)[:, :2]).tolist()]})
         for door in house.doors:
             base = min((b for _, b in house.grounds), key=lambda b: abs(b - door.z), default=door.z)
             out, side = outward(door.heading), rightward(door.heading) * (door.width / 2 + 1.2)
             ring = [door.place - side - out, door.place + side - out, door.place + side + out * 6.5, door.place - side + out * 6.5]
             result.append({"ring": m.scene(np.array(ring)).tolist(), "height": min(door.z, base) - CUT, "fade": 4.0, "only": "cut"})
+            if door.main and not door.roof:
+                result[-1]["entry"] = house.key
     return result
+
+
+def lift(m: Campus, features: list[dict], fixed=()) -> bool:
+    """A house on a slope is entered where its floor meets the ground: when earth stands higher than the floor before the main door, the floor goes up to it,
+    by half a storey at most, and the other side gets a higher base. Changes what cuts() has written into the map; the houses have to be built again then.
+    fixed are names of houses whose surroundings are shaped by their builders."""
+    settled_, moved = [f for f in features if BASE in f["tags"]], False
+    if not settled_:
+        return False
+    outlines = STRtree([m.shape(f) for f in settled_])
+    for house in m.houses:
+        door = next((d for d in house.doors if d.main and not d.roof), None)
+        levels = [b for _, b in house.grounds]
+        if house.name in fixed or door is None or not levels or max(levels) - min(levels) > 0.1 or abs(door.z - levels[0]) > 0.4 or min(v.base for v in house.volumes) < levels[0] - 0.1:
+            continue
+        ahead = np.array([door.place + outward(door.heading) * t for t in (2.5, 3.5, 4.5, 5.5)])
+        more = float(np.clip(np.median(m.at(*ahead.T)) + 0.1 - levels[0], 0.0, 1.6))
+        if more < 0.35 or any(_yard_floor(m, shape) is not None for shape, _ in house.grounds):
+            continue
+        for shape, _ in house.grounds:
+            for i in outlines.query(shape, predicate="intersects"):
+                own = outlines.geometries[i]
+                if own.intersection(shape).area > 0.7 * max(own.area, shape.area) and LIFTED not in settled_[i]["tags"]:
+                    settled_[i]["tags"] |= {BASE: round(settled_[i]["tags"][BASE] + more, 3), LIFTED: round(more, 2)}
+                    moved = True
+    return moved
 
 
 def rooms(m: Campus, shape: Polygon, base: float, storeys: int, sh: float) -> None:
@@ -680,7 +736,8 @@ def way_in(m: Campus, house: House) -> None:
     low = min(v.base for v in house.volumes)
     volume = max((v for v in house.volumes if v.base < low + 1.0), key=lambda v: v.shape.area)
     broad = whole(volume.shape.buffer(-1.0, join_style="mitre").buffer(1.0, join_style="mitre").intersection(volume.shape))  # nobody can stand in a narrow strip at its side
-    ring, best = corners(broad[0] if broad else volume.shape), None
+    # A chord that cuts across a shallow corner can lose the only free wall of a small annex.
+    ring, best = corners(broad[0] if broad else volume.shape, 0.08), None
     old = m.chosen.get(house.key)
     if old is not None and volume.shape.exterior.distance(Point(old)) > 0.4:
         old = None  # the outline has changed since
@@ -692,15 +749,23 @@ def way_in(m: Campus, house: House) -> None:
         out = outward(compass(a, b))
         ahead = p + out * 3.0
         score = min(long, 30.0) - 6.0 * abs(m.at(*ahead) - volume.base)
-        lane = LineString([p + out * 1.0, p + out * 3.2]).buffer(0.8)
+        lane = LineString([p + out * 1.0, p + out * (1.7 + LANE)]).buffer(0.8)
         near = [m.built.geometries[i] for i in m.built.query(lane, predicate="intersects")] if m.built is not None else []
+        # Once the court has been paved, fit the stairs to the gap in entrance().
+        # Its own continuation can already be visible at the end of this lane.
+        if old is None:
+            near += [q for q in m.flights if q.intersects(lane)]
         near += [v.shape for other in m.houses if other is not house for v in other.volumes if v.base < volume.base + 2.5 and v.shape.intersects(lane)]
         shut = any(v.shape.contains(Point(ahead)) for v in house.volumes if v.base < volume.base + 2.2) or any(q.intersection(volume.shape).area < 0.8 * min(q.area, volume.shape.area) for q in near)
+        enclosed = any(yard.contains(Point(ahead)) for yard in m.yards())
+        if _room_before(m, p, out, 1.9) < 1.2 + TREAD * _steps(m, p, out, 1.2, volume.base, 1.9) + LANE:
+            score -= 12.0  # its steps would have to turn to the side
         if m.ways is not None:
             score -= 0.6 * min(40.0, m.ways.query_nearest(Point(ahead), return_distance=True, all_matches=False)[1][0])
         if old is not None:
             score = -float(np.hypot(*(p - old)))
-        score -= 1000.0 * shut  # it would open into a wall
+        # A yard may be the only way in through a neighbouring house. Prefer its open side to a wall.
+        score -= 1000.0 * shut + 250.0 * enclosed
         if best is None or score > best[0]:
             best = score, p, long
     if best is not None:
@@ -746,7 +811,8 @@ def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float 
     base = level(m, shape) if base is None else base
     if m.open is not None and inside:
         m.open.volumes.append(Volume(shape, base, storeys, sh))
-    if foot is None:
+    buried = foot is None
+    if buried:
         down = max(0, int((base - float(ground.min())) / sh + 0.25)) if down is None else down
         foot = min(float(ground.min()) - 1.0, base - down * sh)
     down = down or 0
@@ -761,7 +827,7 @@ def block(m: Campus, shape: Polygon, storeys: int, sh: float = 3.6, base: float 
             look = {"axes": lattice(a, b, {**style, **own}.get("bay", 3.6), below) if below is not None else None, **style, "blank": any(_meant(a, b, h) for h in blank), **own}
             if over is not None:
                 look["parapet"] = 0.0
-            facade(m, a, b, base, foot, storeys, sh, down=down, **look)
+            facade(m, a, b, base, foot, storeys, sh, down=down, buried=buried, **look)
     lid(m, shape, top, cover, roof)
     if m.open is not None and inside and style.get("parapet", 1.0) > 0.15:
         m.open.roofs.append((shape, top, style.get("surface", "plaster"), style.get("wall", WHITE)))
@@ -828,7 +894,19 @@ def entrance(m: Campus, shape: Polygon, x: float, y: float, base: float, sh: flo
     first = m.open is not None and not m.open.doors
     leaf = min(high - 0.4, 2.7)
     door(m, *(p + out * 0.02), heading, width, z, leaf, frame)
-    long = stairs(m, *p, heading, width + wing, z + 0.02, "concrete", step, landing=reach)
+    room = _room_before(m, p, out, width + wing) - LANE
+    if first and m.open.key in m.kerbs:
+        room = min(room, m.kerbs[m.open.key])
+    fall = lambda landing: landing + TREAD * _steps(m, p, out, landing, z + 0.02, width + wing)
+    if fall(reach) > room:  # the next house stands so near that the steps would end at its wall
+        reach = max(1.2, min(reach, room - TREAD * _steps(m, p, out, 1.2, z + 0.02, width + wing)))
+        deep = min(deep, reach)
+    if fall(reach) > room + 0.3:
+        reach, posts_ = float(np.clip(room, 1.2, 1.8)), False  # posts would stand in the way
+        deep = min(deep, reach)
+        long = _side_stairs(m, p, heading, width + wing, z + 0.02, reach, step)
+    else:
+        long = stairs(m, *p, heading, width + wing, z + 0.02, "concrete", step, landing=reach)
     if m.far:
         slab(m, rect(*(p + out * deep / 2), width + wing, deep, heading + 180), z + high, z + high + fascia, surface, colour)
         return p, heading, z
@@ -960,25 +1038,75 @@ def solar(m: Mesh, x: float, y: float, w: float, d: float, heading: float, z: fl
             m.quad((*(p + u * left), z + 0.35), (*(p + u * right), z + 0.35), (*(q + u * right), z + 0.35 + 0.16 * deep), (*(q + u * left), z + 0.35 + 0.16 * deep), "glass", SOLAR, solid=False)
 
 
-def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = 0.34, landing: float = 1.4, cheeks: bool | tuple = True) -> float:
+LANE, TREAD = 1.5, 0.34  # metres that stay free between the foot of outdoor steps and the next house, and of one step
+
+
+def _room_before(m: Campus, p, out, width: float, far: float = 14.0) -> float:
+    """Metres before a wall until the next house, another wing of this one, or the steps before another door."""
+    if m.built is None:
+        return far
+    lane = LineString([p + out * 0.6, p + out * far]).buffer(width / 2 - 0.1, cap_style="flat")
+    parts = [m.built.geometries[i].intersection(lane) for i in m.built.query(lane, predicate="intersects")] + [q.intersection(lane) for q in m.flights if q.intersects(lane)]
+    starts = [float(((get_coordinates(q) - p) @ out).min()) for q in parts if q.area > 0.05]
+    return min((s for s in starts if s > 0.7), default=far)  # what begins at the door is a porch that the map shows
+
+
+def _steps(m: Campus, p, out, landing: float, top: float, width: float, tread: float = TREAD) -> int:
+    """How many steps lead down to the ground from a landing before a wall, on its lower side where the ground falls along the wall."""
+    count, feet = 0, p + np.array([out[1], -out[0]]) * width * np.array([[-0.45], [0.0], [0.45]])
+    while count < 60 and top - 0.16 * count > float(np.min(m.at(*(feet + out * (landing + tread * count)).T))) + 0.05:
+        count += 1
+    return count
+
+
+def _side_stairs(m: Campus, p, heading: float, width: float, top: float, deep: float, colour) -> float:
+    """A landing before a door, and steps that lead down from it along the wall, where the next house stands too near. Returns how far the landing reaches."""
+    out, side = outward(heading), rightward(heading)
+    way = lambda s: p + out * (deep / 2 + 0.05) + side * s * width / 2
+    free = {s: _room_before(m, way(s), side * s, deep) for s in (-1, 1)}
+    fall = {s: TREAD * _steps(m, way(s), side * s, 0.05, top, deep) for s in (-1, 1)}
+    s = min((-1, 1), key=lambda s: (free[s] - LANE < fall[s], fall[s]))
+    low = min(m.at(*(p + out * deep + side * t * width / 2)) for t in (-1, 1)) - 0.6
+    slab(m, rect(*(p + out * deep / 2), width, deep, heading + 180), low, top, "concrete", colour)
+    line = np.array([p - side * s * (width / 2 + 0.15), p - side * s * (width / 2 + 0.15) + out * (deep + 0.15), p + side * s * width / 2 + out * (deep + 0.15)])
+    wall_along(m, line, low, np.full(3, top + (0.95 if fall[s] > 2.5 * TREAD else 0.25)), 0.3, "concrete", colour)
+    stairs(m, *way(s), heading - 90 * s, deep - 0.1, top, "concrete", colour, landing=0.05)
+    m.flights.append(Polygon(rect(*(p + out * (deep / 2 + 0.15)), width + 0.6, deep + 0.3, heading + 180)))
+    return deep
+
+
+def ramp(m: Mesh, begin, end, low: float, high: float, sunk: float, width: float) -> None:
+    """What carries the feet from the edge of a floor down over steps. It goes on for one step more, into the ground."""
+    wall_along(m, np.array([begin, end]), low, np.array([high - 0.01, sunk - 0.01]), width - 0.02, "ramp", CONCRETE)
+
+
+def stairs(m: Campus, x: float, y: float, heading: float, width: float, top: float, surface: str = "concrete", colour=CONCRETE, tread: float = TREAD, landing: float = 1.4, cheeks: bool | tuple = True) -> float:
     """Steps down from the front of a door at (x, y), facing heading as a compass direction, until they reach the ground. Returns their length. cheeks are the walls beside them, with a surface and colour of their own if two words name them.
 
-    The player glides over slopes but hangs on edges, so a ramp hidden inside the steps carries the feet.
+    The player glides over slopes but hangs on edges, so an unseen ramp over the edges of the steps carries the feet.
     """
     c, out, side = np.array([x, y], float), outward(heading), rightward(heading)
+    count = _steps(m, c, out, landing, top, width, tread)
+    deep = landing + tread * count
+    m.flights.append(Polygon(rect(*(c + out * (deep / 2 + 0.05)), width + 0.6, deep, heading + 180)))
     if m.far:
         return landing
-    count = 0
-    while count < 60 and top - 0.16 * count > m.at(*(c + out * (landing + tread * count))) + 0.08:
-        count += 1
-    deep = landing + tread * count
     line = np.array([c, c + out * landing, c + out * (deep + 0.02)])
     low = min(top - 0.16 * count, m.at(*line[-1])) - 0.6
     slab(m, rect(*(c + out * landing / 2), width, landing, heading + 180), low, top, surface, colour)
     if count:
         for k in range(count):
-            slab(m, rect(*(c + out * (landing + tread * (k + 0.5))), width, tread, heading + 180), low, top - 0.16 * (k + 1), surface, colour, solid=False)
-        wall_along(m, line[1:], low, np.array([top - 0.01, top - 0.16 * count - 0.17]), width - 0.02, surface, colour)
+            z = top - 0.16 * (k + 1)
+            if cheeks:  # the side walls and the next tread cover all but the top and the riser
+                a = c + out * (landing + tread * k)
+                left, right = a + side * width / 2, a - side * width / 2
+                p, q = left + out * tread, right + out * tread
+                m.quad((*left, z), (*right, z), (*q, z), (*p, z), surface, colour, solid=False)
+                bottom = low if k + 1 == count else z - 0.16
+                m.quad((*q, bottom), (*p, bottom), (*p, z), (*q, z), surface, colour, solid=False)
+            else:
+                slab(m, rect(*(c + out * (landing + tread * (k + 0.5))), width, tread, heading + 180), low, z, surface, colour, solid=False)
+        ramp(m, line[1], c + out * (deep + tread), low, top, top - 0.16 * (count + 1), width)
     if cheeks:
         for s in (-1, 1):
             wall_along(m, line + side * s * (width / 2 + 0.15), low, np.array([top + 0.25, top + 0.25, top - 0.16 * count + 0.25]), 0.3, *(cheeks if isinstance(cheeks, tuple) else (surface, colour)))

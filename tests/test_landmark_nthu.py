@@ -70,6 +70,13 @@ def test_other_houses_get_a_model_and_storeys_and_keep_what_the_map_knows(small)
     assert "building:levels" not in small[2]["tags"]  # belongs to another school
 
 
+def test_a_part_that_touches_a_modelled_house_belongs_to_it(small):
+    small += [item("building:part", "yes", rect(-364, 110, 20, 20), height="80"), item("building:part", "yes", rect(-340, 110, 20, 20), height="80")]
+    nthu.amend(small)
+    touching, apart = [f for f in small if f["kind"] == "building:part"]
+    assert nthu.replaces(touching) and not nthu.replaces(apart)  # else it is drawn as a tower beside the house
+
+
 def test_amend_twice_changes_nothing(small):
     nthu.amend(small)
     again = copy.deepcopy(small)
@@ -130,6 +137,102 @@ def test_a_door_can_be_reached_on_foot(ground, heading):
     assert heights[-1] == pytest.approx(z, abs=0.1)
 
 
+@pytest.mark.parametrize("gap", [12.0, 7.0, 5.0, 3.0])
+def test_steps_before_a_door_leave_a_way_to_the_next_house(gap):
+    """The door lies twelve steps above the ground and looks at the wall of a neighbour."""
+    house, other = Polygon(rect(-20, 0, 40, 30)), Polygon(rect(-20, -gap - 20, 40, 20))
+    m = K.Campus(FRAME, level)
+    m.learn_ways([item("building", "yes", s.exterior.coords) for s in (house, other)])
+    for name, shape in (("甲館", house), ("乙館", other)):
+        with m.house(name, shape):
+            K.block(m, shape, 2, base=GROUND + 1.9)
+            if shape is house:
+                p, way, z = K.entrance(m, shape, 0.0, 0.0, GROUND + 1.9)
+    walk = Walk(level, m)
+    free = [y for y in np.arange(-gap + 0.05, 0.0, 0.05) if walk.floor(p[0], y, GROUND + 3) < GROUND + 0.1]
+    assert len(free) * 0.05 > min(1.4, gap - 1.9)
+    lane = -gap + 0.7
+    routes = [[(16, lane), (0, lane), (0, -0.6)]] + [[(16 * s, lane), (13 * s, lane), (13 * s, -0.7), (0, -0.7)] for s in (-1, 1)]
+    reached = []
+    for route in routes:
+        heights, walls = walk.along(m.scene(route))
+        reached.append(walls == [] and np.abs(np.diff(heights)).max() < STEP and heights[-1] == pytest.approx(z, abs=0.1))
+    assert reached[0] == (gap > 6.0) and any(reached)
+
+
+def test_no_door_opens_into_a_closed_yard_or_onto_the_steps_of_another_house():
+    """The road is nearest behind the yard, and the ground is highest there."""
+    low, around = Polygon(rect(0, 0, 30, 10)), Polygon([(-8, 0), (0, 0), (0, 30), (30, 30), (30, 0), (38, 0), (38, 38), (-8, 38), (-8, 0)])
+    ways = item("highway", "service", [(-60, 44), (90, 44)], "line")
+
+    def door_of(ground, *others):
+        m = K.Campus(FRAME, ground)
+        m.learn_ways([ways, *(item("building", "yes", s.exterior.coords) for s in (low, *others))])
+        with m.house("館", low):
+            K.block(m, low, 2, base=GROUND)
+        return m, m.houses[0].doors[0].place
+
+    assert door_of(level)[1][1] == pytest.approx(10, abs=0.2)
+    m, place = door_of(level, around)
+    assert place[1] == pytest.approx(0, abs=0.2)
+    second = Polygon(rect(0, -14, 30, 10))  # its long side looks at the door of the first
+    with m.house("館二", second):
+        K.block(m, second, 2, base=GROUND)
+    assert m.houses[1].doors[0].place[1] == pytest.approx(-14, abs=0.2)
+
+
+def test_a_flight_beyond_the_porch_does_not_move_the_door_off_its_paving():
+    shape = Polygon(rect(-10, 0, 20, 12))
+    ways = [item("highway", "service", [(-30, -10), (30, -10)], "line")]
+
+    def build():
+        m = K.Campus(FRAME, level)
+        m.learn_ways(ways)
+        with m.house("倉庫", shape):
+            K.block(m, shape, 1, base=GROUND + K.CUT)
+        return m
+
+    first = build()
+    K.cuts(first, ways)
+    ways.append(item("highway", "steps", first.scene([[0, -3.5], [0, -7]]), "line", width="2.4", **{K.COURT: "nthu 倉庫"}))
+    final = build()
+    door = final.houses[0].doors[0]
+    assert door.place == pytest.approx(first.houses[0].doors[0].place)
+    assert door.heading == pytest.approx(180)
+    assert len(final.flights) >= 2
+
+
+def test_an_annex_in_a_courtyard_opens_toward_the_free_side_at_yard_level():
+    yard = rect(-17, 0, 34, 24)
+    hall = Polygon(rect(-24, -6, 48, 38), [yard])
+    hut = Polygon(rect(-7, 3, 14, 5))
+    m = K.Campus(FRAME, lambda x, y: level(x, y) + 3.5)
+    m.learn_ways([item("building", "yes", hall.exterior.coords) | {"holes": [yard]},
+                  item("building", "yes", hut.exterior.coords),
+                  item("highway", "service", [(-35, -9), (35, -9)], "line")])
+    with m.house("館", hall):
+        K.block(m, hall, 2, base=GROUND)
+        K.door(m, 0, -6, 180, 2, GROUND)
+    with m.house("小屋", hut):
+        K.block(m, hut, 1)
+    door = m.houses[-1].doors[0]
+    assert door.z == GROUND and door.place[1] > 8
+    features = []
+    K.cuts(m, features)
+    assert not K.lift(m, features)
+
+
+def test_a_shallow_corner_does_not_hide_the_free_side_of_a_small_annex():
+    hut = Polygon([(0, 0), (7, 0), (7, 3), (2, 3), (0, 2.7)])
+    wall = Polygon(rect(-4, -5, 16, 5))
+    m = K.Campus(FRAME, level)
+    m.learn_ways([item("building", "yes", q.exterior.coords) for q in (hut, wall)])
+    with m.house("小屋", hut):
+        K.block(m, hut, 1, base=GROUND + K.CUT, simplify=0.0)
+    door = m.houses[0].doors[0]
+    assert door.place[1] > 3 and 2 < door.place[0] < 7
+
+
 def test_a_house_keeps_its_floor_when_the_ground_of_its_neighbour_is_cut():
     def raise_both(m, features):
         m.learn_ways(features)
@@ -149,6 +252,129 @@ def test_a_house_keeps_its_floor_when_the_ground_of_its_neighbour_is_cut():
     for floor, y in zip(floors, (-22, 4)):
         spots = again.scene(np.stack(np.meshgrid(np.arange(-5, 6), np.arange(y - 3, y + 4)), -1).reshape(-1, 2))
         assert after(*spots.T).max() < floor
+
+
+def test_a_road_above_a_deep_house_does_not_break_away():
+    """The floor lies 5 m below the road, 3 m of ground between the two: the road moves aside, its whole width keeps its height, and no earth gets into the rooms."""
+    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 4) / 8, 0, 1) + 0.0 * np.asarray(x, float)
+    features = [item("highway", "service", [(-60, 25), (-30, 25), (100, 25)], "line"), item("highway", "footway", [(-30, 25), (-30, -30)], "line"), item("highway", "footway", [(-60, 21.6), (100, 21.6)], "line")]
+    grid, m, shape = Grid(256, 2.0), K.Campus(FRAME, bank, far=True), Polygon(rect(0, 0, 40, 20))
+    shift = m.scene(np.zeros((1, 2)))[0]
+    for f in features:
+        f["points"] = (np.asarray(f["points"], float) + shift).tolist()
+    with m.house("館", shape):
+        base, _ = K.block(m, shape, 3, base=GROUND)
+    cuts = K.cuts(m, features)
+    courts.aside(m, features, cuts)
+    road, path, foot = (np.asarray(f["points"]) - shift for f in features[:3])
+    assert road[0, 1] == road[-1, 1] == 25 and road[(road[:, 0] > 0) & (road[:, 0] < 40), 1].min() > 26 and np.hypot(*np.diff(road, axis=0).T).max() < 60
+    assert np.array_equal(path, [[-30, 25], [-30, -30]]) and np.all(foot[:, 1] == 21.6), "what leads past and what lies at the foot of the wall stays"
+    x, y = np.meshgrid(grid.x(), grid.y())
+    near = terrain.level_sites(np.asarray(bank(x - shift[0], y - shift[1]), np.float32), grid, courts.beside(features, cuts))
+    along = np.arange(2, 38, 0.5)
+    edges = np.array([terrain.sample(near, grid, along + shift[0], np.interp(along, *road.T) + side + shift[1]) for side in (-2.2, 0, 2.2)])
+    assert edges.min() > GROUND + 4.9
+    rooms = np.stack(np.meshgrid(np.arange(0.2, 40, 0.8), np.arange(0.2, 20, 0.8)), -1).reshape(-1, 2) + shift
+    assert terrain.sample(near, grid, *rooms.T).max() < base
+    courts.aside(m, features, cuts)
+    assert np.array_equal(np.asarray(features[0]["points"]) - shift, road), "refresh() comes by here again"
+
+
+def test_the_road_across_a_short_court_limits_the_porch_and_its_steps():
+    shape = Polygon(rect(-8, 0, 16, 10))
+    features = [item("highway", "service", [(-30, 15), (30, 15)], "line", width="4")]
+
+    def build():
+        m = K.Campus(FRAME, level, far=True)
+        m.learn_ways(features)
+        with m.house("館", shape):
+            K.block(m, shape, 2, base=GROUND + K.CUT)
+            K.entrance(m, shape, 0, 10, GROUND + K.CUT, width=3, deep=1.8)
+        return m
+
+    plain = build()
+    cuts = K.cuts(plain, features)
+    courts.lay(plain, features, "nthu")
+    final = build()
+    assert 2.7 < final.kerbs[final.houses[0].key] < 3.0
+    assert max(f.bounds[3] for f in final.flights) <= 13.0
+    assert all("wall" in site for site in courts.beside(features, cuts) if "entry" in site)
+    assert courts.unpaved(final, features) == []
+
+
+def test_a_bicycle_stand_beside_a_deep_house_keeps_a_level_surface():
+    grid = Grid(128, 2.0)
+    m = K.Campus(FRAME, lambda x, y: level(x, y) + 4, far=True)
+    house = Polygon(rect(-20, 0, 40, 15))
+    with m.house("舍", house):
+        K.block(m, house, 2, base=GROUND + K.CUT)
+    stand = item("amenity", "bicycle_parking", rect(-18, -7, 36, 5))
+    road = item("highway", "service", [(-40, -14), (40, -14)], "line", width="4")
+    features = [stand, road]
+    cuts = K.cuts(m, features)
+    shelves = courts.aside(m, features, cuts)
+    assert len(shelves) == 1
+    near = terrain.level_sites(np.full((grid.size, grid.size), GROUND + 4, np.float32), grid, cuts + shelves)
+    x, y = np.meshgrid(np.arange(-18, 18, 0.5), np.arange(-7, -2, 0.5))
+    assert np.allclose(terrain.sample(near, grid, x, y), GROUND, atol=0.05)
+    assert terrain.sample(near, grid, 0, -14) == pytest.approx(GROUND + 4)
+
+
+def test_stair_treads_face_up_and_the_risers_face_out():
+    m = K.Campus(FRAME, level)
+    K.stairs(m, 0, 0, 0, 2, GROUND + 0.6)
+    normals = np.concatenate([n for (surface, _, solid), parts in m.groups.items()
+                              if surface == "concrete" and not solid for _, n, _ in parts])
+    assert np.any(normals[:, 2] > 0.99) and np.any(normals[:, 1] > 0.99)
+    assert np.all(normals[:, 2] > -0.01)
+
+
+def test_a_door_below_a_slope_is_reached_by_a_level_square_and_steps():
+    """The land climbs 5 m from the house to the road before its main door. The floor goes up as far as it may, paving lies nearly level, and steps climb the rest."""
+    bank = lambda x, y: GROUND + 5 * np.clip((np.asarray(y, float) - 14) / 16, 0, 1) + 0.0 * np.asarray(x, float)
+    grid, shape = Grid(256, 2.0), Polygon(rect(0, 0, 40, 20))
+    shift = K.Campus(FRAME, bank, far=True).scene(np.zeros((1, 2)))[0]
+    land = lambda x, y: bank(np.asarray(x) - shift[0], np.asarray(y) - shift[1])
+    features = [item("highway", "residential", (np.array([(-60, 40), (100, 40)]) + shift).tolist(), "line"), item("highway", "footway", (np.array([(20, 21), (20, 40)]) + shift).tolist(), "line")]
+
+    def raise_house():
+        m = K.Campus(FRAME, land, far=True)
+        m.learn_ways(features)
+        with m.house("館", shape):
+            base = K.level(m, shape)
+            K.block(m, shape, 3, base=base)
+            K.entrance(m, shape, 20, 20, base)
+        return m, base
+
+    m, first = raise_house()
+    K.cuts(m, features)
+    assert K.lift(m, features)
+    m, floor = raise_house()
+    assert first + 0.35 < floor <= first + 1.61
+    assert not K.lift(m, features), "a floor goes up once"
+    cuts = K.cuts(m, features)
+    courts.lay(m, features, "nthu")
+    courts.lay(m, features, "nthu")
+    x, y = np.meshgrid(grid.x(), grid.y())
+    near = terrain.level_sites(np.asarray(land(x, y), np.float32), grid, courts.sites(features, "nthu") + courts.beside(features, cuts) + courts.ramps(features, "nthu"))
+    after = lambda x, y: terrain.sample(near, grid, np.asarray(x, float), np.asarray(y, float))
+    squares = [f for f in features if f["type"] == "pedestrian"]
+    flights = [f for f in features if f["type"] == "steps"]
+    assert len(squares) == 1 and flights
+    planned = K.Campus(FRAME, land)
+    planned.learn_ways(features)
+    assert len(planned.flights) == len(flights)
+    assert all(area.covers(Point(planned.points(f).mean(axis=0))) for area, f in zip(planned.flights, flights))
+    inner = Polygon(np.asarray(squares[0]["points"])).buffer(-2.6)
+    spots = np.array([p for p in np.stack(np.meshgrid(np.arange(-20, 60), np.arange(24, 40)), -1).reshape(-1, 2) + shift if inner.contains(Point(p))])
+    assert np.hypot(*[(after(*(spots + d).T) - after(*(spots - d).T)) / 2 for d in np.eye(2)]).max() < 0.13
+    way = np.arange(20.5, 39.5, 0.25)
+    level = after(20 + shift[0], way + shift[1])
+    assert level[0] < floor and abs(level[-1] - GROUND - 5) < 0.1 and np.abs(np.diff(level) / 0.25).max() < 0.75
+    ends = np.array([f["points"][k] for f in flights for k in (0, -1)]) - shift
+    assert after(*(ends[np.argmax(ends[:, 1])] + shift)) == pytest.approx(land(*(ends[np.argmax(ends[:, 1])] + shift)), abs=0.35)
+    path = next(f for f in features if f["type"] == "footway" and K.COURT not in f["tags"]) if any(f["type"] == "footway" and K.COURT not in f["tags"] for f in features) else None
+    assert path is None or np.asarray(path["points"])[:, 1].min() - shift[1] > ends[:, 1].max(), "the mapped path gives way to the steps"
 
 
 def test_foundations_reach_below_a_slope():
@@ -197,10 +423,12 @@ def test_no_main_door_opens_onto_bare_earth():
 
 
 def test_every_main_door_of_the_real_campus_has_paving_before_it(real):
-    """The doors as build() finds them, on the ground and the map of the scene as it was built."""
+    """Test the current doors against their own paving, even when the saved scene has older entrances."""
     frame, ground, _ = real
     features = _features()
     for campus in (nthu, nycu):
+        campus.amend(features)
+        campus.site(frame, ground, features)
         m = K.Campus(frame, ground, far=True)
         campus._houses(m, features)
         assert courts.unpaved(m, features) == [], campus.__name__

@@ -98,9 +98,10 @@ def _lie(m: K.Campus, line: np.ndarray, deck: float, blur: float = 2.0) -> np.nd
 def _walk_railing(m: K.Campus, line: np.ndarray, z: np.ndarray, inward: float) -> None:
     """Cream posts, three wires and a brown handrail that leans over the way."""
     side = K.sideways(line)
-    K.tube(m, np.c_[line + side * inward * 0.12, z + 1.08], 0.045, "wood", HANDRAIL, sides=6, solid=True)
+    at = np.unique(np.r_[np.arange(0, len(line), 2), len(line) - 1])  # bars are straight from post to post
+    K.tube(m, np.c_[line + side * inward * 0.12, z + 1.08][at], 0.045, "wood", HANDRAIL, sides=6, solid=True)
     for h in (0.3, 0.55, 0.8):
-        K.tube(m, np.c_[line, z + h], 0.012, "painted_metal", K.STEEL, sides=3)
+        K.tube(m, np.c_[line, z + h][at], 0.012, "painted_metal", K.STEEL, sides=3)
     template = Mesh()
     template.box((0, 0, -0.25), (0.05, 0.12, 1.33), "painted_metal", CREAM_STEEL, solid=False)
     at = np.arange(0, len(line), 2)
@@ -332,7 +333,7 @@ def _shore_lamps(m: K.Campus, features: list[dict], lake: Polygon) -> None:
             m.stamp(K.bollard_lamp(), [(*p, m.at(*p) - 0.05) for p in spots])
 
 
-def pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
+def pond(m: K.Campus, shape: Polygon, water: float, name, features=()) -> None:
     K.lid(m, shape.buffer(1.2), water, "water", K.WATER, solid=False)
     if name in LOTUS:
         _lotus(m, shape, water)
@@ -341,6 +342,9 @@ def pond(m: K.Campus, shape: Polygon, water: float, name) -> None:
     edge = K.along(np.asarray(shape.buffer(0.6).exterior.coords), 1.6)
     turn = np.random.default_rng(len(edge))
     spots, headings = np.c_[edge + turn.uniform(-0.25, 0.25, edge.shape), np.full(len(edge), water)], turn.uniform(0, 360, len(edge))
+    roads = Roads(features)  # over the bridges between two ponds
+    free = np.array([not roads.cover(m.scene(p[:2])) for p in spots])
+    spots, headings = spots[free], headings[free]
     for k in range(5):
         m.stamp(_boulder(k), spots[k::5], headings[k::5], 0.75 + 0.13 * k)
 
@@ -374,26 +378,27 @@ def _leaf(seed: int, kind: str, dress: str = "lotus") -> Mesh:
     a = np.linspace(slit, 2 * np.pi - slit, n) if slit else np.arange(n) * 2 * np.pi / n
     p, q = turn.uniform(0, 6.3, 2)
     wave = lambda r: r * (0.030 * np.sin(3 * a + p) + 0.022 * np.sin(5 * a + q))
-    rise = {"pad": (0.0, 0.004, 0.022), "up": (0.0, 0.05, 0.085), "old": (0.0, -0.03, -0.17)}[kind]
-    rows = [(0.55, rise[1], 0.4), (1.0, rise[2], 1.0)]
-    v = np.concatenate([[[0.0, 0.0, 0.0]], *[np.c_[r * (1 + 0.04 * np.sin(4 * a + q)) * np.cos(a), r * np.sin(a), z + wave(w) * (0.35 if kind == "pad" else 1.0)] for r, z, w in rows]])
+    # Keep the wavy outline and the slit. The inner ring was within millimetres of this fan.
+    rise = {"pad": 0.022, "up": 0.085, "old": -0.17}[kind]
+    rim = np.c_[(1 + 0.04 * np.sin(4 * a + q)) * np.cos(a), np.sin(a), rise + wave(1.0) * (0.35 if kind == "pad" else 1.0)]
+    v = np.vstack([np.zeros(3), rim])
     last = n - 1 if slit else n
     i, j = np.arange(last), (np.arange(last) + 1) % n
-    faces = np.concatenate([np.c_[np.zeros(last, int), 1 + i, 1 + j], np.c_[1 + i, 1 + n + i, 1 + n + j], np.c_[1 + i, 1 + n + j, 1 + j]])
+    faces = np.c_[np.zeros(last, int), 1 + i, 1 + j]
     fresh = [(0.050, 0.105, 0.045), (0.060, 0.125, 0.045), (0.042, 0.088, 0.040), (0.085, 0.120, 0.040)][seed % 4]
     colour = (0.10, 0.070, 0.035) if kind == "old" else fresh
     if kind != "pad":  # it leans on its stalk, so one sees some from below
         v = v + np.c_[np.zeros((len(v), 2)), v[:, 0] * turn.uniform(0.12, 0.38)]
-        under = np.concatenate([v[:1], v[1 + n:]]) - (0, 0, 0.006)
+        under = v - (0, 0, 0.006)
         m.add(under, np.c_[np.zeros(n, int), 1 + j, 1 + i], dress, tuple(1.5 * c for c in colour), solid=False, smooth=True)
     m.add(v, faces, dress, colour, solid=False, smooth=True)
     return m
 
 
 def _withered(seed: int) -> Mesh:
-    """What is left of the lotus in winter: some forty stalks, red-brown, most of them broken, with their tips in the water. About 2 m wide."""
+    """What is left of the lotus in winter: some thirty stalks, red-brown, most of them broken, with their tips in the water, and rags of leaves. About 2 m wide."""
     m, turn = Mesh(), np.random.default_rng(60 + seed)
-    n = 38
+    n = 30
     foot = turn.normal(0, 0.85, (n, 2))
     way, lean = turn.uniform(0, 2 * np.pi, n), turn.uniform(0.25, 1.05, n)
     out = np.c_[np.cos(way), np.sin(way)]
@@ -403,14 +408,19 @@ def _withered(seed: int) -> Mesh:
     tip = np.where(whole[:, None], bend * (1, 1, 1.25), np.c_[bend[:, :2] + (out * np.cos(turn.normal(0, 0.8, n))[:, None] + out[:, ::-1] * (-1, 1) * turn.normal(0, 0.6, n)[:, None]) * far[:, None], turn.uniform(-0.04, 0.10, n)])
     root = np.c_[foot, np.full(n, -0.10)]
     for i in range(n):
-        colour = ((0.115, 0.046, 0.030), (0.085, 0.036, 0.025), (0.160, 0.085, 0.052))[int(turn.choice(3, p=(0.5, 0.3, 0.2)))]
-        for a, b in ((root[i], bend[i]), (bend[i], tip[i])):  # seen from both sides, never from below: a narrow roof
+        colour = ((0.190, 0.072, 0.045), (0.140, 0.055, 0.036), (0.230, 0.125, 0.075))[int(turn.choice(3, p=(0.5, 0.3, 0.2)))]
+        for a, b in ((bend[i], root[i]), (bend[i], tip[i])):  # taper from the bend toward the water
             along = (b - a) / max(np.linalg.norm(b - a), 1e-6)
             side = np.cross(along, (0, 0, 1.0))
-            side *= 0.0065 / max(np.linalg.norm(side), 1e-6)
+            side *= 0.019 / max(np.linalg.norm(side), 1e-6)
             top = np.cross(side, along)
-            v = np.array([a - side, b - side, b + top, a + top, a + side, b + side])
-            m.add(v, [[0, 1, 2], [0, 2, 3], [3, 2, 5], [3, 5, 4]], "lotus_dry", colour, solid=False)
+            m.add([a - side, a + top, a + side, b], [[0, 1, 3], [1, 2, 3]], "lotus_dry", colour, solid=False)
+    for i in np.flatnonzero(turn.random(n) < 0.3):  # a crumpled leaf hangs from the bend
+        way, long, wide = turn.uniform(0, 2 * np.pi), turn.uniform(0.10, 0.22), turn.uniform(0.05, 0.10)
+        out, across = np.array([np.cos(way), np.sin(way), 0]), np.array([-np.sin(way), np.cos(way), 0])
+        v = bend[i] + np.array([-across * wide * 0.4, across * wide * 0.4, out * 0.05 + across * wide - (0, 0, long * 0.6), out * 0.05 - across * wide - (0, 0, long * 0.6), -out * 0.02 - (0, 0, long)])
+        for faces in ([[0, 1, 2], [0, 2, 3], [3, 2, 4]], [[2, 1, 0], [3, 2, 0], [4, 2, 3]]):
+            m.add(v, faces, "lotus_dry", (0.150, 0.080, 0.045), solid=False)
     return m
 
 
@@ -419,8 +429,11 @@ def _winter(m: K.Campus, shape: Polygon, water: float) -> None:
     turn = np.random.default_rng(8)
     x0, y0, x1, y1 = shape.bounds
     inside = lambda q: np.array([p for p in q if shape.contains(Point(p))])
-    crowds = inside(turn.uniform((x0, y0), (x1, y1), (60, 2)))[:22]
-    spots = inside(np.concatenate([c + turn.normal(0, turn.uniform(2.0, 4.5), (9, 2)) for c in crowds]))[:150]
+    gx, gy = np.meshgrid(np.arange(x0, x1, 1.9), np.arange(y0, y1, 1.9))
+    spots = np.c_[gx.ravel(), gy.ravel()] + turn.uniform(-0.8, 0.8, (gx.size, 2))
+    p = turn.uniform(0, 6.3, 3)
+    clear = np.sin(spots[:, 0] * 0.21 + p[0]) + np.sin(spots[:, 1] * 0.26 + p[1]) + np.sin((spots[:, 0] + spots[:, 1]) * 0.42 + p[2])
+    spots = inside(spots[clear + turn.normal(0, 0.5, len(spots)) < 0.75])  # here and there open water is left
     for k in range(5):
         mine = spots[k::5]
         m.stamp(_withered(k), np.c_[mine, np.full(len(mine), water)], turn.uniform(0, 360, len(mine)), 0.85 + 0.1 * k)
@@ -488,7 +501,7 @@ def _red_bridge(m: K.Campus, feature: dict, water: float) -> None:
 def build(m: K.Campus, features: list[dict]) -> None:
     small = {name: water for _, water, _, name in ponds(m, features)}
     for shape, _, _, name in ponds(m, features):
-        pond(m, shape, surface(m, shape), name)
+        pond(m, shape, surface(m, shape), name, features)
     red = _find(m, features, RED)
     if red and "昆明湖" in small:
         shape = next(s for s, _, _, n in ponds(m, features) if n == "昆明湖")

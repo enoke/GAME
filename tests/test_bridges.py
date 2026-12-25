@@ -83,3 +83,17 @@ def test_parallel_fast_tracks_share_one_level():
         assert abs(a - b) < 0.05
     left, right = decks[0][1][-1], decks[1][1][0]
     assert abs(left - right) < 0.1
+
+
+def test_the_way_comes_up_to_the_end_of_a_bridge():
+    """Where the ground lies a little below the end of a deck, it rises to it, but not where the bridge ends at a wall. A footbridge that ends on the road beside it ends at the height of that deck."""
+    dip = (10 - 0.3 * (np.hypot(X - 8, Y) < 5) - 3.0 * (np.abs(X) < 5)).astype(np.float32)
+    bridge, onward = way((-8, 0), (8, 0)), way((8, 0), (40, 0), bridge="no")
+    for features, rises in (([bridge], False), ([bridge, onward], True)):
+        decks = bridges.plan(features, lambda x, y: np.full(np.shape(x), 10.0), GRID.half)
+        done = bridges.clear(dip, GRID, decks)
+        assert (sample(done, GRID, np.array([8.5, 9.0]), np.zeros(2)).min() > 9.9) == rises and done.max() <= 10.001
+        assert np.array_equal(done[np.abs(X) > 18], dip[np.abs(X) > 18])
+    lean = lambda x, y: 10 + 0.05 * np.asarray(y, float)
+    (_, road), (_, foot) = bridges.plan([way((-20, 0), (20, 0), kind="service", lanes="2"), way((-20, 9), (20, 3), kind="footway")], lean, GRID.half)
+    assert abs(foot[-1] - road[-1]) < 0.02 and abs(foot[0] - lean(-20, 9)) < 0.05

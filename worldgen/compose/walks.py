@@ -30,11 +30,16 @@ from .terrain import sample
 # How walk.gdshader draws a sheet. The first ones are the layers of LAID in materials.py, the others are painted.
 SLABS, PAVERS, WAVES, PEBBLES, GRANITE, TURFSTONE, POURED, TAR, SETT = range(9)
 TILED = 9
+TILE_SIDE = 0.1875  # metres of a small tile on a square
 CARS, SCOOTERS, RUNNING, COURT, SOFT = range(10, 15)
 WIDTH = {"footway": 2.0, "path": 1.4, "pedestrian": 4.5, "cycleway": 2.4, "steps": 2.2, "living_street": 3.4, "track": 3.0}
-DOOR_FLOORS = ((PEBBLES, 0.32), (SLABS, 0.24), (PAVERS, 0.26), (GRANITE, 0.18))  # of a square before the houses of a school
+DOOR_FLOORS = ((PEBBLES, 0.26), (SLABS, 0.20), (PAVERS, 0.22), (GRANITE, 0.16), (TILED, 0.16))  # of a square before the houses of a school
 TOWN_FLOORS = ((SLABS, 0.28), (PAVERS, 0.26), (WAVES, 0.12), (POURED, 0.16), (PEBBLES, 0.12), (GRANITE, 0.06))
-PARK_FLOORS = ((TILED, 0.62), (PAVERS, 0.22), (PEBBLES, 0.16))  # of paths in parks and schools, where the map tells nothing closer
+PARK_FLOORS = ((TILED, 0.32), (POURED, 0.20), (PAVERS, 0.20), (PEBBLES, 0.12), (GRANITE, 0.16))  # of paths in parks and schools, where the map tells nothing closer
+# What photographs of a place show, by the name that the mark LAID gives it: how it is drawn, the number that picks its colour, and metres between its rows and their colour (1 red, 2 dark, 3 pale).
+LAID = "worldgen:laid"
+LOOKS = {"pink tiles": (TILED, 0.75, (5.625, 3.0)), "white tiles": (TILED, 0.25, (5.625, 2.0)), "white tiles, red rows": (TILED, 0.25, (1.5, 1.0)), "plates": (POURED, 0.6, (0.0, 0.0)), "pale slabs": (SLABS, 0.1, (0.0, 0.0)),
+         "red slabs": (SLABS, 0.7, (0.0, 0.0)), "dark slabs, pale rows": (SLABS, 0.9, (3.8, 3.0)), "slabs in grass": (GRANITE, 0.3, (0.0, 0.0)), "grey stones": (PAVERS, 0.1, (0.0, 0.0)), "washed, pale rows": (PEBBLES, 0.2, (6.0, 3.0))}
 CAMPUS = {"university", "school", "college", "kindergarten", "hospital"}
 # Metres across and along one court with the free space around it, and its number for the shader. What is not listed is played on grass.
 COURTS = {"basketball": (19.0, 32.0, 1), "tennis": (18.0, 36.0, 2), "volleyball": (15.0, 24.0, 3), "badminton": (9.0, 17.0, 4), "multi": (19.0, 32.0, 1)}
@@ -42,7 +47,8 @@ GRASSY = {"soccer", "football", "baseball", "softball", "rugby", "cricket", "gol
 LANE = 1.22  # of a running track
 BAY, DEEP = 2.5, 5.2  # one parked car
 STALL, SHORT = 1.0, 2.0  # one scooter
-RISE = 0.155  # of a step
+RISE, HIGH = 0.155, 0.175  # of a step, and where a flight is so steep that one could not set a foot down otherwise
+LIP = -1.0  # stands in place of the width of a strip for the edges of steps, see walk.gdshader
 STAIR, TOO_STEEP = 0.62, 0.30  # metres that a flight climbs in one at most, and from which on a laid path gets steps
 SKIRT = 0.15  # the edge reaches into the soil, so that no light falls through under it
 TILE = 512.0
@@ -245,12 +251,14 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
                 continue
             bands = (0.0, 0.0)
             if style == SETT and not cobbles:  # small tiles in a grid, and pale rows between larger fields
-                style, bands = TILED, (5.0, 3.0)
+                style, seed, bands = LOOKS["pink tiles"]
             if style in (SLABS, PAVERS, WAVES, PEBBLES, GRANITE) and shape.area > 900:
                 style, seed = _square(shape, seed, seen, green, ground, houses)
             corner, across, along, short, _ = _frame(shape)
             if style not in (SETT, TAR, POURED, TILED) and 25 < shape.area <= 900 and campus.holds(shape.centroid):  # fields between bands of another stone
                 style, bands = _floor(*spot, DOOR_FLOORS, 1.0), (short / max(1, round(short / 3.8)), 1.0 + int(2.99 * _dice(*spot, 5)))
+                bands = (round(bands[0] / TILE_SIDE) * TILE_SIDE, bands[1]) if style == TILED else bands
+            style, seed, bands = LOOKS.get(tags.get(LAID), (style, seed, bands))
             if green is not None and shape.area > 600 and kind != "service" and not item.get("holes"):
                 shape = _tidy(shape.difference(_beds(shape, green, ground)))
             if put(Piece(style, shape, seed, 0.035, size=bands, frame=(corner, across, along))):
@@ -272,14 +280,17 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             points = _around(points, np.asarray(doors), ground)
             whole = LineString(points)
         x, y = whole.interpolate(0.5, normalized=True).coords[0]
-        style, spot = _style(item, float(ground.at(lived, x, y)), x, y), _spot(item, x, y)
+        style, spot, green_joints = _style(item, float(ground.at(lived, x, y)), x, y), _spot(item, x, y), 0.8
         if style is None:
             continue
         if style == SETT and not cobbles:
             style = PAVERS
         elif not cobbles and tags.get("surface", "") in ("", "paved", "paving_stones") and item["type"] != "steps" and parks.holds(Point(x, y)):
-            style = _floor(*spot, PARK_FLOORS)
+            style, green_joints = _floor(*spot, PARK_FLOORS), 0.3
         width = road_width(item) if "width" in tags else WIDTH[item["type"]] * (1.0 if item["type"] == "steps" else 0.85 + 0.45 * _dice(*spot, 1))
+        seed = _dice(*spot, 2)
+        if style == GRANITE and item["type"] != "steps":  # in parks grass grows between the slabs, see walk.gdshader
+            seed = (int(seed * 10.99) + green_joints) / 11
         free = own.cut(houses.cut(lanes.cut(whole.intersection(edge))))
         ends = {tuple(np.round(points[0], 1)), tuple(np.round(points[-1], 1))}
         for part in _parts(shapely.line_merge(free) if free.geom_type == "MultiLineString" else free, "LineString"):
@@ -287,7 +298,7 @@ def plan(features: list[dict], height: np.ndarray, grid: Grid, wet: np.ndarray, 
             for dry in _dry(line, ground):
                 for walk, steep in [(dry, True)] if item["type"] == "steps" else _climbs(dry, ground):
                     shape = LineString(walk).buffer(width / 2, cap_style="flat", join_style="mitre", mitre_limit=1.5)
-                    strips.append(Piece(style, shape, _dice(*spot, 2), 0.045, walk, float(width), steps=steep))
+                    strips.append(Piece(style, shape, seed, 0.045, walk, float(width), steps=steep))
         result.done.add(id(item))
 
     # Where paths meet, the wider one goes on and the others end at its edge, as they do at squares. If two sheets
@@ -761,13 +772,13 @@ def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
     climb = float(level[-1] - level[0])
     if not stepped(climb, length[-1]):
         return _sheet(heap, piece, ground)
-    count = max(2, round(climb / RISE))
+    count = max(2, round(climb / (RISE if climb < 0.58 * length[-1] else HIGH)))
     rise = climb / count
     starts = np.searchsorted(level, level[0] + rise * np.arange(count) + 1e-4)
     starts = np.unique(np.concatenate([starts.clip(0, len(at) - 2)]))
     tops = level[0] + rise * (np.searchsorted(level[0] + rise * np.arange(count), level[starts], side="right"))
     stops = np.append(starts[1:], len(at) - 1)
-    vertex, place, faces, run = [], [], [], 0.0
+    vertex, place, faces, run, lips = [], [], [], 0.0, []
     before = level[0] - 0.1
     for a, b, z in zip(starts, stops, tops + piece.lift):
         deep = at[b] - at[a]
@@ -781,7 +792,12 @@ def _stairs(heap: _Heap, piece: Piece, ground: _Ground, ramps: list) -> None:
         run += deep
         faces += [[k, k + 1, k + 3], [k, k + 3, k + 2], [k + 4, k + 5, k + 7], [k + 4, k + 7, k + 6]]
         before = z
+        ahead = (q - p) / max(deep, 1e-6)
+        lips += [np.array([*(p + side - ahead * out), z + up]) for out, up in ((0.008, -0.045), (0.008, 0.004), (-0.05, 0.004)) for side in (u, -u)]
     heap.add(np.concatenate(vertex), np.concatenate(place), np.array(faces), piece)
+    # The edge of every step is of paler concrete, else nobody would tell steps from a ramp when looking up.
+    k = np.arange(len(lips) // 6)[:, None, None] * 6
+    heap.add(np.array(lips), np.tile([[1.0, 1.0], [2.0, 1.0], [1.0, 1.05], [2.0, 1.05], [1.0, 1.1], [2.0, 1.1]], (len(k), 1)), k + [[0, 1, 3], [0, 3, 2], [2, 3, 5], [2, 5, 4]], Piece(POURED, piece.shape, piece.seed, piece.lift, line, LIP))
     pick = np.unique(np.linspace(0, len(at) - 1, max(2, int(length[-1] / 0.7))).astype(int))
     cheek = Piece(POURED, piece.shape, piece.seed, piece.lift, line, 0.0)
     top = level[pick] + rise + 0.10

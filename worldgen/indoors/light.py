@@ -201,6 +201,8 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
         if z > 0.05 and not hanging or max(w, d) < 0.12 or pieces[kind].reach[0] > 1.0:
             continue
         wide, deep, over, dark, soft = w * 0.94, d * 0.97, 0.0, 1.0, 0.13 if max(w, d) > 0.2 else 0.08
+        if kind == "panel_lamp":
+            dark = 0.6  # its louvre hides the tubes from whoever looks flat along the ceiling, or along a floor that mirrors it
         if not hanging:
             over, share = _cover(pieces[kind])
             wide, deep, over = w * 0.94, d * 0.94, over * sz

@@ -3,10 +3,12 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import shapely
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
 from scipy.special import ndtri
+from shapely.geometry import Polygon
 
 from ..geo import Grid
 
@@ -19,13 +21,17 @@ def sample(height: np.ndarray, grid: Grid, x, y) -> np.ndarray:
 
 def blend_edges(near: np.ndarray, near_grid: Grid, far: np.ndarray, far_grid: Grid, width: float) -> np.ndarray:
     """Fade the border of the near terrain into the backdrop so the seam closes."""
-    gx, gy = np.meshgrid(near_grid.x(), near_grid.y())
-    backdrop = sample(far, far_grid, gx, gy)
-    last = near_grid.half - near_grid.spacing
-    inside = np.minimum(np.minimum(gx + near_grid.half, last - gx), np.minimum(near_grid.half - gy, gy + last))
+    return keep_edge(sample(far, far_grid, *np.meshgrid(near_grid.x(), near_grid.y())), near, near_grid, width)
+
+
+def keep_edge(before: np.ndarray, after: np.ndarray, grid: Grid, width: float) -> np.ndarray:
+    """The changed ground, but at the border of the map as it was before, so that a seam closed once stays closed."""
+    gx, gy = np.meshgrid(grid.x(), grid.y())
+    last = grid.half - grid.spacing
+    inside = np.minimum(np.minimum(gx + grid.half, last - gx), np.minimum(grid.half - gy, gy + last))
     t = np.clip(inside / width, 0, 1)
     t = t * t * (3 - 2 * t)
-    return (backdrop + (near - backdrop) * t).astype(np.float32)
+    return (before + (after - before) * t).astype(np.float32)
 
 
 def slope_degrees(height: np.ndarray, spacing: float) -> np.ndarray:
@@ -151,14 +157,19 @@ def noise(grid: Grid, wavelength: float, seed: int) -> np.ndarray:
     return np.asarray(Image.fromarray(field).resize((grid.size, grid.size), Image.BICUBIC, box=(left, top, left + side, top + side)))
 
 
-def _dice(row: np.ndarray, column: np.ndarray, seed: int) -> np.ndarray:
-    """Normally spread random numbers that depend only on the place, half as wide as usual."""
+def chance(row: np.ndarray, column: np.ndarray, seed: int) -> np.ndarray:
+    """Random numbers from 0 to 1 that depend only on the place."""
     with np.errstate(over="ignore"):
         code = (row.astype(np.int64).astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ (column.astype(np.int64).astype(np.uint64) * np.uint64(0xC2B2AE3D27D4EB4F)) ^ np.uint64(seed * 0x165667B19E3779F9 & 0xFFFFFFFFFFFFFFFF)
         for shift, factor in ((30, 0xBF58476D1CE4E5B9), (27, 0x94D049BB133111EB)):
             code = (code ^ (code >> np.uint64(shift))) * np.uint64(factor)
         code ^= code >> np.uint64(31)
-    return (0.5 * ndtri((code >> np.uint64(11)).astype(np.float64) / 2.0**53 * 0.9999 + 0.00005)).astype(np.float32)
+    return (code >> np.uint64(11)).astype(np.float64) / 2.0**53
+
+
+def _dice(row: np.ndarray, column: np.ndarray, seed: int) -> np.ndarray:
+    """Normally spread, half as wide as usual."""
+    return (0.5 * ndtri(chance(row, column, seed) * 0.9999 + 0.00005)).astype(np.float32)
 
 
 WALKED = {"path", "footway", "steps", "track", "bridleway", "cycleway", "pedestrian"}
@@ -283,11 +294,23 @@ def _plane(height: np.ndarray, inside: np.ndarray, grid: Grid, even: float) -> n
     return middle + fall[0] * row + fall[1] * col
 
 
+def _ramp(grid: Grid, rows: slice, cols: slice, ramp: list) -> np.ndarray:
+    """Heights between places on a line, see level_sites()."""
+    x, y = np.meshgrid(grid.x()[cols], grid.y()[rows])
+    places = np.array(ramp, float)
+    way = places[-1, :2] - places[0, :2]
+    way /= max(np.hypot(*way), 1e-9)
+    along = (places[:, :2] - places[0, :2]) @ way
+    return np.interp((x - places[0, 0]) * way[0] + (y - places[0, 1]) * way[1], along, places[:, 2])
+
+
 def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray:
     """Level the ground for a structure: [{"ring": [[x, y], ...], "height": z, "fade": metres}, ...], applied in order. "only": "cut" lowers it and never fills.
 
     "even" instead of "height" lays a plane through what is there, which falls by that share of the steepness beyond 5 % only.
-    "keep" are outlines of roads beside it, towards which the change dies out. A cut reaches its whole ring all the same, for a house stands there."""
+    "ramp" instead of it, [[x, y, z], ...] along a line, climbs evenly from each place to the next and is level before the first and behind the last.
+    "keep" are outlines of roads beside it, towards which the change dies out. A cut reaches its whole ring all the same, for a house stands there,
+    unless it has a "wall" as well, outlines again: only inside of them a cut goes before the roads and the width of one cell beside them."""
     result = height.copy()
     for site in sites:
         spots = np.array([grid.index(x, y) for x, y in site["ring"]], float)
@@ -311,7 +334,11 @@ def level_sites(height: np.ndarray, grid: Grid, sites: list[dict]) -> np.ndarray
             if sheet.getbbox():
                 free = np.clip(ndimage.distance_transform_edt(np.asarray(sheet) == 0) * grid.spacing / ROADSIDE, 0, 1)
                 t = np.where(cut & (away == 0), t, t * free * free * (3 - 2 * free))
-        change = (_plane(part, away == 0, grid, site["even"]) if "even" in site else site["height"]) - part
+                if site.get("wall"):
+                    x, y = np.meshgrid(grid.x()[c0:c1], grid.y()[r0:r1])
+                    roads, wall = (shapely.union_all([Polygon(ring).buffer(wide) for ring in site[k]]) for k, wide in (("keep", grid.spacing), ("wall", 0.0)))
+                    t[shapely.contains_xy(roads, x, y) & ~shapely.contains_xy(wall, x, y)] = 0
+        change = (_plane(part, away == 0, grid, site["even"]) if "even" in site else _ramp(grid, slice(r0, r1), slice(c0, c1), site["ramp"]) if "ramp" in site else site["height"]) - part
         part += (np.minimum(change, 0) if cut else change) * t
     return result.astype(np.float32)
 

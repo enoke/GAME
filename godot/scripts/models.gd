@@ -116,6 +116,8 @@ func _prepare(root: Node3D, solid: bool, until: float, from: float) -> void:
 		if node.name.begins_with("lotus"):
 			_seasonal.append(node)
 			node.visible = node.name.begins_with("lotus_dry") == _winter
+		if node.name.begins_with("ramp"):  # carries the feet over steps, for the eye the steps are there
+			node.visible = false
 		var box := node.mesh.get_aabb()
 		var entry := {"node": node, "until": until, "from": from, "middle": box.get_center()}
 		for kind: String in SEEN:

@@ -6,6 +6,7 @@ const RUN := 12.0
 const FLY := 120.0
 const FLY_FAST := 700.0
 const JUMP := 5.5
+const KERB := 0.3  ## the highest edge that one steps over without thinking; a seat is 0.4 high
 const EYE := 1.68
 const DOUBLE_TAP_MS := 350
 const VIEW := 68.0  ## height of the view in degrees, as with a lens of 18 mm
@@ -24,6 +25,9 @@ var speed := 0.0
 ## When set, the player walks there without input. Used by the automatic test.
 var walk_to: Variant = null
 var rescues := 0
+## Where an edge of more than 15 cm was in the way: a fault of the scene, although one gets over it. For the automatic test.
+var record_edges := false
+var edges: PackedVector3Array = []
 
 var _locked_run := false
 var _last_tap := -DOUBLE_TAP_MS
@@ -53,6 +57,7 @@ func place(x: float, z: float, heading: float) -> void:
 	position = Vector3(x, world.ground(x, z) + 0.3, z)
 	rotation.y = -deg_to_rad(heading)
 	camera.rotation.x = deg_to_rad(6)
+	camera.position.y = EYE
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -82,6 +87,7 @@ func focal_length() -> float:
 
 
 func _toggle_flight() -> void:
+	camera.position.y = EYE
 	flying = not flying
 	velocity = Vector3.ZERO
 	if not flying:
@@ -120,9 +126,31 @@ func _physics_process(delta: float) -> void:
 				velocity.y = JUMP
 		else:
 			velocity.y -= 9.8 * delta
+		var standing := is_on_floor() and not Input.is_action_just_pressed("jump") and position.y > world.wade(position.x, position.z)
 		move_and_slide()
+		if standing and is_on_wall() and is_on_floor() and way != Vector3.ZERO and position.y > world.wade(position.x, position.z):
+			_step_over(way.normalized())
+		camera.position.y = lerpf(camera.position.y, EYE, 1.0 - exp(-12.0 * delta))
 	_stay_on_map()
 	speed = lerpf(speed, position.distance_to(before) / delta, 0.15)
+
+
+## Lifts the player onto a low edge in the way, if the whole body has room above it and there is a floor to stand on. The eyes follow a little later.
+func _step_over(way: Vector3) -> void:
+	var beyond := way * 0.12
+	var raised := global_transform.translated(Vector3.UP * KERB)
+	var landing := KinematicCollision3D.new()
+	if test_move(global_transform, Vector3.UP * KERB) or test_move(raised, beyond) or not test_move(raised.translated(beyond), Vector3.DOWN * KERB, landing):
+		return
+	var rise := KERB + landing.get_travel().y
+	var edge := landing.get_position().y - global_position.y
+	# Compare world heights at the same precision, including a kerb exactly 30 cm high.
+	if rise < 0.02 or rise > KERB or landing.get_position().y > raised.origin.y or landing.get_normal().y < cos(floor_max_angle):
+		return
+	position += beyond + Vector3.UP * rise
+	camera.position.y -= rise
+	if record_edges and edge > 0.15 and (edges.is_empty() or edges[-1].distance_to(position) > 0.15):
+		edges.append(position)
 
 
 func _stay_on_map() -> void:

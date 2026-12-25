@@ -1,9 +1,10 @@
 shader_type spatial;
-render_mode blend_mix, cull_disabled, shadows_disabled;
+render_mode blend_mix, cull_disabled;
 // A lake is one flat rectangle. The depth map says where it is wet and how deep. A pond that comes with a model has its own outline
 // and no map; there the depth is measured to the bed one sees through it.
 
 #include "water.gdshaderinc"
+#include "shade.gdshaderinc"
 
 uniform bool mapped = true;
 uniform sampler2D depth_map : filter_linear, repeat_disable;
@@ -36,7 +37,7 @@ void fragment() {
 	float dice = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
 	vec3 body, glow, up;
 	see_water(eye, deep, dice, SCREEN_UV, VIEW_MATRIX, PROJECTION_MATRIX, INV_PROJECTION_MATRIX, body, glow, up);
-	ALBEDO = body;
+	ALBEDO = body * sky_share(world, vec3(0.0));  // under trees less light gets into it
 	EMISSION = glow;
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 	ROUGHNESS = 1.0;
