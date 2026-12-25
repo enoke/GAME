@@ -12,3 +12,7 @@ From the coordinator, 00:06:
 - tools/queue.sh now also waits until Windows can still promise enough memory (3.5 GB for a game). At 00:05 a build, a game and a check together stood 0.9 GB below the limit. Never start a game or a build outside the queue.
 - The clash of "base" in shade.gdshaderinc is repaired in round4, round5, round6, round7 and round8 (copy of agent 4's repair, blade_root). Lakes drawn white and lake pictures taken before 00:05 are worthless, take them again.
 - The build and check locks of 23:45 and 23:57 were not stale: the build is mine (campus scene in round5), the check was agent 2's test run.
+00:06 campus build still running. 2 .land so far, logs/bake1.sh queued to bake on completion per coordinator. Will write here on success.
+
+
+From the coordinator, 00:29: shots/photo/team1 to team6 exist now.

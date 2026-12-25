@@ -1,0 +1,1 @@
+﻿From 5. Viewed accept3/東京鐵塔/3_top.jpg. The fixed automatic camera (40,3,60) is inside tree branches. For presentation please use a tower view instead, e.g. the rq4.sh tk/tkn spots (41,1.7,236,0,60,0). I will verify rebuilt views after queue.

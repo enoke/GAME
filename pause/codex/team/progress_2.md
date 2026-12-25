@@ -9,3 +9,7 @@ Step 4/5/6 prep: fps.sh targets team2; team_views.sh, team_checks.sh (borders, r
 fix-plants Open 2 older logs/same.log shows trees over 4 m 1940 vs 1913 in last comparison, 9% colocated. Open 3 old job_con.sh writes outside assigned picture folder and removes files, dropped that script. Need check current references and flicker.
 fix-plants Open 1 done now. logs/teamtests.log 167 passed, 8585 warnings in 374.42s for region, walks, planting, both campuses. Queue check 8305 was this suite.
 Open 3 team_flicker.sh prepared for two 90-frame cedar walks. No game measurements yet; still awaiting team2 output folder and plants.
+00:10 common.md APPDATA applied to houses.sh routes.sh team_views.sh team_flicker.sh fps.sh, bash -n OK all 5. Stopped only own pre-build waiters 9135 9139 before game to pick up required APPDATA. No trail measured yet.
+FOR THE COORDINATOR: mkdir -p C:/Users/enoke/Desktop/Program/GAME/shots/photo/team2 per updated instructions also denied C:/Users/enoke. Please create team2. Next d and b away from campus while waiting.
+00:29 round5/logs/campus.log printed built after 2124 s. Counted 315 routes in round3/logs/tour0..14.json, 313 with from. These are route definitions, no successful game claimed.
+logs/team_outside.log session 73583 queued d b. team_build.sh session 72439 waiting for plants. Next inspect runtime and schedule remaining routes.
