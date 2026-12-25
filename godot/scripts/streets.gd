@@ -5,7 +5,7 @@ extends Node3D
 
 ## How far each thing is seen, how strongly its lamps shine after dark.
 const FURNITURE := {"lamp": [900.0, 9.0], "post": [400.0, 8.0], "pole": [700.0, 9.0], "wire": [420.0, 0.0], "signal": [700.0, 6.0], "scooter": [170.0, 0.6], "car": [380.0, 0.8], "hatch": [380.0, 0.8], "suv": [380.0, 0.8], "van": [380.0, 0.8], "truck": [380.0, 0.8],
-	"hydrant": [160.0, 0.0], "mirror": [260.0, 0.0], "cone": [140.0, 0.0], "bicycle": [120.0, 0.0], "rental": [150.0, 0.3], "dock": [120.0, 0.6], "hoop": [90.0, 0.0], "bus": [450.0, 0.8], "escooter": [120.0, 0.5], "stand": [100.0, 0.0]}
+	"hydrant": [160.0, 0.0], "mirror": [260.0, 0.0], "cone": [140.0, 0.0], "bicycle": [120.0, 0.0], "rental": [150.0, 0.3], "dock": [120.0, 0.6], "hoop": [90.0, 0.0], "bus": [450.0, 0.8], "escooter": [120.0, 0.5], "stand": [100.0, 0.0], "stake": [260.0, 0.0], "chain": [130.0, 0.0]}
 const CLOSE := 38.0  ## metres to a vehicle within which it is drawn in detail
 const CLOSE_CELL := 32.0
 const LAMPS := 40
@@ -106,7 +106,7 @@ func put(found: Dictionary, holder: Node3D) -> void:
 		copies.multimesh = entry[1]
 		copies.material_override = _paints[entry[0]]
 		copies.visibility_range_end = entry[3]
-		if entry[0] == "wire":
+		if entry[0] in ["wire", "chain"]:
 			copies.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		holder.add_child(copies)
 	if not found.ramps.is_empty():

@@ -375,13 +375,18 @@ void fragment() {
 	if (material == CLOTH) {  // blinds and curtains: some of the day comes through
 		float blur = max(max(fwidth(along.x), fwidth(along.y)), 1e-6);
 		colour *= mix(1.0, 0.80 + 0.40 * hash(along / 0.0011), smoothstep(1.6, 0.5, blur / 0.0011)) * (0.96 + 0.08 * noise(along * vec2(9.0, 0.8)));
-		EMISSION = colour * skylight * 0.13;
+		EMISSION = colour * skylight * 0.22;
 		rough = 0.95;
 		shine = 0.05;
 		if (!furniture && n.y < -0.7) {  // a roof of glass: the sky between dark louvres
 			float blade = joints(along, vec2(60.0, 1.0), 0.38), bar = joints(along, vec2(3.0, 60.0), 0.22);
 			colour = mix(vec3(0.02), vec3(0.16), max(blade, bar));
 			EMISSION = skylight * 0.6 * (1.0 - blade) * (1.0 - bar);
+			if (paint.r > 0.95) {  // skylights: white vaults side by side, each lit by its own window
+				float beam = joints(along, vec2(8.0, 1000.0), 0.4);
+				colour = vec3(0.7);
+				EMISSION = skylight * mix(mix(0.22, 0.42, fract(along.x / 8.0)), 0.05, beam);
+			}
 		}
 	}
 	ALBEDO = clamp(colour, 0.0, 0.95);

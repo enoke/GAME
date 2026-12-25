@@ -18,6 +18,8 @@ const LIGHT := 4
 const ROOMS := 8  ## the insides of houses, where no lamp of the street shines in
 const SENSITIVITY := 800.0  ## what Godot calls an average brightness of 1
 const ROOM := Vector2(0.03, 0.75)  ## how bright rooms are between which the camera makes up for the difference
+const Meter := preload("res://scripts/meter.gd")
+const SHADE := 74.0  ## of 255: land, houses and woods in a photograph by day are hardly ever darker than that in the middle
 const LAMPLIGHT := 0.15  ## of the lamps in rooms on a floor. Real ones are weaker beside the sun, but no camera shows a lit room and the view from its window at once.
 const DUST_HIGH := 1400.0  ## metres in which the haze gets to a third
 ## Cool air gathers on low land by night and is full of mist until the sun has warmed the ground: how much in which weather, and how thick it lies.
@@ -47,6 +49,9 @@ var indoors := false
 var _inside := 0.0  ## goes to 1 while the eye gets used to a room
 var _settling := 0  ## frames in which it does so at once
 var _glare := 0.0  ## 1 when one looks towards the sun
+var _meter := Meter.new()
+var _opened := 1.0  ## how much longer the camera exposes than for land in the sun
+var _open_goal := 0.0  ## where that goes, as a logarithm
 var _asked := Vector3.INF  ## where low land was looked for the last time
 var _found := PackedFloat32Array()  ## heights that are known by now
 var _low := 0.0  ## height of the low land around
@@ -58,6 +63,7 @@ var shadow_reach := 700.0
 var altitude := 0.0
 var _exposure := DAY
 var _heights: Array  ## of the sun, in the table
+var _dusts := 0  ## rows of the table for each of them
 var _table := {}
 var grey := 0.0  ## share of the sky under one closed layer
 var _sky_light := [0.0, Color.BLACK, 0.0, 1.0]  ## strength of the table, colour of the clouds, light of a closed layer, thinness of the air
@@ -102,6 +108,7 @@ func _ready() -> void:
 	clouds.land = air.material_override
 	add_child(clouds)
 	add_child(shade)
+	add_child(_meter)
 	for thing: VisualInstance3D in [sun, air, clouds]:
 		thing.layers = LIGHT
 	update()
@@ -110,6 +117,7 @@ func _ready() -> void:
 func _read_table() -> void:
 	var file := LandFile.open("res://assets/sky/sky.land")
 	_heights = file.about.altitude
+	_dusts = file.about.dust.size()
 	for name: String in ["sun", "fill", "rim"]:
 		_table[name] = file.raw(name).to_float32_array()
 	_sky_sheets = _sheets(file.raw("sky"), Vector3i(file.about.columns, file.about.rows, _heights.size() * file.about.dust.size()))
@@ -137,13 +145,13 @@ func _row(up: float) -> float:
 	return i - 1 + clampf(inverse_lerp(_heights[i - 1], _heights[i], up), 0.0, 1.0)
 
 
-## Dust in the air, as a row of the table with a fraction. High mountains stand above most of it.
+## Dust in the air, as a row of the table with a fraction. The first row is the sky over high mountains, which stand above most of the dust.
 func _dust() -> float:
-	return WEATHER[weather][4] * smoothstep(2600.0, 500.0, _height)
+	return (1.0 + WEATHER[weather][4]) * smoothstep(3000.0, 500.0, _height)
 
 
 func _depth(up: float) -> float:
-	return (floorf(_dust()) * _heights.size() + _row(up) + 0.5) / (_heights.size() * 3.0)
+	return (floorf(_dust()) * _heights.size() + _row(up) + 0.5) / (_heights.size() * _dusts)
 
 
 func _light(name: String, up: float) -> Color:
@@ -154,7 +162,7 @@ func _light(name: String, up: float) -> Color:
 		return Color(list[k * 3], list[k * 3 + 1], list[k * 3 + 2])
 	var dust := _dust()
 	var clean := int(dust) * _heights.size() + i
-	var dusty := mini(ceili(dust), 2) * _heights.size() + i
+	var dusty := mini(ceili(dust), _dusts - 1) * _heights.size() + i
 	return at.call(clean).lerp(at.call(clean + 1), row - i).lerp(at.call(dusty).lerp(at.call(dusty + 1), row - i), fposmod(dust, 1.0))
 
 
@@ -230,8 +238,8 @@ func _process(delta: float) -> void:
 	eye.auto_exposure_speed = 18.0 if _settling > 0 else 1.0
 	# In the open update() has chosen the exposure. Where the picture would come out dark, under trees, the camera opens up, by night a little.
 	# In rooms it follows what is there, so that windows are brighter than the room by day and black by night.
-	var most := 0.19 / _exposure
-	eye.auto_exposure_scale = most * lerpf(_blinded(delta), 1.75, _inside)  # white walls shall come out white
+	var most := lerpf(0.20, 0.30, grey) / _exposure
+	eye.auto_exposure_scale = most * lerpf(_blinded(delta) * _open(delta), 1.75, _inside)  # white walls shall come out white
 	eye.auto_exposure_max_sensitivity = lerpf(most, ROOM.y, _inside) * SENSITIVITY
 	eye.auto_exposure_min_sensitivity = lerpf(most / lerpf(10.0, lerpf(1.6, 2.2, town), night()), ROOM.x, _inside) * SENSITIVITY
 	sun.directional_shadow_max_distance = lerpf(shadow_reach, 220.0, _inside)  # finer edges of the sun on the floor
@@ -264,13 +272,25 @@ func _find_low_land() -> void:
 	_found.clear()
 
 
-## With the sun in the picture, or the glow where it has set, every camera closes by about two thirds of a stop.
+## With the sun in the picture, or the glow where it has set, every camera closes by about half a stop.
 func _blinded(delta: float) -> float:
 	var camera := get_viewport().get_camera_3d()
 	var facing := -camera.global_basis.z.dot(sun_direction()) if camera != null else 0.0
 	var goal := smoothstep(0.55, 0.95, facing) * smoothstep(-9.0, -3.0, altitude) * (1.0 - grey)
 	_glare = move_toward(_glare, goal, 1.0 if _settling > 0 else delta * 0.8)
-	return lerpf(1.0, 0.62, _glare)
+	return lerpf(1.0, 0.75, _glare)
+
+
+## In a shady place under a bright sky a camera exposes for the place and lets the sky burn out. By night the dark may be dark.
+func _open(delta: float) -> float:
+	_meter.ask()
+	if _meter.fresh:
+		_meter.fresh = false
+		var share := smoothstep(-2.0, 8.0, altitude) * (1.0 - _inside)
+		var wrong := log(SHADE / _meter.middle) if _meter.middle > 0.0 else 0.0
+		_open_goal = clampf(log(_opened) + wrong, 0.0, log(4.0)) * share if absf(wrong) > 0.04 else log(_opened)
+	_opened = exp(move_toward(log(_opened), _open_goal, 0.2 if _settling > 0 else delta * 0.8))
+	return _opened
 
 
 ## Corners get dark from the depth of the picture alone, see air.gdshader, unless Godot does it, which is too slow for walking.
@@ -289,7 +309,7 @@ func update() -> void:
 	var cover: float = now[1]
 	grey = smoothstep(0.6, 1.0, cover) * (1.0 - _above)
 	var direct := _light("sun", altitude) * smoothstep(-0.8, 0.8, altitude)
-	var thin_air := exp(-maxf(_height, 0.0) / 9000.0)
+	var thin_air := exp(-maxf(_height - 3000.0 * maxf(1.0 - _dust(), 0.0), 0.0) / 9000.0)  # the first row of the table is seen from 3000 m
 	var fill := _light("fill", altitude) * thin_air
 	var whole := direct.get_luminance() * maxf(to_sun.y, 0.0) + fill.get_luminance()
 	# The meter sees half sky and half land, which throws back an eighth of its light. Upright things count, which a low sun lights fully.
@@ -299,7 +319,8 @@ func update() -> void:
 	var exposure := DAY * pow(NIGHT / DAY, smoothstep(12.0, -4.0, altitude))
 	# A grey card in the sun comes out half a stop brighter than the middle, as on most photographs of a fine day.
 	# Around sunset the sky is many times brighter than the land, and one saves the sky.
-	var goal := lerpf(2.35, 1.35, smoothstep(12.0, 0.0, altitude)) * lerpf(1.0, 0.06, smoothstep(0.0, -11.0, altitude)) * (1.0 - 0.35 * smoothstep(4.0, -1.0, altitude) * smoothstep(-9.0, -5.0, altitude))
+	# Under clouds the sky may burn out to white.
+	var goal := lerpf(2.35, 1.35, smoothstep(12.0, 0.0, altitude)) * lerpf(1.0, 1.15, grey) * lerpf(1.0, 0.06, smoothstep(0.0, -11.0, altitude)) * (1.0 - 0.35 * smoothstep(4.0, -1.0, altitude) * smoothstep(-9.0, -5.0, altitude))
 	var strength := goal / (exposure * metered) if altitude > -14.0 else 0.0
 	var through := lerpf(now[2], 1.0, _above)
 	var layer := whole * strength * lerpf(1.0, 0.9, grey)

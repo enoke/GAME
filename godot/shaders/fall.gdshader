@@ -28,13 +28,13 @@ void fragment() {
 	float ropes = texture(pattern, vec2(at.x / 41.0 + layer * 0.07, 0.31 + TIME * 0.004)).b * 0.6 + texture(pattern, vec2(at.x / 15.0 + layer * 0.03, 0.77 - TIME * 0.007)).b * 0.4;
 	float side = smoothstep(0.0, 2.4, where.x + (water.b - 0.5) * 1.6);
 	float age = at.y / 3.0;
-	float amount = mix(0.12, 1.6, smoothstep(0.22, 0.72, ropes)) * side;
+	float amount = mix(0.3, 1.6, smoothstep(0.22, 0.68, ropes)) * side;
 	float much = amount * (water.r * 3.9 + 0.04 + 0.8 * age * age) - 0.62;
 	// At the ledge it is still a smooth, clear sheet with streaks.
-	float sheet = 1.0 - smoothstep(0.1, 0.6, at.y);
+	float sheet = 1.0 - smoothstep(-0.3, 0.4, at.y);
 	much = mix(much, amount * (0.35 + water.a * 1.1), sheet);
 	ALPHA = 1.0 - exp(-max(much, 0.0) * mix(1.0, 1.6, sheet));
-	float bright = clamp(mix(water.g * 1.3, 0.35 + 0.5 * water.a, sheet), 0.0, 1.0);
+	float bright = clamp(mix(water.g * 1.3, 0.45 + 0.5 * water.a, sheet), 0.0, 1.0);
 	bright = mix(bright, 0.8, 0.35 * smoothstep(0.4, 1.0, age)) * mix(0.68, 1.0, smoothstep(0.25, 0.65, ropes));
 	// The layers behind lie in the shade of those in front.
 	ALBEDO = mix(vec3(0.93, 0.965, 0.98), vec3(0.72, 0.84, 0.82), sheet) * bright * (0.52 + 0.14 * layer);

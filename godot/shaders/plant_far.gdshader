@@ -12,7 +12,7 @@ global uniform vec3 skylight;
 uniform sampler2D trees : filter_nearest, repeat_disable;  // three pixels per tree, see planting.py
 uniform sampler2DArray pictures : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray shapes : filter_linear_mipmap, repeat_disable;
-uniform vec3 frames[64];  // per look: side of the picture and height of its middle at usual height, usual height
+uniform vec3 frames[96];  // per look: side of the picture and height of its middle at usual height, usual height
 uniform vec3 corner;  // of the tile, y is its lowest tree
 uniform float from = 120.0;
 uniform float until = 3000.0;
@@ -89,7 +89,7 @@ void vertex() {
 			}
 		}
 		float hue = float(c.y) / 255.0 - 0.5;
-		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * exp2((float(c.z) / 255.0 - 0.5) * 1.3);
+		tint = vec3(0.61 + hue * 0.46, 0.68 + hue * 0.10, 0.78 - hue * 0.47) * exp2((float(c.z) / 255.0 - 0.5) * 1.3) * 0.7;
 	}
 	MODELVIEW_MATRIX = VIEW_MATRIX;
 	MODELVIEW_NORMAL_MATRIX = mat3(VIEW_MATRIX);
@@ -109,26 +109,29 @@ void fragment() {
 	vec2 dx = dFdx(uv * size), dy = dFdy(uv * size);
 	float level = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
 	// Leaves at the rim are smaller than a pixel. A dice for each spot decides whether one is there, as in plant.gdshader.
-	float dice = hash(floor(uv * size / exp2(floor(level))) + look);
+	vec2 spot = floor(uv * size / exp2(floor(level))) + look;
+	float dice = hash(spot);
 	float height = rise / max(tall, 0.5);
 	ALPHA = height + 0.22 * dice < 0.62 * crowd && tall > 7.0 ? 0.0 : clamp((seen.a * (1.0 + level * 0.18) - mix(0.42, 0.18 + 0.60 * dice, smoothstep(-1.0, 1.0, level))) / max(fwidth(seen.a), 0.1) + 0.5, 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.5;
 	float shade = clamp(shape.a / max(seen.a, 0.05), 0.0, 1.0);
 	// Between the crowns of a wood it is dark. Where no shadows reach any more, neighbours stand in the way of a low sun as well.
-	shade = min(shade, mix(1.0, 0.22 + 0.78 * smoothstep(0.3, 0.95, height), crowd));
+	shade = min(shade, mix(1.0, 0.1 + 0.9 * smoothstep(0.3, 0.95, height), crowd));
 	float lit = 0.92 - 0.42 * sunward.y / max(length(sunward.xz), 0.1);
 	lit = mix(1.0, 0.15 + 0.85 * smoothstep(lit - 0.15, lit + 0.2, height), crowd * smoothstep(400.0, 650.0, off));
 	vec3 colour = seen.rgb / max(seen.a, 0.05) * tint;
-	colour *= mix(0.62 + 0.76 * dice, 1.0, smoothstep(0.5, 3.0, level));  // the picture only knows the mean of leaves in the light and in the shade
+	// The picture only knows the mean of leaves in the light and in the shade, from afar the mean of whole twigs.
+	colour *= mix(0.62 + 0.76 * dice, 0.75 + 0.5 * dice, smoothstep(0.5, 3.0, level));
 	// Seen from afar a crown is a heap of bright boughs with dark gaps between them, and the sun does not reach into those either.
-	colour *= mix(0.45, 1.4, smoothstep(0.25, 0.95, shade));
+	colour *= mix(0.25, 1.85, smoothstep(0.25, 0.95, shade));
 	ALBEDO = colour * lit;
 	vec3 n = turned * normalize(shape.rgb / max(seen.a, 0.05) * 2.0 - 1.0);
+	n = normalize(n + vec3(dice, hash(spot + 3.7), hash(spot + 9.1)) - 0.5);  // twigs point every way
 	AO = min(shade, sky_share((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 2.0 * n));
 	AO_LIGHT_AFFECT = 0.85;
 	BACKLIGHT = vec3(0.85, 1.0, 0.42) * 0.55;
 	EMISSION = colour * (open_light * vec3(0.028, 0.035, 0.018) * mix(1.0, 0.45, crowd) + BACKLIGHT * skylight * AO * (0.3 - 0.3 * n.y));
-	ROUGHNESS = 0.8;
+	ROUGHNESS = 0.75;
 	SPECULAR = 0.25 * AO;
 	n = mat3(VIEW_MATRIX) * n;
 	NORMAL = normalize(n + VIEW * max(0.0, 0.45 - dot(n, VIEW)));

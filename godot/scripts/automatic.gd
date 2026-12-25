@@ -207,11 +207,15 @@ func _lifts(house: Dictionary) -> int:
 
 
 ## Walks through houses with the key for forward held down: in at the door, into a room, up all stairs, and with --back down again and out. --houses=name,name or nothing for all.
+## --tours=file.json gives longer ways: {key: {tour, from: where to start outside, rooms: steps that enter a room, jumps: steps that no way leads to}}.
 func _indoors() -> void:
 	var player: Player = main.player
 	var chosen: Array = main.world.indoors.houses
 	if options.has("houses"):
 		chosen = chosen.filter(func(house: Dictionary) -> bool: return house.entry.name in str(options.houses).split(","))
+	var routes: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(options.tours)) if options.has("tours") else {}
+	if options.has("tours"):
+		chosen = chosen.filter(func(house: Dictionary) -> bool: return routes.has(house.entry.key))
 	Engine.time_scale = 6.0
 	Engine.physics_ticks_per_second = 480
 	Engine.max_physics_steps_per_frame = 48
@@ -220,12 +224,16 @@ func _indoors() -> void:
 	var metres := 0.0
 	var tops := 0
 	for house: Dictionary in chosen:
-		var tour: Array = LandFile.open(house.path).about.tour
+		var route: Dictionary = routes.get(house.entry.key, {"tour": LandFile.open(house.path).about.tour, "rooms": [], "jumps": []})
+		var tour: Array = route.tour
 		if tour.is_empty():
 			bad += 1
 			print("  no way into ", house.entry.name)
 			continue
 		var first: Vector3 = house.place * Vector3(tour[0][0], tour[0][2], -tour[0][1])
+		var outside: Variant = route.get("from")
+		if outside != null:
+			first = Vector3(outside[0], main.world.ground(outside[0], -outside[1]), -outside[1])
 		main.world.follow(first + Vector3.UP * Player.EYE, true)
 		player.place(first.x, first.z, 0.0)
 		player.position.y = maxf(player.position.y, first.y + 0.2)
@@ -234,15 +242,21 @@ func _indoors() -> void:
 			await get_tree().physics_frame
 		_press(KEY_W, true)
 		var before := player.position
-		var steps: Array = tour.slice(1)
+		var steps: Array = tour.slice(1 if outside == null else 0)
+		var entered := 0
 		var top: float = steps.map(func(step: Array) -> float: return step[2]).max()
 		var climbed := false
 		if options.has("back"):
 			var home: Array = tour.slice(0, -1)
 			home.reverse()
 			steps.append_array(home)
-		for step: Array in steps:
+		for number in steps.size():
+			var step: Array = steps[number]
+			var here := float(number + tour.size() - steps.size())  # which step of the way, for ways without --back
 			var goal: Vector3 = house.place * Vector3(step[0], step[2], -step[1])
+			if here in route.jumps:
+				player.position = goal + Vector3.UP * 0.05
+				player.velocity = Vector3.ZERO
 			var budget := int(480.0 / 6.0 * (Vector2(goal.x - player.position.x, goal.z - player.position.z).length() / 2.4 + 1.6))
 			var there := false
 			for i in budget:
@@ -256,16 +270,19 @@ func _indoors() -> void:
 					print("    (%.2f, %.2f) height %.2f, to (%.2f, %.2f, %.2f), storeys %s" % [player.position.x, -player.position.z, player.position.y, goal.x, -goal.z, goal.y, house.storeys.keys()])
 			metres += before.distance_to(goal)
 			before = goal
+			entered += 1 if there and here in route.rooms else 0
 			if there and stuck == 0 and step[2] > top - 0.1 and not climbed:
 				climbed = true
 				tops += 1
 			if not there:
 				stuck += 1
 				var at: Vector3 = house.back * player.position
-				if stuck < 4:
+				if stuck < 4 or not route.rooms.is_empty():
 					print("  %s: stuck at (%.1f, %.1f) height %.2f before (%.1f, %.1f) height %.2f" % [house.entry.name, at.x, -at.z, at.y, step[0], step[1], step[2]])
 				player.position = goal + Vector3.UP * 0.05
 				player.velocity = Vector3.ZERO
+		if not route.rooms.is_empty():
+			print("  %s %s: entered %d of %d rooms, stuck %d times" % [house.entry.name, house.entry.key.left(4), entered, int(route.there), stuck])
 		_press(KEY_W, false)
 		for i in 3:
 			await get_tree().process_frame  # the key is up with the next frame, that is many steps later here
@@ -522,12 +539,15 @@ func _bench() -> void:
 	var centre := Vector2(spawn.x, -spawn.y)
 	await _time_way("around the start", 12.0, func(t: float) -> Array:
 		return [centre + Vector2.from_angle(t * TAU) * 60.0, t * TAU * 2.0])
-	for place: String in str(options.get("around", "")).split(";", false):  # more places: name,x,z
+	# More places: name,x,z or, in a house, its name or key and x,y,height in its own metres.
+	for place: String in str(options.get("around", "")).split(";", false):
 		var about := place.split(",")
-		centre = Vector2(float(about[1]), float(about[2]))
-		main.world.follow(Vector3(centre.x, 0, centre.y), true)
-		await _time_way("around " + about[0], 12.0, func(t: float) -> Array:
-			return [centre + Vector2.from_angle(t * TAU) * 12.0, t * TAU * 2.0])
+		var house := _house(about[0])
+		var spot := Vector3(float(about[1]), 0, float(about[2])) if house.is_empty() else house.place * Vector3(float(about[1]), float(about[3]), -float(about[2])) as Vector3
+		var turn := 12.0 if house.is_empty() else 0.5
+		main.world.follow(spot, true)
+		await _time_way("around " + (about[0] if house.is_empty() else str(house.entry.name)), 12.0, func(t: float) -> Array:
+			return [Vector2(spot.x, spot.z) + Vector2.from_angle(t * TAU) * turn, t * TAU * 2.0] + ([] if house.is_empty() else [spot.y]))
 
 
 ## As fast as one can run, over new land all the time.
@@ -544,6 +564,7 @@ func _time_way(what: String, seconds: float, way: Callable) -> void:
 	player.set_physics_process(false)
 	var times: Array[float] = []
 	var slow := []
+	var card := 0.0
 	var screen := get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(screen, true)
 	await _frames(60)
@@ -559,6 +580,7 @@ func _time_way(what: String, seconds: float, way: Callable) -> void:
 		var now := Time.get_ticks_usec()
 		var took := (now - last) / 1000.0
 		times.append(took)
+		card += RenderingServer.viewport_get_measured_render_time_gpu(screen)
 		if took > 25.0:
 			slow.append([took, "%.1f s: %.0f ms (physics %.0f, scripts %.0f, drawing %.0f, card %.0f)" % [t * seconds, took, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 				RenderingServer.viewport_get_measured_render_time_cpu(screen) + RenderingServer.get_frame_setup_time_cpu(), RenderingServer.viewport_get_measured_render_time_gpu(screen)]])
@@ -567,7 +589,7 @@ func _time_way(what: String, seconds: float, way: Callable) -> void:
 	var total := 0.0
 	for value in times:
 		total += value
-	print("  %s: average %.1f fps, slowest 1%% %.1f fps, frames %d" % [what, 1000.0 * times.size() / total, 1000.0 / times[int(times.size() * 0.99)], times.size()])
+	print("  %s: average %.1f fps, slowest 1%% %.1f fps, card %.1f ms, frames %d" % [what, 1000.0 * times.size() / total, 1000.0 / times[int(times.size() * 0.99)], card / times.size(), times.size()])
 	slow.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
 	for entry: Array in slow.slice(0, 6):
 		print("    ", entry[1])

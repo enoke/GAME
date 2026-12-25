@@ -26,7 +26,7 @@ from .plan import _seed, lay_out, storeys
 from .programme import ROOMS
 
 OWN = {"dorm", "graduate", "office", "club", "lab", "circuits", "code_lab", "wetlab", "studio", "meeting", "lounge", "classroom", "seminar"}  # people make themselves at home there, so equal storeys are furnished in three ways
-LEAVES = ("plain", "steel", "wood", "glazed", "lift")
+LEAVES = ("plain", "steel", "wood", "glazed", "lift", "cream", "louvre", "blue", "cherry")
 SOURCE = Path(__file__).parent
 
 

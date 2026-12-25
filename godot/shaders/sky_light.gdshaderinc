@@ -4,7 +4,7 @@ global uniform sampler3D sky_table : filter_linear, repeat_disable;
 global uniform vec4 sky_state;  // depth in the table, strength, share of the sky under one grey layer, light of that layer
 global uniform vec4 sky_night;  // the same two for the moon, light over towns, what is left without any lamp
 global uniform vec3 sky_sun;  // towards the sun, also when it is below the horizon
-global uniform vec2 sky_high;  // share of the dustier third of the table, light of the zenith at this height above the sea
+global uniform vec2 sky_high;  // share of the dustier quarter of the table, light of the zenith at this height above the sea
 global uniform vec3 air_state;  // what dust takes from light per metre at the sea, height in which it gets a third, 1 in a fog
 global uniform vec3 sunward;  // towards whatever lights the ground, sun or moon
 
@@ -15,7 +15,7 @@ vec3 _sky_from(vec3 way, vec3 lamp, float depth) {
 	vec3 at = vec3((sqrt(vec2(turn, rise)) * (size - 1.0) + 0.5) / size, depth);
 	vec3 light = textureLod(sky_table, at, 0.0).rgb;
 	if (sky_high.x > 0.0) {
-		light = mix(light, textureLod(sky_table, at + vec3(0.0, 0.0, 1.0 / 3.0), 0.0).rgb, sky_high.x);
+		light = mix(light, textureLod(sky_table, at + vec3(0.0, 0.0, 0.25), 0.0).rgb, sky_high.x);
 	}
 	return light * mix(1.0, sky_high.y, sqrt(rise));
 }

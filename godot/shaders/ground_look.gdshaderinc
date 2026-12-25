@@ -51,25 +51,60 @@ float land_shine(vec3 from_eye, vec3 sun) {
 	return smoothstep(0.0, 0.6, sun.y) * (1.0 - 0.92 * smoothstep(-0.1, 0.7, dot(from_eye, sun)));
 }
 
+// How high a place lies in the pile of beds, in metres. They are slightly tilted and bent.
+float land_bed_level(vec3 spot) {
+	float x = spot.x, y = -spot.z;
+	return spot.y + 0.20 * x + 0.12 * y + 9.0 * sin(0.011 * x + 1.7 * sin(0.007 * y)) + 6.0 * sin(0.017 * y + 1.5 * sin(0.009 * x));
+}
+
+uniform float leaves_of_rock = 0.0;  // metres from one bed to the next where the rock is slate or lies in other thin beds, else 0
+
+// Such rock is a pile of plates. Each has its own tone, a worn upper edge and a dark gap below. Returns the tone and leans the small faces.
+// foot: metres that a pixel covers. rough: height of the picture of the rock, which breaks the edges.
+float land_split(vec3 spot, vec3 up, float foot, float rough, vec4 fine, inout vec3 lean) {
+	float tone = 1.0;
+	if (leaves_of_rock > 0.0) {
+		float at = land_bed_level(spot) / leaves_of_rock + (rough - 0.5) * 0.7 + (fine.r - 0.5) * 1.6;
+		for (int i = 0; i < 2; i++) {
+			float size = i == 0 ? 4.3 : 1.0, level = at / size, number = floor(level), part = level - number;
+			float clear = smoothstep(0.45, 0.12, foot / (leaves_of_rock * size)) * smoothstep(0.97, 0.80, up.y);
+			float gap = smoothstep(0.22, 0.04, part) * step(0.25, fract(number * 0.7549 + fine.g * 0.6));  // not every one is open
+			tone *= mix(1.0, (0.78 + 0.44 * fract(sin(number * 12.9898) * 437.585)) * (1.0 - 0.6 * gap), clear);
+			lean += vec3(0.20, 1.0, -0.12) * (smoothstep(0.70, 1.0, part) * 0.45 - gap * 0.5) * clear;
+		}
+	}
+	return tone;
+}
+
 // Beds of harder and softer rock, -1 to 1, slightly tilted and bent. The same as beds() in terrain.py, which makes ledges of them.
 float land_beds(vec3 spot) {
-	float x = spot.x, y = -spot.z;
-	float at = spot.y + 0.20 * x + 0.12 * y + 9.0 * sin(0.011 * x + 1.7 * sin(0.007 * y)) + 6.0 * sin(0.017 * y + 1.5 * sin(0.009 * x));
+	float at = land_bed_level(spot);
 	return tanh(1.3 * sin(0.19 * at) + sin(0.47 * at + 1.3) + 0.7 * sin(0.83 * at + 2.1));
 }
 
-// Leaves of dwarf bamboo in the sun are lighter and yellower than the satellite tells, which looks down into the shade between them as well.
-const vec3 CANE_LEAF = vec3(1.50, 1.30, 0.95);
+// Leaves of dwarf bamboo in the sun are pale as straw. The satellite looks down into the shade between them as well and tells less.
+const vec3 CANE_LEAF = vec3(2.60, 2.05, 2.25);
+
+// A slope of it is all of one plant: whatever the maps tell of the ground below, it is only a little lighter here and darker there. grass: colour of a meadow.
+vec3 land_cane_colour(vec3 here, vec3 grass) {
+	return grass * mix(1.0, dot(here, vec3(0.3333)) / max(dot(grass, vec3(0.3333)), 1e-3), 0.45);
+}
 
 // How much of the green on rock is left high above the last trees, where wind and frost keep it bare. bamboo_from: see ground_cover.gd.
 float land_sheltered(float height, float bamboo_from) {
 	return 1.0 - 0.8 * smoothstep(bamboo_from + 800.0, bamboo_from + 1400.0, height);
 }
 
+// Above the last trees wind, frost and strong sun make the green dark and brown.
+vec3 land_alpine(float height, float bamboo_from) {
+	return mix(vec3(1.0), vec3(0.62, 0.50, 0.62), smoothstep(bamboo_from + 800.0, bamboo_from + 1400.0, height));
+}
+
 // What water and plants do to a wall: rain stains it, plants sit where it has steps. Returns how much is grown over.
 // air: the picture of a cliff from the air. height: of the picture of the rock. level: 0 upright, 1 flat. bed: see land_beds().
 float land_wall(inout vec3 colour, vec4 air, vec3 plants, float height, vec4 fine, vec4 patches, float level, float bed, float cushions) {
-	float grown = smoothstep(0.45, 0.75, (1.0 - air.a) * 0.55 + (fine.r - 0.5) * 0.35 + (height - 0.5) * 0.25 + level * 0.45 - bed * 0.10) * cushions;
+	// fine is the same all the way down a wall, so the cushions hang from the ledges in strips.
+	float grown = smoothstep(0.45, 0.72, (1.0 - air.a) * 0.55 + (fine.r - 0.5) * 0.65 + (fine.g - 0.5) * 0.25 + (height - 0.5) * 0.25 + level * 0.45 - bed * 0.10) * cushions;
 	colour *= mix(0.62, 1.25, smoothstep(0.1, 0.5, dot(air.rgb, vec3(0.333)))) * (1.0 - 0.35 * smoothstep(0.5, 0.8, patches.g)) * (1.0 + 0.16 * bed);
 	colour = mix(colour, plants * min(air.rgb / 0.30, vec3(1.1)) * (0.7 + 0.6 * fine.a), grown);
 	return grown;

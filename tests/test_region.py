@@ -324,3 +324,10 @@ def test_a_landmark_claims_its_land_in_the_frame_of_every_square():
         assert module.replaces(module.house(frame))
     landmarks.settle([module], LocalFrame(24.8, 121.3), lambda x, y: 0 * x, [])
     assert module.claim.shape is None
+
+
+def test_the_tide_covers_level_ground_up_to_the_dike():
+    height = np.full((400, 400), 1.0, np.float32)
+    height[:, :60], height[:, 200:206] = -3.0, 4.0  # sea, flat, dike, land behind it
+    flat = squares.tide_flats(height, height < 0)
+    assert flat[200, 100] == 1 and flat[200, 180] == 1 and flat[200, 300] == 0

@@ -57,15 +57,29 @@ float corner(vec2 uv, vec2 pixel, vec2 e) {
 	return 1.0 - clamp(hidden * corners, 0.0, 0.85) * smoothstep(160.0, 90.0, -p.z);
 }
 
-// Light on the land under broken clouds. Nearby the sun always shines, as if one had waited for it, since shade is dark there already and must not get darker.
-float clouded(vec3 p, float away) {
+// Whether a cloud stands between a place and the sun, 0 to 1.
+float below_cloud(vec3 p, float level) {
 	float up = base + 0.15 * thick - p.y;
-	if (shaded > 0.99 || up < 0.0 || away < 250.0) {
+	vec2 over = p.xz + to_sun.xz / max(to_sun.y, 0.06) * up - moved;
+	return smoothstep(30.0, 330.0, dot(textureLod(heaps, over / span, level).rgb, kind.rgb) * thick) * step(0.0, up);
+}
+
+// Towards the sun haze glows, but not in the shade of a cloud. That makes beams between hills. A very low sun draws the shade out into stripes, so not then.
+float glowing(vec3 eye, vec3 point) {
+	vec3 way = point - eye;
+	float away = length(way), ahead = smoothstep(0.5, 1.0, dot(way / away, to_sun)) * smoothstep(800.0, 3000.0, away) * exp(-away / 20000.0) * smoothstep(0.09, 0.17, to_sun.y);
+	if (shaded > 0.99 || ahead < 0.01) {
 		return 1.0;
 	}
-	vec2 over = p.xz + to_sun.xz / max(to_sun.y, 0.06) * up - moved;
-	float high = dot(textureLod(heaps, over / span, 1.0).rgb, kind.rgb) * thick;
-	return mix(1.0, shaded, smoothstep(30.0, 330.0, high) * smoothstep(250.0, 1100.0, away));
+	return 1.0 - 0.6 * ahead * (below_cloud(eye + way * 0.35, 1.5) + below_cloud(eye + way * 0.65, 1.5) + below_cloud(eye + way * 0.95, 1.5)) / 3.0;
+}
+
+// Light on the land under broken clouds. Nearby the sun always shines, as if one had waited for it, since shade is dark there already and must not get darker.
+float clouded(vec3 p, float away) {
+	if (shaded > 0.99 || away < 250.0) {
+		return 1.0;
+	}
+	return mix(1.0, shaded, below_cloud(p, 1.0) * smoothstep(250.0, 1100.0, away));
 }
 
 void fragment() {
@@ -83,6 +97,6 @@ void fragment() {
 	vec3 eye = to_world[3].xyz, point = (to_world * vec4(spot.xyz / spot.w, 1.0)).xyz;
 	vec4 air = air_between(eye, point);
 	float left = (1.0 - air.w) * clouded(point, distance(eye, point));
-	ALBEDO = air.rgb;
+	ALBEDO = air.rgb * glowing(eye, point);
 	ALPHA = 1.0 - (corners > 0.0 ? left * corner(SCREEN_UV, floor(FRAGCOORD.xy), e) : left);
 }

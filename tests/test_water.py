@@ -144,6 +144,22 @@ def test_a_landmark_can_tell_where_the_ledge_is():
     assert middle[row(-12)] > fall["top"] - 4 and middle[row(-24)] < fall["foot"] + 2
 
 
+def test_spray_before_a_waterfall_is_no_hill():
+    """As at Skógafoss: rapids above the ledge, and a cone of spray over the pool and the gravel beside it."""
+    x, y = np.meshgrid(GRID.x(), GRID.y())
+    ground = np.where(y > 0, 60 + 0.05 * y, 20 + 0.01 * y) + 0.4 * np.maximum(np.abs(x) - 40, 0)
+    ground = np.maximum(ground, 48 + 0.36 * np.minimum(y, 0) - 0.1 * np.abs(x)).astype(np.float32)
+    gravel = {"kind": "natural", "type": "shingle", "shape": "area", "tags": {}, "points": [[9, -10], [30, -10], [30, -120], [9, -120], [9, -10]]}
+    plan = water.plan([*features(), gravel], lambda x, y: sample(ground, GRID, x, y), fall=True)
+    fall = plan["falls"][0]
+    assert fall["top"] == pytest.approx(60, abs=1.5) and fall["foot"] == pytest.approx(18, abs=2.5)
+    local = water.Local(plan, GRID)
+    height, level, _ = water.apply(local, ground, GRID, cut=False)
+    pool, bank = (np.abs(x) < 6) & (y < -20) & (y > -90), (x > 14) & (x < 28) & (y < -20) & (y > -90)
+    assert np.ptp(level[pool]) < 2.5
+    assert height[bank].max() < level[pool].max() + 1.5 and ground[bank].max() > 38
+
+
 def test_no_needle_is_left_at_a_waterfall():
     grid = Grid(101, 2.0)
     height = np.where(grid.x()[None, :] > 40, 50.0, 0.0).repeat(101, 0).astype(np.float32)

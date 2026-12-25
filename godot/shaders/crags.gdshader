@@ -69,10 +69,11 @@ void fragment() {
 	vec4 patches = texture(land_fields, world.xz / 41.0), fine = texture(land_fields, world.xz / 9.0);
 	Skin skin = rock_skin(mix(patches.g, patches.a, 0.25) < 0.42 ? wall.y : wall.x, world / wall.w, n);
 	Skin air = rock_skin(wall.z, world / 50.0, n);
-	vec3 colour = tint * skin.colour.rgb / 0.30;
+	vec3 split = vec3(0.0);
+	vec3 colour = tint * skin.colour.rgb / 0.30 * land_split(world, n, length(fwidth(world)), skin.colour.a, fine, split);
 	float grown = land_wall(colour, air.colour, plants, skin.colour.a, fine, patches, smoothstep(0.35, 0.80, n.y) + 0.35 * smoothstep(0.55, 0.9, n.y), land_beds(world), cushions * land_sheltered(world.y, bamboo_from));
 	ALBEDO = colour * mix(1.0, 0.50, wet * (1.0 - 0.5 * grown));
-	n = normalize(n + skin.lean * mix(0.95, 0.5, grown) + air.lean * 0.5);
+	n = normalize(n + skin.lean * mix(0.95, 0.5, grown) + air.lean * 0.5 + split * (1.0 - grown));
 	ROUGHNESS = mix(0.90, 0.45, wet * (1.0 - 0.6 * grown));
 	SPECULAR = mix(0.28, 0.42, wet);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

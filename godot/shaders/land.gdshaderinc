@@ -136,7 +136,7 @@ vec3 land_growth(vec2 spot, int material, vec3 up) {
 		// A tuft has one colour, that of the lawn within a hand's breadth. That of a single point would make a scrap of paper of it.
 		mood = land_even(mood, textureLod(land_fields, spot / 9.0, 4.0), textureLod(land_fields, land_close(spot), 6.0)) * (1.0 + 0.06 * land_swath(spot, patches));
 	}
-	return growth[material].rgb * land_tint(spot).rgb * mood;
+	return growth[material].rgb * land_tint(spot).rgb * mood * (bamboo_from < 1e5 ? land_alpine(land_height(round(spot / _vertex_spacing)), bamboo_from) : vec3(1.0));
 }
 
 // Evenly spread places in a patch. The first few are spread as evenly as all of them.

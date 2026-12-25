@@ -10,6 +10,8 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+import shapely
+from scipy import ndimage
 
 from ..config import ROOT
 from ..geo import Grid
@@ -21,7 +23,7 @@ from .walks import aside
 TARGET = ROOT / "godot" / "assets" / "town" / "props.land"
 VEHICLES = {"scooter": vehicles.scooter, "car": vehicles.sedan, "hatch": vehicles.hatch, "suv": vehicles.suv, "van": vehicles.van, "truck": vehicles.truck, "bicycle": vehicles.bicycle, "rental": vehicles.rental, "dock": vehicles.dock, "hoop": vehicles.hoop,
             "bus": vehicles.minibus, "escooter": vehicles.escooter, "stand": vehicles.stand}
-KINDS = ("lamp", "post", "pole", "wire", "signal", "hydrant", "mirror", "cone", *VEHICLES)
+KINDS = ("lamp", "post", "pole", "wire", "signal", "hydrant", "mirror", "cone", "stake", "chain", *VEHICLES)
 # How a vertex is shown, kept in the alpha of its colour: plain, painted in the colour of the copy, glass, shining, bare metal.
 PLAIN, PAINT, PANE, SHINE, METAL = 0.0, 0.25, 0.5, 0.75, 1.0
 BLACK, GREY, STEEL = (0.025, 0.025, 0.027), (0.30, 0.30, 0.29), (0.42, 0.43, 0.43)
@@ -133,12 +135,35 @@ def _cone() -> Mesh:
     return m
 
 
+RUST = (0.075, 0.040, 0.026)
+
+
+def _stake() -> Mesh:
+    """An iron post beside a mountain path, driven into the scree."""
+    m = Mesh()
+    m.lathe((0, 0, 0), [(0.0, -0.4), (0.032, -0.4), (0.032, 1.12), (0.0, 1.13)], "painted_metal", RUST, segments=7)
+    m.box((0, 0, 0.98), (0.09, 0.09, 0.05), "painted_metal", (0.055, 0.032, 0.022))
+    return m
+
+
+def _chain() -> Mesh:
+    """One metre along x stands for the way between two iron posts, with a chain hanging down in between. Its links stand crosswise."""
+    m, links = Mesh(), 26
+    t = np.linspace(0, 1, links + 1)
+    line = 0.98 - 0.26 * 4 * t * (1 - t)
+    for k in range(links):
+        a, b, across = (t[k] - 0.006, 0.0, line[k]), (t[k + 1] + 0.006, 0.0, line[k + 1]), 0.020
+        side = np.array([0, across, 0]) if k % 2 else np.array([0, 0, across])
+        m.add(np.array([a + side, b + side, b - side, a - side]), np.array([[0, 1, 2], [0, 2, 3]]), "painted_metal", RUST)
+    return m
+
+
 def models(target: Path = TARGET) -> Path:
     """Write the model of every kind into one file for the game. Vehicles have a second, simple one for further away."""
     from ..region import files
 
     sections = {}
-    makers = {"lamp": _lamp, "post": _post, "pole": _pole, "wire": _wire, "signal": _signal, "hydrant": _hydrant, "mirror": _mirror, "cone": _cone, **VEHICLES, **{f"{kind}_far": partial(make, True) for kind, make in VEHICLES.items()}}
+    makers = {"lamp": _lamp, "post": _post, "pole": _pole, "wire": _wire, "signal": _signal, "hydrant": _hydrant, "mirror": _mirror, "cone": _cone, "stake": _stake, "chain": _chain, **VEHICLES, **{f"{kind}_far": partial(make, True) for kind, make in VEHICLES.items()}}
     for kind, make in makers.items():
         mesh = make()
         rows = []
@@ -205,6 +230,38 @@ def park(cars: list[np.ndarray], scooters: list[np.ndarray], height: np.ndarray,
     return {k: np.concatenate(v) for k, v in found.items()}
 
 
+def rails(features: list[dict], height: np.ndarray, grid: Grid, limit: float, above: float) -> dict[str, np.ndarray]:
+    """Iron posts with a chain where a path crosses steep bare ground above the last trees, on the side where one would fall. above: metres of the last trees."""
+    posts, chains, gap = [], [], 2.2
+    east, south = np.gradient(ndimage.gaussian_filter(height, 1.5), grid.spacing, axis=(1, 0)) if np.isfinite(above) else (None, None)  # upwards
+    for item in features:
+        if east is None or item["kind"] != "highway" or item["type"] not in ("path", "footway", "steps") or item["shape"] != "line" or len(item["points"]) < 2:
+            continue
+        line = shapely.LineString(np.asarray(item["points"], float)[:, :2])
+        p = shapely.get_coordinates(shapely.line_interpolate_point(line, np.arange(0.0, line.length, gap)))
+        if len(p) < 6:
+            continue
+        way = np.gradient(p, axis=0)
+        way /= np.maximum(np.hypot(*way.T), 1e-6)[:, None]
+        fall = np.column_stack([-sample(east, grid, *p.T), sample(south, grid, *p.T)])
+        steep = (np.hypot(*fall.T) > 0.62) & (sample(height, grid, *p.T) > above) & (np.abs(p).max(1) < limit)
+        steep = ndimage.binary_opening(ndimage.binary_closing(steep, iterations=4), iterations=3)
+        out = np.column_stack([-way[:, 1], way[:, 0]])
+        # The rail stays on one side as long as the slope does, and does not cross the path at every bend.
+        side = np.where(ndimage.uniform_filter1d((out * fall).sum(1), 9, mode="nearest") < 0, -1.0, 1.0)
+        q = p + out * side[:, None] * 0.85
+        z = sample(height, grid, *q.T)
+        posts.append(_matrix(*q[steep].T, z[steep], way[steep], (1, 1, 1)))
+        a = np.nonzero(steep[:-1] & steep[1:] & (side[:-1] == side[1:]))[0]
+        if len(a):
+            run = q[a + 1] - q[a]
+            long = np.maximum(np.hypot(*run.T), 0.1)
+            hung = _matrix(*q[a].T, z[a], run / long[:, None], (1, 1, 1), long)
+            hung[:, 4] = z[a + 1] - z[a]
+            chains.append(hung[long < 2 * gap])
+    return {k: np.concatenate(v) for k, v in (("stake", posts), ("chain", chains)) if v and sum(map(len, v))}
+
+
 def off_paths(found: dict[str, np.ndarray], paths: list, height: np.ndarray, kerb: np.ndarray, grid: Grid) -> dict[str, np.ndarray]:
     """Nothing blocks a footpath: lamps along roads stand at its edge, low lamps beside it, and vehicles that would stand on it are left out. Power poles stay, as they do."""
     result = {}
@@ -215,7 +272,7 @@ def off_paths(found: dict[str, np.ndarray], paths: list, height: np.ndarray, ker
         elif kind == "post":
             moved, free = aside(paths, places, 0.25)
             free &= kerb[tuple(np.clip(np.rint(v).astype(int), 0, grid.size - 1) for v in grid.index(*moved.T))] > 0
-        elif kind in ("pole", "wire", "signal"):
+        elif kind in ("pole", "wire", "signal", "stake", "chain"):
             result[kind] = rows
             continue
         else:

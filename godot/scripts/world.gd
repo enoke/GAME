@@ -233,7 +233,8 @@ func _lay_materials(materials: Array) -> void:
 	var cushions := smoothstep(0.95, 1.08, green.y / green.x)  # not in dry country
 	terrain.material.set_shader_param("cushions", cushions)
 	var stone: Dictionary = known["rock"]
-	rock_look = {"wall": Vector4(number.call(stone), number.call(known.get(stone.mate, stone)), air[2], stone.tile), "cushions": cushions}
+	rock_look = {"wall": Vector4(number.call(stone), number.call(known.get(stone.mate, stone)), air[2], stone.tile), "cushions": cushions, "leaves_of_rock": package.info.get("leaves_of_rock", 0.0)}
+	terrain.material.set_shader_param("leaves_of_rock", rock_look.leaves_of_rock)
 
 
 ## A map of how far every place is from the edges of paths and from walls, for the ground and for what grows on it.

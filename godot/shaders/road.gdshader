@@ -138,7 +138,7 @@ void fragment() {
 		colour *= mix(1.0, mix(0.68, 1.10, step(0.6, fract(luck * 29.0))) * mix(1.0, 0.85 + 0.3 * close.b, near), filled);
 		float seal = band(beyond, 0.0, 0.035, grain.y) * step(luck, 0.09) * 0.75;
 		// The base has given way in a few places only, there the surface is crazed. Elsewhere a long crack comes every forty metres or so.
-		float weak = smoothstep(0.80, 0.90, noise(world.xz / 38.0 + 7.0)) * smoothstep(0.25, 0.5, old);
+		float weak = smoothstep(0.87, 0.95, noise(world.xz / 38.0 + 7.0)) * smoothstep(0.25, 0.5, old);
 		float crack = texture(wear, world.xz / 9.7).r * weak * (1.0 - filled);
 		float part = floor(y / 40.0), fate = hash(vec2(part, floor(width * 23.0) + 11.0)), in_part = fract(y / 40.0) * 40.0;
 		float bend = 0.7 * noise(world.xz / 2.3) + 0.16 * noise(world.xz / 0.4) + 0.04 * noise(world.xz / 0.07), thin = 0.004 + 0.006 * noise(world.xz / 1.1);

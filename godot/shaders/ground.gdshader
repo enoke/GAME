@@ -330,6 +330,8 @@ void fragment() {
 	// Colour of the place: the map of the satellite, what is seen from the air, dry and lush patches.
 	vec4 local = textureLod(_color_maps, vec3(fract(UV2), float(max(get_index_coord(UV).z, 0))), log2(max(foot * _vertex_density, 1.0)));
 	vec3 colour = land.colour.rgb * local.rgb;
+	// Under trees hardly any sun arrives. Near the eye their shadows show that, further away none are drawn.
+	colour *= 1.0 - 0.6 * smoothstep(150.0, 500.0, away) * share[litter] / max(total, 1e-4);
 	// Stones in the picture are those of the rock above; where none lies there, plants grow like anywhere else.
 	vec3 mood = land_mood(patches, wide, up, ridge), tuft = mix(min(air.rgb / 0.30, vec3(1.7)), vec3(0.85), air.a) * mood;
 	float swath = mown > 0.0 ? land_swath(spot.xz, patches) * mown * smoothstep(0.6, 0.2, foot) : 0.0;
@@ -337,26 +339,30 @@ void fragment() {
 		tuft = mix(tuft, land_even(mood, fine, textureGrad(land_fields, land_close(spot.xz), land_close(grad_x.xz), land_close(grad_y.xz))) * (1.0 + 0.06 * swath), mown);
 	}
 	tuft *= 1.0 + 0.5 * pow(max(dot(view, sunward), 0.0), 3.0);  // against the sun light comes through the leaves
-	colour *= mix(vec3(1.0), tuft, alive);
+	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
+	tuft = mix(tuft, vec3(dot(tuft, vec3(0.3333))), 0.7 * cane);  // a slope of bamboo is all of one plant
+	colour *= mix(vec3(1.0), tuft * land_alpine(spot.y, bamboo_from), alive);
 	if (habit[first].w > 1.5) {  // algae on concrete where the sun hardly comes, at walls and under trees
 		colour *= mix(vec3(1.0), vec3(0.58, 0.64, 0.40), (1.0 - alive) * smoothstep(0.62, 0.30, sky_seen) * smoothstep(0.38, 0.62, patches.g * 0.5 + fine.r * 0.5));
 	}
-	float cane = smoothstep(bamboo_from - 120.0, bamboo_from + 120.0, spot.y) * smoothstep(bamboo_from + 1300.0, bamboo_from + 1100.0, spot.y) * alive;
-	colour *= mix(vec3(1.0), mix(CANE_LEAF * 0.85, vec3(0.4), smoothstep(100.0, 15.0, away)), cane);  // near the feet one sees the deep shade between the canes
+	colour = mix(colour, land_cane_colour(colour, paint[1].rgb), cane);
+	colour *= mix(vec3(1.0), mix(CANE_LEAF * mix(0.68, 0.40, smoothstep(150.0, 700.0, away)), vec3(0.4), smoothstep(100.0, 15.0, away)), cane);  // near the feet one sees the deep shade between the canes, and far slopes are less than half as bright on photographs
+	vec3 split = vec3(0.0);
 	if (wall && alive < 0.5) {
-		alive = land_wall(colour, air, paint[moss].rgb * local.rgb, land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions * land_sheltered(spot.y, bamboo_from));
+		colour *= land_split(spot, up, foot, land.colour.a, fine, split);
+		alive = land_wall(colour, air, paint[moss].rgb * local.rgb * land_alpine(spot.y, bamboo_from), land.colour.a, fine, patches, smoothstep(0.35, 0.80, up.y), bed, cushions * land_sheltered(spot.y, bamboo_from));
 	}
 
 	// Water darkens what it wets and fills the gaps until they shine.
 	float damp = habit[first].z;
 	float wet = clamp(1.0 - local.a * 1.992, 0.0, 1.0);  // see dampness() in ground.py
-	wet = max(wet, damp * smoothstep(0.52, 0.80, wide.r * 0.45 + (1.0 - patches.r) * 0.55 - ridge * 0.4) * smoothstep(0.80, 0.97, up.y));
+	wet = max(wet, damp * smoothstep(0.52, 0.80, wide.r * 0.45 + (1.0 - mix(patches.r, wide.b, smoothstep(0.06, 0.25, foot))) * 0.55 - ridge * 0.4) * smoothstep(0.80, 0.97, up.y));
 	float soaked = smoothstep(0.0, 0.35, wet * 1.35 - land.colour.a * 0.5);
 	float pool = smoothstep(0.55, 0.70, wet - land.colour.a * 0.6 + (fine.r - 0.5) * 0.3) * smoothstep(0.985, 0.997, up.y);
 	colour *= mix(1.0, 0.50, soaked * (1.0 - 0.5 * alive));
 
 	float relief = mix(1.0, 0.25, pool);
-	vec3 lean = land.lean * mix(1.0, 0.55, alive) * relief;
+	vec3 lean = land.lean * mix(1.0, 0.55, alive) * relief + split * (1.0 - alive);
 	lean += air_lean * (wall ? 0.9 : alive * mix(0.5, 1.1, steep) * (1.0 - mown));
 	lean += vec3(0.56, 0.0, -0.83) * 0.08 * swath;  // the blades lie the way the mower went
 	lean += land_steps(spot, up, patches, foot) * alive;
@@ -369,7 +375,7 @@ void fragment() {
 	SPECULAR = mix(mix(0.28, 0.12 * land_shine(view, sunward), alive), 0.42, soaked);
 	float hollow = mix(1.0, smoothstep(0.05, 0.55, air_bump.b), (wall ? 0.7 : alive * 0.55 * (1.0 - mown)));
 	AO = mix(land.open * hollow, 1.0, pool);
-	AO_LIGHT_AFFECT = 0.55;
+	AO_LIGHT_AFFECT = 0.55 + 0.35 * smoothstep(0.03, 0.045, skin[first].z) * (1.0 - alive);  // between coarse stones the sun does not reach the bottom either
 	AO_LIGHT_AFFECT *= (1.0 - AO) / max(1.0 - AO * sky_seen, 0.01);  // the map counts for the light of the sky only
 	AO *= sky_seen;
 	SPECULAR *= sky_seen;

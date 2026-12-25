@@ -21,9 +21,10 @@ COUNT = len(MATERIALS)
 RATIO_LIMIT = (0.55, 1.6)
 HUE_LIMIT = (0.8, 1.25)
 NARROW = ("asphalt", "paving", "path", "sett")  # too narrow for the satellite, which sees the grass beside them
-PHOTO_GROUPS = {"grass": ("grass", "plant"), "lawn": ("grass",), "paddy": ("grass", "plant"), "moss": ("grass", "grass", "grass", "plant", "mountain"), "rock": ("rock",), "scree": ("rock", "earth"), "gravel": ("earth", "rock"),
+PHOTO_GROUPS = {"grass": ("grass", "plant"), "lawn": ("grass",), "paddy": ("grass", "plant"), "moss": ("grass", "grass", "grass", "plant", "mountain"), "rock": ("stone", "rock"), "scree": ("stone", "rock"), "gravel": ("earth", "rock"),
                 "sand": ("sand",), "path": ("earth",), "soil": ("earth",)}
 KIN = (("grass", "moss", "forest", "lawn", "paddy"), ("rock", "scree", "gravel", "path", "soil"))  # what is dark in one place makes its kin dark there too
+NOON = np.array([1.04, 1.0, 0.89])  # what the sun of the game makes of grey stone, which a camera shows as grey
 YARD = [0.118, 0.114, 0.106]  # old concrete, grey from dust and rain
 SETTS = {"sett", "cobblestone", "unhewn_cobblestone"}
 PAVED = {"asphalt", "paved", "concrete", "chipseal"}
@@ -520,6 +521,8 @@ def palette(share: np.ndarray, reflect: np.ndarray, photos: dict) -> list[dict]:
             photo = np.average(photo, axis=0, weights=[g["photos"] for g in groups])
             # The satellite image averages the whole year. Photos show the green season.
             weight = (0.85 if material.key in KIN[0] and photo[0] < hue[0] else 0.6) * count / (count + 5)
+            if "stone" in PHOTO_GROUPS[material.key] and "stone" in photos:  # the satellite mixes it with what grows and lies between
+                weight, photo = count / (count + 1), photo - np.log(NOON)
             hue = hue * (1 - weight) + photo * weight
         elif seen and material.key in KIN[0]:
             # Without photos the yearly average may show autumn or dry colours. Lean towards summer.
@@ -581,7 +584,7 @@ def dampness(height: np.ndarray, grid: Grid, wet: np.ndarray, level: np.ndarray,
     for fall in falls:
         drop = fall["top"] - fall["foot"]
         middle = np.array([fall["x"], fall["y"]]) + np.array(fall["ahead"]) * 0.3 * drop
-        damp = np.maximum(damp, 0.9 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (0.75 * drop + 6)) ** 2)))
+        damp = np.maximum(damp, 0.9 * np.exp(-((np.hypot(x[None] - middle[0], y[:, None] - middle[1]) / (1.05 * drop + 6)) ** 2)))
     return damp.astype(np.float32)
 
 

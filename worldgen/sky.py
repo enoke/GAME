@@ -16,7 +16,8 @@ from .config import ROOT
 TARGET = ROOT / "godot" / "assets" / "sky" / "sky.land"
 GROUND, TOP = 6360.0e3, 6450.0e3
 SUN = np.array([-16, -13, -11, -9, -7.5, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4.5, 6, 8, 10.5, 14, 18, 23, 29, 36, 45, 55, 66, 78, 90.0])  # degrees
-DUST = np.array([0.05, 0.11, 0.30])  # share of light that dust takes out of a ray from the zenith, as -ln
+DUST = np.array([0.05, 0.05, 0.11, 0.30])  # share of light that dust takes out of a ray from the zenith at the sea, as -ln
+EYE = np.array([3000.0, 60.0, 60.0, 60.0])  # metres above the sea. High mountains stand above the dust and a third of the air: their sky is deep blue.
 ROWS, COLUMNS = 64, 32  # height above the horizon and direction from the sun, both finer near 0
 
 WAVES = np.arange(380.0, 721.0, 20.0)  # nm
@@ -116,17 +117,17 @@ def _bounces(height, up):
     return second / len(z) / (1 - onward / len(z))
 
 
-def _sky(altitude: float):
+def _sky(altitude: float, height: float):
     """Radiance for every direction of the table, and the light of the sun."""
     rise = (np.arange(ROWS) / (ROWS - 1)) ** 2 * np.pi / 2
     turn = (np.arange(COLUMNS) / (COLUMNS - 1)) ** 2 * np.pi
     rise, turn = np.meshgrid(rise, turn, indexing="ij")
-    eye = np.full(rise.shape, 60.0)
+    eye = np.full(rise.shape, height)
     up, a = np.sin(rise), np.radians(altitude)
     toward = up * np.sin(a) + np.cos(rise) * np.cos(a) * np.cos(turn)
     t, part, high = _along(eye, up, 60)
     air, dust, lost = _layers(high)
-    sun = np.clip(((GROUND + 60) * np.sin(a) + t * toward[..., None]) / (GROUND + high), -1, 1)
+    sun = np.clip(((GROUND + height) * np.sin(a) + t * toward[..., None]) / (GROUND + high), -1, 1)
     slice_through = np.exp(-lost * part[..., None])
     before = np.cumprod(np.concatenate([np.ones_like(slice_through[..., :1, :]), slice_through[..., :-1, :]], -2), -2)
     # Dust throws most light onwards, a little back.
@@ -134,7 +135,7 @@ def _sky(altitude: float):
     of_air, of_dust = 3 / (16 * np.pi) * (1 + toward**2), 0.97 * lobe(0.72) + 0.03 * lobe(-0.3)
     light = (air * of_air[..., None, None] + dust * of_dust[..., None, None]) * _sunlit(high, sun) + (air + dust) * _more(high, sun)
     spectrum = (before * (1 - slice_through) / np.maximum(lost, 1e-20) * light).sum(-2)
-    direct = _through(np.array([60.0]), np.array([np.sin(np.radians(max(altitude, 0.0)))]))[0]
+    direct = _through(np.array([height]), np.array([np.sin(np.radians(max(altitude, 0.0)))]))[0]
     return spectrum * np.pi * SUNLIGHT, direct * SUNLIGHT
 
 
@@ -143,16 +144,16 @@ def make(target: Path = TARGET) -> Path:
 
     global _dust, _sunlit, _more
     skies, suns = [], []
-    for _dust in DUST:
+    for _dust, height in zip(DUST, EYE):
         _sunlit = _Table(_through, 64, 128)
         _more = _Table(_bounces, 24, 48)
         for altitude in SUN:
-            sky, sun = _sky(altitude)
+            sky, sun = _sky(altitude, height)
             skies.append(_colour(sky))
             suns.append(_colour(sun))
     skies, suns = np.array(skies), np.array(suns)
     # The camera is set to daylight: what sun and sky together light at noon is white.
-    noon = int(np.argmin(np.abs(SUN - 55)))
+    noon = len(SUN) + int(np.argmin(np.abs(SUN - 55)))  # at the sea
     white = suns[noon] * np.sin(np.radians(55)) + _shine(skies[noon])
     white = white / white[1] * _colour(SUNLIGHT)[1]
     skies, suns = np.maximum(skies / white, 0), np.maximum(suns / white, 0)

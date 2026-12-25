@@ -11,6 +11,8 @@ const CARDS := 4000
 const PLANTS := 1600
 const STONES := 600
 const FAR_STONES := 200  # the first of them reach further than thirty metres
+const PLATE_SIDE := 8.0
+const PLATES := 2400
 const FROND_PLANTS := 320
 const CRAG_SIDE := 48.0
 const CRAGS := 420
@@ -40,6 +42,7 @@ var _layers: Array[Dictionary] = []
 var _vague := {}  # patches over land that has not been read yet
 var _last := Vector2.INF
 var _rock := -1
+var _loose := [-1, -1]  # numbers of scree and gravel
 
 
 ## Dwarf bamboo covers the mountains of East Asia above the woods. Metres above the sea.
@@ -83,6 +86,12 @@ func build(terrain: Terrain3D, materials: Array, latitude: float, longitude: flo
 	_add("res://shaders/stones.gdshader", GRASS_SIDE, _pebbles(), 60.0)
 	_layers[-1].steps = [12.0, 32.0]
 	_layers[-1].rocky = true
+	var plates := _add("res://shaders/stones.gdshader", PLATE_SIDE, _plates(), 24.0)
+	plates.set_shader_parameter("plates", float(PLATES))
+	_layers[-1].steps = [6.0]
+	_layers[-1].strewn = {}
+	_layers[-1].rocky = true
+	_loose = [keys.find("scree"), keys.find("gravel")]
 	if _rock >= 0:
 		_add("res://shaders/crags.gdshader", CRAG_SIDE, _blocks(), 320.0)
 		_layers[-1].steps = [40.0]
@@ -141,6 +150,8 @@ func refresh() -> void:
 	for layer in _layers:
 		if layer.has("steep"):
 			layer.steep.clear()
+		if layer.has("strewn"):
+			layer.strewn.clear()
 		var rid: RID = layer.material.get_rid()
 		if layer.has("rocky"):
 			RenderingServer.material_set_param(rid, "skins", _terrain.assets.get_albedo_array_rid())
@@ -173,7 +184,7 @@ func follow(spot: Vector3, ground: float) -> void:
 			for column in range(-steps, steps + 1):
 				var cell := Vector2i(middle) + Vector2i(column, row)
 				var box := Rect2(Vector2(cell) * side, Vector2.ONE * side)
-				if flat.clamp(box.position, box.end).distance_to(flat) < distance and (not layer.has("steep") or _is_steep(layer.steep, cell, side)):
+				if flat.clamp(box.position, box.end).distance_to(flat) < distance and (not layer.has("steep") or _is_steep(layer.steep, cell, side)) and (not layer.has("strewn") or _is_strewn(layer.strewn, cell, side)):
 					wanted[cell] = true
 		var spare: Array[MeshInstance3D] = []
 		for cell: Vector2i in nodes.keys():
@@ -235,6 +246,19 @@ func _is_steep(known: Dictionary, cell: Vector2i, side: float) -> bool:
 					found = true
 		known[cell] = span if found else null
 	return known[cell] != null
+
+
+## Whether a patch has scree or gravel. Only there loose pieces cover the ground.
+func _is_strewn(known: Dictionary, cell: Vector2i, side: float) -> bool:
+	if not known.has(cell):
+		known[cell] = false
+		for i in 25:
+			var place := Vector3((cell.x + (i % 5) / 4.0) * side, 0, (cell.y + (i / 5) / 4.0) * side)
+			for id: int in [_terrain.data.get_control_base_id(place), _terrain.data.get_control_overlay_id(place)]:
+				if id in _loose:
+					known[cell] = true
+					return true
+	return known[cell]
 
 
 static func _pack(points: PackedVector3Array, uvs: PackedVector2Array, numbers: PackedVector2Array, normals: PackedVector3Array, order: PackedInt32Array) -> ArrayMesh:
@@ -352,6 +376,51 @@ static func _pebbles() -> Array:
 	if not _meshes.has("pebbles"):
 		_meshes.pebbles = [_stones(STONES, 14, 8, 9), _stones(STONES, 8, 4, 9), _stones(FAR_STONES, 5, 3, 9)]
 	return _meshes.pebbles
+
+
+## Flat broken pieces with sharp edges, the wide ones first; further away only those.
+static func _plates() -> Array:
+	if _meshes.has("plates"):
+		return _meshes.plates
+	var dice := RandomNumberGenerator.new()
+	dice.seed = 8
+	var shapes := []  # corners and normals of eight pieces
+	for i in 8:
+		var around := 5 + i % 3
+		var top := PackedVector3Array()
+		var foot := PackedVector3Array()
+		for k in around:
+			var turn := (k + dice.randf_range(-0.32, 0.32)) * TAU / around
+			var out := dice.randf_range(0.34, 0.56)
+			var rise := dice.randf_range(0.36, 0.5)
+			top.append(Vector3(cos(turn) * out, rise, sin(turn) * out))
+			foot.append(Vector3(cos(turn) * out * 1.12, -0.5, sin(turn) * out * 1.12))
+		var points := PackedVector3Array()
+		var normals := PackedVector3Array()
+		for k in range(1, around - 1):
+			points.append_array([top[0], top[k], top[k + 1]])
+			for n in 3:
+				normals.append(Vector3.UP)
+		for k in around:
+			var next := (k + 1) % around
+			points.append_array([top[k], foot[k], top[next], top[next], foot[k], foot[next]])
+			var way := (foot[k] - top[k]).cross(top[next] - top[k]).normalized()
+			for n in 6:
+				normals.append(way if way.dot(top[k] * Vector3(1, 0, 1)) > 0.0 else -way)
+		shapes.append([points, normals])
+	var result := []
+	for count: int in [PLATES, PLATES / 4]:
+		var points := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var numbers := PackedVector2Array()
+		for plate in count:
+			points.append_array(shapes[plate % 8][0])
+			normals.append_array(shapes[plate % 8][1])
+			for k in shapes[plate % 8][0].size():
+				numbers.append(Vector2(plate, 6))
+		result.append(_pack(points, PackedVector2Array(), numbers, normals, PackedInt32Array(range(points.size()))))
+	_meshes.plates = result
+	return result
 
 
 ## Ledges of rock, near and further away.

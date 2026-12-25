@@ -10,6 +10,7 @@ from worldgen.compose import drainage, ground, guess, planting
 from worldgen.config import SCENES_DIR
 from worldgen.geo import Grid
 from worldgen.materials import INDEX, MATERIALS, neutral
+from worldgen.sources import geology
 from worldgen.sources import landcover as lc
 
 GRID = Grid(256, 2.0)
@@ -109,6 +110,25 @@ def test_photo_filters():
     assert not photo_colours.colourless(Image.fromarray(green))
     summary = photo_colours.summarise([{"grass": {"rgb": np.array([0.08, 0.1, 0.03])}}] * 4 + [{"rock": {"rgb": np.array([0.1, 0.1, 0.1])}}])
     assert summary["grass"]["red_green"] == pytest.approx(0.8, abs=0.01) and "rock" not in summary
+
+
+def test_stone_takes_its_colour_from_the_photographs():
+    # Left a grey wall, right a green slope, which the labels both call a mountain.
+    image = np.zeros((128, 128, 3), np.float32)
+    image[:, :64], image[:, 64:] = colour.to_srgb(np.array([0.11, 0.10, 0.10])), colour.to_srgb(np.array([0.07, 0.10, 0.03]))
+    masks = {name: np.zeros((128, 128), bool) for name in ("mountain", "rock", "earth")} | {"mountain": np.ones((128, 128), bool)}
+    seen = photo_colours.measure(Image.fromarray((image * 255).astype(np.uint8)), masks)
+    assert seen["stone"]["share"] == pytest.approx(0.5) and seen["stone"]["rgb"][2] / seen["stone"]["rgb"][1] == pytest.approx(1.0, abs=0.05)
+    share = np.zeros((len(MATERIALS), GRID.size, GRID.size), np.float32)
+    share[INDEX["rock"]] = 1
+    brown = flat([0.12, 0.10, 0.06, 0.12])
+    before, after = (next(m for m in ground.palette(share, brown, photos) if m["key"] == "rock")["rgb"] for photos in ({}, photo_colours.summarise([seen] * 12)))
+    assert before[2] / before[1] < 0.65 and after[2] / after[1] > 0.90
+
+
+@pytest.mark.parametrize("words, metres", [(["Slate Formation"], 0.14), (["Sediment", "Limestone"], 0.50), (["Alluvium", "Basalt flows"], 0.0), ([], 0.0)])
+def test_the_geological_map_tells_how_rock_splits(words, metres):
+    assert geology.thickness([{"name": word, "lith": "sedimentary" if word == "Sediment" else ""} for word in words]) == metres
 
 
 @pytest.mark.parametrize("folder", SCENES, ids=lambda p: p.name)

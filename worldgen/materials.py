@@ -59,7 +59,7 @@ MATERIALS = [
     Material("path", "rocky_trail", "步道", 2.2, (0.160, 0.145, 0.120), relief=0.02, gaps=0.6, mate="soil", share=0.3, damp=0.1),
     Material("soil", "dirt_floor", "泥土", 2.07, (0.095, 0.072, 0.048), relief=0.02, gaps=0.5, damp=0.3),
     Material("snow", "snow_02", "雪", 5.0, (0.800, 0.830, 0.870), relief=0.02, gaps=0.1),
-    Material("forest", "forest_leaves_03", "林地", 2.3, (0.070, 0.058, 0.038), relief=0.03, gaps=0.8, mate="litter", share=0.5),
+    Material("forest", "forest_leaves_03", "林地", 2.3, (0.100, 0.083, 0.055), relief=0.03, gaps=0.8, mate="litter", share=0.5),
     Material("asphalt", "asphalt_pit_lane", "柏油", 2.0, (0.075, 0.075, 0.078), variety=0.2, relief=0.003, gaps=0.2),
     Material("paving", "precast_stone_paving", "鋪面", 2.24, (0.200, 0.185, 0.165), variety=0.4, relief=0.008, gaps=0.5, laid=1),
     Material("sett", "cobblestone_05", "石塊路", 2.4, (0.100, 0.095, 0.085), variety=0.3, relief=0.03, gaps=0.8, laid=1),
@@ -70,7 +70,7 @@ MATERIALS = [
 MATES = [
     Material("columns", "marble_cliff_01", "裂岩", 4.3, (0.105, 0.098, 0.090), variety=0.3, relief=0.10, gaps=0.9),
     Material("cobbles", "ganges_river_pebbles", "卵石", 2.16, (0.115, 0.110, 0.102), variety=0.45, relief=0.05, gaps=0.85),
-    Material("litter", "mud_forest", "落葉泥地", 2.35, (0.070, 0.058, 0.038), relief=0.03, gaps=0.6),
+    Material("litter", "mud_forest", "落葉泥地", 2.35, (0.100, 0.083, 0.055), relief=0.03, gaps=0.6),
 ]
 # Photographs from the air, for what one sees of a slope or a meadow from further away: outcrops, tufts, worn places.
 AERIAL = [
@@ -110,7 +110,7 @@ LAID = [
     Material("poured", "concrete_floor_worn_001", "水泥", 4.0, (0.210, 0.205, 0.190), variety=0.3),
     Material("tar", "asphalt_pit_lane", "柏油", 2.0, (0.095, 0.095, 0.095), variety=0.2),
     Material("setts", "cobblestone_05", "石塊", 2.4, (0.110, 0.105, 0.095), variety=0.3),
-    Material("leaves", "forest_leaves_03", "落葉", 2.3, (0.070, 0.058, 0.038)),
+    Material("leaves", "forest_leaves_03", "落葉", 2.3, (0.100, 0.083, 0.055)),
 ]
 INDEX = {m.key: i for i, m in enumerate(MATERIALS)}
 

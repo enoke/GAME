@@ -177,3 +177,36 @@ def test_a_tree_alone_in_a_lawn_has_a_trunk_and_a_high_crown():
     clear = lambda trees: np.mean([KINDS[NAMES[k]].clear for k in trees["kind"]])
     assert high(mown) > 6 > 4.5 > high(wild)
     assert clear(mown) > 0.28 > clear(wild)
+
+
+def test_a_wood_on_a_slope_hides_its_floor_and_has_no_hole_where_only_the_map_of_leaves_has_one():
+    slope = 60 + np.arange(SIDE)[:, None] * np.ones(SIDE) * 0.9
+    leaves = np.random.default_rng(3).uniform(13, 16, (SIDE, SIDE)).astype(np.float32)
+    leaves[100:122, 100:122] = 0
+    trees = plant(leaves, cover=lc.TREE, material="forest", height=slope)
+    inside = (np.abs(trees["x"]) < 200) & (np.abs(trees["y"]) < 200)
+    x, y, reach = trees["x"], trees["y"], np.array([KINDS[n].width for n in NAMES])[trees["kind"]] * trees["height"] / 2
+    spots = np.random.default_rng(4).uniform(-190, 190, (1500, 2))
+    covered = [(np.hypot(x - a, y - b) < reach * 1.1).any() for a, b in spots]
+    assert inside.sum() > 500 and np.mean(covered) > 0.88
+    row, column = GRID.index(x, y)
+    hole = (row > 104) & (row < 118) & (column > 104) & (column < 118)
+    assert trees["height"][hole].max() > 9
+
+
+def test_creeping_juniper_covers_the_slopes_above_the_last_trees():
+    slope = 3650 + np.arange(SIDE)[:, None] * np.ones(SIDE) * 0.9
+    bare = np.zeros((SIDE, SIDE), np.float32)
+    trees = plant(bare, cover=lc.TREE, height=slope)
+    creeping = trees["kind"] == NAMES.index("creeper")
+    assert creeping.sum() > 5000 and trees["height"][creeping].max() < 4.5 and np.median(trees["height"]) < 1.6
+    assert (plant(bare, cover=lc.GRASS, height=slope)["kind"] == NAMES.index("creeper")).sum() < 100  # dwarf bamboo
+    assert "creeper" not in names(plant(bare, cover=lc.TREE, height=slope - 1200))
+
+
+def test_nothing_grows_where_the_tide_comes_in():
+    east = np.arange(SIDE) * np.ones((SIDE, 1))
+    height = np.where(east < 100, -0.5, np.where(east < 180, 1.0, np.where(east < 184, 4.0, 1.0)))  # sea, mud, dike, fields
+    trees = plant(np.full((SIDE, SIDE), 9.0, np.float32), cover=np.where(east < 100, lc.WATER, lc.TREE), height=height)
+    column = GRID.index(trees["x"], trees["y"])[1]
+    assert not ((column > 112) & (column < 168)).any() and (column > 190).sum() > 100

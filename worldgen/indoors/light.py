@@ -18,7 +18,8 @@ import io
 import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
-from shapely import contains_xy, prepare
+from shapely import contains_xy, prepare, union_all
+from shapely.geometry import Polygon
 
 CELL = 0.2  # metres
 BOUNCE = 0.55  # share of the light that walls, floor and ceiling give back
@@ -27,6 +28,7 @@ EDGE = 0.30  # how much darker a floor is right beside a wall
 TALLEST = 3.0  # height of a cover that fills the alpha of the lower half
 HALL = 4.4  # a room higher than this gets the third part
 ROOF = 0.45  # share of the sky's light that comes through a roof of glass with louvres
+VAULT = 0.16  # the same for the vaults of skylights, whose glass stands upright on the side away from the sun
 HIGHEST = (12.0, 25.0)  # heights of windows and of halls that fill green and blue of the third part
 
 
@@ -60,8 +62,15 @@ def _daylight(p: np.ndarray, glass: list, area: float, high: float, level: float
     return total
 
 
-def _from_above(p: np.ndarray, shape, drop: float) -> np.ndarray:
-    """Share of the sky's light that places get through a roof of glass, drop metres above them."""
+def skylights(house, level):
+    """Where the ceiling of a storey opens to skylights on the roof. A house has them as skylights = [dict(level, ring in campus metres)], storeys
+    counted from 1."""
+    own = [s["ring"] for s in house.spec.get("skylights", ()) if s["level"] == level.index - house.levels[0].index + 1]
+    return union_all([house.local_shape(Polygon(ring)) for ring in own])
+
+
+def _from_above(p: np.ndarray, shape, drop: float, share: float = ROOF) -> np.ndarray:
+    """Share of the sky's light that places get through glass above them, drop metres higher. share: how much of it the glass lets in."""
     x0, y0, x1, y1 = shape.bounds
     size = max(1.0, np.sqrt((x1 - x0) * (y1 - y0) / 900))
     spots = np.stack(np.meshgrid(np.arange(x0 + size / 2, x1, size), np.arange(y0 + size / 2, y1, size)), -1).reshape(-1, 2)
@@ -69,7 +78,7 @@ def _from_above(p: np.ndarray, shape, drop: float) -> np.ndarray:
     for start in range(0, len(p), 20000):
         away = ((p[start:start + 20000, None] - spots[None]) ** 2).sum(2) + drop * drop
         total[start:start + 20000] = (drop * drop / (np.pi * away * away)).sum(1) * size * size
-    return ROOF * total
+    return share * total
 
 
 def _passages(storey) -> list[tuple]:
@@ -128,7 +137,7 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
     day, lamp, shade, gleam, east, north, beam, tall, above, middle, hall = (np.zeros((ny, nx)) for _ in range(11))
     known = np.zeros((ny, nx), bool)
     lamps = np.array([(v[0], v[1]) for v in storey.lamps]).reshape(-1, 2)
-    ways, places = _passages(storey), {}
+    ways, places, open_sky = _passages(storey), {}, skylights(storey.house, storey.level)
     windows = [[(*w, 1.0) for w in glass] for glass in storey.glass]
     for c, u, half, top, before, behind, share in ways:
         if min(before, behind) < 0:  # a glass door to the street
@@ -161,6 +170,8 @@ def chart(storey, items: list[tuple], pieces: dict) -> tuple[bytes, list[float]]
         open_roof = high > HALL and storey.look(room).get("ceiling") == "louvres"
         if open_roof:
             sky[:, 0] += _from_above(p, shape, high - 0.8)
+        elif shape.intersection(open_sky).area > 1.0:
+            sky[:, 0] += _from_above(p, shape.intersection(open_sky), high - 0.8, VAULT)
         day[at][inside] = spread(sky[:, 0]) * corner
         if high > HALL:
             above[at][inside] = spread(_daylight(p, glass, inner.area, high, high - 1.0)[:, 0] + (ROOF * 0.8 if open_roof else 0.0))

@@ -54,10 +54,12 @@ void vertex() {
 	int material = left > 0.0 ? land_material(spot, dice) : -1;
 	float tall = 0.0;
 	mown = 0.0;
+	float alone = 0.0;  // 1 where little grows, so that every tuft is seen for itself
 	vec4 land = vec4(0.0, 1.0, 0.0, -1e5);
 	if (material >= 0 && material < 16 && grows[material].x > 0.0) {
 		vec4 kind = grows[material], sort = sorts[material];
 		float patchy = noise(spot / 7.0) * 0.6 + noise(spot / 1.7) * 0.4;
+		alone = step(kind.y, 0.3);
 		bool cane = land_cane(spot, material, patchy);
 		if (cane || land_crowd(spot, kind.y, patchy) * left_on_lawn(spot, material) > hash(spot.yx * 53.0)) {
 			layer = sort.x + (sort.x == 0.0 ? step(0.5, more) : 0.0);
@@ -85,7 +87,7 @@ void vertex() {
 	// Where one looks down on a slope, cards would lie on it like scales, and like strokes of a brush on a mown lawn.
 	vec3 eye = CAMERA_POSITION_WORLD - vec3(spot.x, land.w, spot.y);
 	float above = dot(normalize(eye), land.xyz);
-	left *= 1.0 - (mown > 0.5 ? smoothstep(0.22, 0.60, above) : smoothstep(0.14, 0.42, above) * smoothstep(7.0, 22.0, length(eye)));
+	left *= 1.0 - (mown > 0.5 ? smoothstep(0.22, 0.60, above) : smoothstep(0.14, 0.42, above) * max(alone, smoothstep(7.0, 22.0, length(eye))));
 	left *= layer == BAMBOO ? 1.0 - smoothstep(0.30, 0.55, above) * smoothstep(7.0, 4.0, length(eye)) : 1.0;  // there grow real leaves
 	if (land.w < -9e4 || land.y < 0.58 || left < 0.1) {
 		VERTEX = vec3(0.0, -1e5, 0.0);
@@ -103,13 +105,15 @@ void vertex() {
 		VERTEX = at;
 		extent = vec2(wide, tall * left);
 		skyward = normalize(land.xyz + (lean * 0.30 + across * UV2.y * 0.35) * smoothstep(40.0, 6.0, away) * (1.0 - mown));
-		ground = land_growth(spot, material, land.xyz) * mix(1.0, 0.85 + 0.3 * hash(spot * 7.0), (1.0 - mown) * (layer == BAMBOO ? 0.4 : 1.0)) * (layer == BAMBOO ? CANE_LEAF : vec3(1.0));
+		ground = land_growth(spot, material, land.xyz);
+		ground = layer == BAMBOO ? land_cane_colour(ground, growth[1].rgb) : ground;
+		ground *= mix(1.0, 0.85 + 0.3 * hash(spot * 7.0), (1.0 - mown) * (layer == BAMBOO ? 0.4 : 1.0)) * (layer == BAMBOO ? CANE_LEAF : vec3(1.0));
 		if (!whole) {
 			UV.x = (UV.x + step(0.5, hash(spot * 17.0))) * 0.5;
 		}
 	}
 	streak = floor(dice * 977.0);
-	low = smoothstep(0.32, 0.12, tall) * (1.0 - mown);
+	low = smoothstep(0.32, 0.12, tall) * (1.0 - max(mown, alone));
 	MODELVIEW_MATRIX = VIEW_MATRIX;
 }
 
@@ -136,7 +140,7 @@ void fragment() {
 		// A card that stands alone is a bush and not a square. Between its leaves one sees into the dark, at its rim through it.
 		float crown = sqrt(max(1.0 - beside * beside, 0.0)) * (0.75 + 0.35 * noise(vec2(beside * 3.0 + streak, streak))) - at.y / extent.y;
 		ALPHA = crown > (one > 0.0 ? 0.0 : 0.30) ? 1.0 : 0.0;
-		skin = one == 0.0 ? vec3(0.20) : (0.45 + 1.35 * light) * (hue > 0.92 ? vec3(1.6, 1.25, 1.25) : mix(vec3(0.85, 1.05, 0.75), vec3(1.20, 1.12, 0.70), hue));
+		skin = one == 0.0 ? vec3(0.20) : (0.45 + 1.35 * light) * (hue > 0.92 ? vec3(1.6, 1.25, 1.25) : mix(vec3(0.92, 1.05, 0.84), vec3(1.14, 1.10, 0.82), hue));
 	}
 	if (mown > 0.5) {
 		// Blades of 4 mm, or as wide as a pixel. At their feet they have the colour of the ground, so that no card stands out.

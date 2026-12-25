@@ -5,7 +5,7 @@ extends Node3D
 
 const LOAD := 24.0  # metres from a door. Nothing inside shows before its leaves open, see "doorway" in surface.gdshader.
 const DROP := 45.0
-const LEAF := ["leaf_plain", "leaf_steel", "leaf_wood", "leaf_glazed", "leaf_lift"]
+const LEAF := ["leaf_plain", "leaf_steel", "leaf_wood", "leaf_glazed", "leaf_lift", "leaf_cream", "leaf_louvre", "leaf_blue", "leaf_cherry"]
 const SWING := 1.75  # radians that a door opens
 const SIGNS := 10
 const HEAP := 4500  # corners in one piece of what is solid: the physics sorts the triangles when they are added, 60 ms for a whole storey

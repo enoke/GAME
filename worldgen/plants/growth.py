@@ -45,6 +45,7 @@ class Kind:
     crooked: float = 1.0
     hanging: float = 0.0
     storeys: int = 0  # masses lie in flat layers around the trunk
+    clipped: bool = False  # masses are cushions on bare arms, one of them on top
     solid: bool = True  # the trunk stops the player
 
 
@@ -81,7 +82,9 @@ KINDS = {
     "juniper": Kind("scale", "cedar", 5, width=0.64, clear=0.04, trunk=0.022, lobes=52, close=0.72, flat=1.5, belly=0.16, foot=0.9, fork=0.9, twigs=2600, cards=1000, droop=-1.2, crooked=0.6),
     "hedge": Kind("shrub", "hackberry", 1.1, form="hedge", width=1.0, solid=False),
     "alstonia": Kind("laurel", "hackberry", 11, width=0.60, clear=0.42, trunk=0.012, lobes=18, flat=0.13, storeys=3, fork=0.96, twigs=850, cards=230, crooked=0.35),
-    "araucaria": Kind("cedar", "cedar", 16, form="cone", width=0.31, clear=0.09, trunk=0.012, twigs=900, cards=1000),
+    "araucaria": Kind("cedar", "cedar", 22, form="cone", width=0.27, clear=0.07, trunk=0.011, twigs=1200, cards=1200),
+    "creeper": Kind("mat", "cedar", 1.5, width=1.75, clear=0.02, trunk=0.022, lobes=18, close=0.78, flat=0.80, belly=0.25, foot=0.95, twigs=520, cards=130, stems=4, droop=-0.8, crooked=1.5, solid=False),
+    "clipped": Kind("shrub", "cedar", 4.5, width=0.74, clear=0.24, trunk=0.021, lobes=8, close=0.70, flat=0.50, fork=0.80, twigs=2300, cards=560, crooked=1.8, clipped=True),
 }
 NAMES = list(KINDS)
 DEEP = 0.8  # metres that a trunk goes on below the ground, which may slope or lie a little lower than planned
@@ -364,6 +367,11 @@ def _crown_frame(name: str, variant: int) -> tuple:
         turn = np.arange(kind.lobes) * 2 * np.pi * kind.storeys / kind.lobes + floor * 0.7 + dice.normal(0, 0.2, kind.lobes)
         centre = np.stack([np.cos(turn) * out, low + tall * rise + dice.normal(0, 0.008 * high, kind.lobes), np.sin(turn) * out], 1)
         sizes = reach * (1 - 0.4 * rise**2) * dice.uniform(0.36, 0.52, kind.lobes)
+    if kind.clipped:  # as gardeners in Taiwan and Japan keep pines and 羅漢松
+        rise, turn = np.linspace(0, 1, kind.lobes), np.arange(kind.lobes) * 2.4 + dice.normal(0, 0.25, kind.lobes)
+        out = reach * (0.66 - 0.22 * rise) * dice.uniform(0.88, 1.08, kind.lobes) * (rise < 1)
+        centre = np.stack([np.cos(turn) * out, low + tall * (0.06 + 0.76 * rise), np.sin(turn) * out], 1)
+        sizes = reach * np.where(rise < 1, 0.40 - 0.10 * rise, 0.46) * dice.uniform(0.92, 1.08, kind.lobes)
 
     # Where leaves want light: on the upper and outer side of every mass.
     count = int(np.clip(kind.twigs * 0.6, 110, 1100))
@@ -449,7 +457,7 @@ def _cone_frame(name: str, variant: int) -> tuple:
     at = lambda level: np.stack([np.interp(level, steps, trunk[:, k]) for k in range(3)], -1)
     paths = [(trunk, thick)]
     fans = []  # branches that bear leaves
-    count = {"cedar": 150, "column_cypress": 170, "bald_cypress": 120, "larch": 110, "fir": 150, "hemlock": 74, "snag": 34, "araucaria": 168}[name]
+    count = {"cedar": 150, "column_cypress": 170, "bald_cypress": 120, "larch": 110, "fir": 150, "hemlock": 74, "snag": 34, "araucaria": 224}[name]
     share = (np.arange(count) + dice.uniform(0, 1, count)) / count
     share = 1 - (1 - share) ** (0.85 if not old else 1.0)
     if old:  # branches stand in separate storeys

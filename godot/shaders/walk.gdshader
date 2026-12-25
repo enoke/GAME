@@ -13,6 +13,7 @@ uniform sampler2DArray bumps : hint_default_white, filter_linear_mipmap_anisotro
 uniform sampler2D wear : filter_linear_mipmap_anisotropic, repeat_enable;  // see markings.py: cracks, stains, grit, tarred joints
 
 const int SLABS = 0, PAVERS = 1, WAVES = 2, PEBBLES = 3, GRANITE = 4, TURFSTONE = 5, POURED = 6, TAR = 7, SETTS = 8, LEAVES = 9;
+const int TILED = 9;  // drawn on the picture of poured concrete, for leaves are no floor
 const int CARS = 10, SCOOTERS = 11, RUNNING = 12, COURT = 13, SOFT = 14;
 const float TILES[10] = {1.8, 2.0, 2.5, 1.56, 2.0, 1.8, 4.0, 2.0, 2.4, 2.3};
 const vec3 GREY = vec3(0.200, 0.192, 0.176), SAND = vec3(0.225, 0.190, 0.150), RED = vec3(0.168, 0.090, 0.069), DARK = vec3(0.118, 0.115, 0.108);
@@ -125,7 +126,7 @@ void fragment() {
 
 	bool banded = kind.z > 0.5 && style < CARS;
 	bool grown = style == GRANITE && !strip && !banded && fract(seed * 11.0) < 0.6;  // big concrete slabs with grass between them
-	int layer = grown ? POURED : style < CARS ? style : style == CARS && fract(kind.x) > 0.3 ? TURFSTONE : TAR;
+	int layer = grown || style == TILED ? POURED : style < CARS ? style : style == CARS && fract(kind.x) > 0.3 ? TURFSTONE : TAR;
 	vec2 uv = mix(UV, vec2(UV.x + UV.y, world.y), wall) / TILES[layer];
 	gx = mix(gx, vec2(gx.x + gx.y, wx.y), wall);
 	gy = mix(gy, vec2(gy.x + gy.y, wy.y), wall);
@@ -164,6 +165,13 @@ void fragment() {
 		colour = picture * vec3(0.125, 0.120, 0.112);
 	} else if (layer == PEBBLES) {
 		colour = picture * mix(GREY, SAND, 0.4) * 0.95;
+	} else if (style == TILED) {
+		// Squares have small sandy tiles, paths in parks larger ones, grey and reddish without order.
+		float side = strip ? 0.4 : 0.3;
+		vec2 number = floor(UV / side) + seed * 40.0, off = (0.5 - abs(fract(UV / side) - 0.5)) * side;
+		vec3 tile = strip ? mix(vec3(0.215, 0.208, 0.196), vec3(0.170, 0.142, 0.134), step(0.5, hash(number + 7.0))) : vec3(0.285, 0.238, 0.190);
+		colour = mix(picture, vec3(1.0), 0.4) * tile * (0.84 + 0.28 * hash(number));
+		colour *= 1.0 - 0.6 * band(min(off.x, off.y), 0.006, grain);
 	} else if (layer == POURED) {
 		colour = picture * GREY * (0.92 + 0.16 * seed);
 		// A joint every three metres, on squares both ways, and fields that dried in different shades.
@@ -192,7 +200,7 @@ void fragment() {
 	if (banded) {  // bands of small stones, red, dark or pale, divide the square before a door into fields
 		vec2 off = abs(fract(UV / kind.y + 0.5) - 0.5) * kind.y;
 		float belt = smoothstep(0.20 + grain, 0.20 - grain, min(off.x, off.y)) * (1.0 - wall);
-		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * 1.2};
+		vec3 at = vec3(UV / TILES[PAVERS], float(PAVERS)), stones[3] = {RED, DARK, GREY * (style == TILED ? 1.7 : 1.2)};
 		vec4 beds = textureGrad(bumps, at, gx / TILES[PAVERS], gy / TILES[PAVERS]);
 		colour = mix(colour, textureGrad(pictures, at, gx / TILES[PAVERS], gy / TILES[PAVERS]).rgb / 0.30 * stones[int(kind.z) - 1], belt);
 		lean = mix(lean, (beds.rg * 2.0 - 1.0) * vec2(1.0, -1.0), belt);
@@ -200,7 +208,7 @@ void fragment() {
 	}
 
 	vec2 to_wall = vec2(dFdx(border.y), dFdy(border.y));
-	if (layer == POURED && !strip && !grown && abs(border.y + 0.52) < 0.25) {
+	if (style == POURED && !strip && abs(border.y + 0.52) < 0.25) {
 		bool across_ = abs(to_wall.x * gy.y - to_wall.y * gx.y) > abs(to_wall.y * gx.x - to_wall.x * gy.x);
 		drain(colour, rough, border.y + 0.52, across_ ? UV.y : UV.x, seed, grain);
 	}

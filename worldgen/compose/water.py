@@ -28,6 +28,7 @@ REACH = 26.0
 DRY = -1e5
 OFF = 9.0  # metres between a course and the ground at which the map cannot be right
 LEVEL = "worldgen:level"  # tag with which a landmark tells how high a lake stands
+GRAVEL = ("shingle", "gravel", "scree", "sand")
 SHEET = 4  # cells of the terrain per cell of the sheet of water
 
 
@@ -129,6 +130,9 @@ def plan(features: list[dict], height, fall: bool = False) -> dict:
         done.append(LineString(points))
     # Where the map knows a waterfall, the water keeps its level up to the ledge.
     drops = waterfalls.find(features, courses, height, STEP) if fall else []
+    if drops and wide:
+        rock = shapely.union_all([waterfalls.beside(f, shapely.union_all(wide)) for f in drops])
+        wide = [part for shape in wide for part in shapely.get_parts(shape.difference(rock) if shape.intersects(rock) else shape) if part.geom_type == "Polygon"]
     for number in {f["course"] for f in drops}:
         course, breaks = courses[number], waterfalls.split(number, drops)
         course["falls"] = breaks
@@ -165,7 +169,9 @@ def plan(features: list[dict], height, fall: bool = False) -> dict:
         inside = shapely.contains_xy(shape, gx, gy)
         spots = np.column_stack([gx[inside], gy[inside]]) if inside.any() else np.asarray(shape.representative_point().coords)
         still.append({"shape": shape, "name": name, "level": float(told) if told else _lake_level(shape, height(spots[:, 0], spots[:, 1]), height), "deepest": float(np.clip(np.sqrt(shape.area) / 12, 0.9, 9.0))})
-    return {"courses": courses, "wide": wide, "still": still, "falls": drops}
+    banks = [shape for f in features if drops and f["kind"] == "natural" and f["type"] in GRAVEL and f["shape"] == "area" for shape in [_shape(f)]
+             if any(shape.distance(shapely.Point(d["x"], d["y"])) < d["radius"] for d in drops)]
+    return {"courses": courses, "wide": wide, "still": still, "falls": drops, "banks": banks}
 
 
 def _lake_level(shape, ground: np.ndarray, height) -> float:
@@ -191,6 +197,7 @@ class Local:
         move = lambda shape: shapely.transform(shape.intersection(window), lambda p: p - (east, north))
         self.falls = [f | {"x": f["x"] - east, "y": f["y"] - north} for f in whole.get("falls", ()) if max(abs(f["x"] - east), abs(f["y"] - north)) < reach + f["radius"]]
         self.wide = [move(s) for s in whole["wide"] if s.intersects(window)]
+        self.banks = [move(s) for s in whole.get("banks", ()) if s.intersects(window)]
         self.still = [s | {"shape": move(s["shape"])} for s in whole["still"] if s["shape"].intersects(window)]
 
 
@@ -224,7 +231,7 @@ def _mask(shape, grid: Grid) -> np.ndarray:
 
 
 def _dig(height, level, wet, mask, surface, deepest, slope, spacing, cut: bool = True) -> None:
-    """Cut one body of water into the ground and lift the banks that lie below it. surface is a number or a field."""
+    """Cut one body of water into the ground and lift the banks that lie below it. surface and deepest are numbers or fields."""
     if not mask.any():
         return
     rows, cols = np.nonzero(mask.any(1))[0], np.nonzero(mask.any(0))[0]
@@ -233,7 +240,7 @@ def _dig(height, level, wet, mask, surface, deepest, slope, spacing, cut: bool =
     part = np.pad(mask[box], pad, mode="edge")  # water that reaches the edge goes on beyond it
     inside = np.where(part, ndimage.distance_transform_edt(part) - 0.5, 0.5 - ndimage.distance_transform_edt(~part)).astype(np.float32) * spacing
     inside = ndimage.gaussian_filter(inside, 1.2)[pad:-pad, pad:-pad]
-    top = surface if np.isscalar(surface) else surface[box]
+    top, deepest = (v if np.isscalar(v) else v[box] for v in (surface, deepest))
     land = height[box]
     depth = 0.15 + deepest * (1 - np.exp(-np.maximum(inside, 0) * slope / deepest))
     shore = np.where(inside > -BANK, np.maximum(land, top + 0.12 + np.clip(-inside * 0.08, 0.0, 0.8)), land)
@@ -308,9 +315,10 @@ def apply(local: Local, height: np.ndarray, grid: Grid, sea: np.ndarray | None =
             field = ndimage.gaussian_filter(field, 4) / np.maximum(ndimage.gaussian_filter(weight, 4), 1e-3)
             at = np.arange(grid.size) / 4
             surface = ndimage.map_coordinates(field, np.meshgrid(at, at, indexing="ij"), order=1, mode="nearest").astype(np.float32)
+            deepest = np.clip(0.07 * np.maximum(np.hypot(*np.gradient(surface, spacing)), 1e-5) ** -0.3, 0.35, 1.5)  # the faster it runs, the shallower, after Manning
             if local.falls:
                 surface, _ = _split(local.falls, surface, height, *np.meshgrid(grid.x(), grid.y()))
-            _dig(height, level, wet, mask, surface, 1.5, 0.12, spacing, cut)
+            _dig(height, level, wet, mask, surface, deepest, 0.12, spacing, cut)
         elif mask.any():
             _dig(height, level, wet, mask, float(np.percentile(height[mask], 25)) - 0.3, 1.5, 0.12, spacing)
     for pool in sorted(local.still, key=lambda p: -p["shape"].area):
@@ -323,10 +331,24 @@ def apply(local: Local, height: np.ndarray, grid: Grid, sea: np.ndarray | None =
         height = np.where(sea, np.minimum(height, -0.25 - 9 * (1 - np.exp(-away / 700))), height)
         level = np.where(sea & (level == DRY), 0.0, level)
         wet |= sea
+    if local.banks and wet.any():
+        height = _bare_banks(local, height, level, wet, grid)
     if local.falls:
         height = waterfalls.clear(height, grid, local.falls, shapely.union_all(local.wide) if local.wide else None)
         height = waterfalls.blunt(height, grid, local.falls)
     return height.astype(np.float32), level, wet
+
+
+def _bare_banks(local: Local, height: np.ndarray, level: np.ndarray, wet: np.ndarray, grid: Grid) -> np.ndarray:
+    """Gravel in front of a waterfall lies flat beside the river. The survey has a hill of spray there."""
+    out = ndimage.distance_transform_edt(~_mask(shapely.union_all(local.banks), grid)) * grid.spacing
+    away, (row, col) = ndimage.distance_transform_edt(~wet, return_indices=True)
+    x, y = np.meshgrid(grid.x(), grid.y())
+    for fall in local.falls:
+        low = level[row, col] < fall["foot"] + 0.5 * (fall["top"] - fall["foot"])
+        near = low & ~wet & (out < 16) & (np.hypot(x - fall["x"], y - fall["y"]) < 1.6 * fall["radius"])
+        height = np.where(near, np.minimum(height, level[row, col] + 0.2 + 0.03 * away * grid.spacing + 1.1 * np.maximum(out - 1, 0)), height).astype(height.dtype)
+    return height
 
 
 def _split(drops: list[dict], surface: np.ndarray, land: np.ndarray, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -390,7 +412,8 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         ahead /= np.maximum(np.hypot(*ahead.T), 1e-6)[:, None]
         courses.append(path), tangents.append(ahead)
         fall = np.maximum(-np.gradient(top) / 5.0, 0)
-        drops.append(np.where(ndimage.binary_dilation(np.append(cliff, False), iterations=2), 0, ndimage.gaussian_filter1d(fall, 5.0, mode="nearest")))
+        calm = np.where(ndimage.binary_dilation(np.append(cliff, False), iterations=2), 0, fall)
+        drops.append(np.concatenate([ndimage.gaussian_filter1d(part, 5.0, mode="nearest") for part in np.split(calm, np.nonzero(cliff)[0] + 1)]))  # rapids above a ledge do not make the pool white
         speed = np.clip(0.35 + 3.2 * np.sqrt(fall), 0.3, 3.0)
         side = np.column_stack([-ahead[:, 1], ahead[:, 0]]) * (course["width"] / 2 + 1.8)
         # The course is wet over its whole width only where no wider water covers it.
@@ -435,7 +458,8 @@ def surface(local: Local, level: np.ndarray, wet: np.ndarray, sea: np.ndarray | 
         for one in local.falls:
             drop = one["top"] - one["foot"]
             away = np.hypot(x - one["x"] - one["ahead"][0] * 0.2 * drop, y - one["y"] - one["ahead"][1] * 0.2 * drop)
-            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.25 - away / (0.26 * drop + 5), 0, 1), np.clip(0.75 - np.hypot(x - one["x"], y - one["y"]) / (1.2 * drop + 15), 0, 0.6)))  # the pool below, the rapids above
+            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, np.clip(1.25 - away / (0.26 * drop + 5), 0, 1), np.clip(0.75 - (back := np.hypot(x - one["x"], y - one["y"])) / (1.2 * drop + 15), 0, 0.6) + 0.35 * np.clip(1.5 - back / 16, 0, 1)))  # the pool below, the rapids above
+            white = np.maximum(white, np.where(top < one["foot"] + 0.5 * drop, 0.3 * np.clip(1.2 - away / (1.1 * drop), 0, 1), 0))  # flecks drift on for a while
             close |= away < one["radius"]
         fine = close[triangles].any(1) | (np.ptp(top[triangles], axis=1) > 2)
         put(np.column_stack([x, y, top]), white, way, triangles[~fine])

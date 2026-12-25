@@ -17,6 +17,13 @@ void fragment() {
 	float level = textureLod(ground, (UV * (cells - 1.0) + 0.5) / cells, 0.0).r;
 	float covered = smoothstep(1.5, 4.0, here - level);
 	level = mix(here, level, covered);
+	// A gap between crowns is no pit: leaves hang high, and what stands close by on most sides are trees.
+	float close = 0.0;
+	for (int i = 0; i < 8; i++) {
+		float a = (float(i) + turn) * TAU / 8.0;
+		close += smoothstep(3.0, 6.0, max(textureLod(heights, UV + vec2(cos(a), sin(a)) * metre * AWAY[0], 0.0).r, textureLod(heights, UV + vec2(cos(a), sin(a)) * metre * AWAY[1], 0.0).r) - level) / 8.0;
+	}
+	covered = max(covered, smoothstep(0.45, 0.80, close));
 	float seen = 0.0, tops = 0.0;
 	for (int i = 0; i < 12; i++) {
 		float a = (float(i) + turn) * TAU / 12.0, steepest = 0.0, top = 0.0;

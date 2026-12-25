@@ -19,7 +19,7 @@ from .. import landmarks
 from ..compose import buildings, ground, package, terrain, town, walks, water
 from ..geo import Grid
 from ..indoors import store as indoors
-from ..sources import canopy, elevation_taiwan, houses_taiwan, landcover, osm
+from ..sources import canopy, elevation_taiwan, geology, houses_taiwan, landcover, osm
 from . import CELLS, CORE, SIDE, SPACING, WIDE_HALF, WIDE_SIZE, WIDE_SPACING, FAR_SIZE, FAR_SPACING, Region, plan as planning, sources
 from .square import REACH, Builder
 
@@ -272,6 +272,10 @@ def build(name: str, areas: list[str], only: list[str] | None = None, squares: l
                 log(f"      no photographs: {error}")
             colours = planning.colours(region, [w.result() for w in waiting], seen.get("colours", {}))
             colours["photos"] = seen
+            try:
+                colours["beds"] = geology.fetch(region.frame)["beds"]
+            except Exception as error:
+                log(f"      no geological map: {error}")
             with open(region.work / "colours.pkl", "wb") as handle:
                 pickle.dump(colours, handle)
 
@@ -447,9 +451,12 @@ def describe(region: Region, famous: list[dict]) -> None:
         "ground": {"materials": materials}, "photos": {"used": colours.get("photos", {}).get("used", 0)},
         "totals": {"squares": len(squares), "buildings": sum(e["buildings"] for e in entries), "trees": sum(e["trees"] for e in entries)},
     }
+    if colours.get("beds"):
+        scene["leaves_of_rock"] = colours["beds"]
     rows = [{"source": "Copernicus DEM GLO-30", "license": "Copernicus DEM licence (free)", "credit": "© DLR, © Airbus Defence and Space GmbH, provided under COPERNICUS by the European Union and ESA", "url": "https://registry.opendata.aws/copernicus-dem/"}, *landcover.CREDITS, canopy.CREDIT, osm.CREDIT]
     if houses_taiwan.covers(region.lat, region.lon):
         rows += [elevation_taiwan.CREDIT, houses_taiwan.CREDIT]
+    rows += [geology.CREDIT] if "beds" in colours else []
     rows += [source for e in famous for source in e.get("sources", [])]
     package.write_credits(region.folder / "credits.csv", rows, {"cover": 1, "satellite": 1, "map": 1}, None, colours.get("photos") or None)
     (region.folder / "scene.json").write_text(json.dumps(scene, ensure_ascii=False, indent=1), "utf-8")

@@ -21,7 +21,7 @@ from .. import landmarks
 from ..geo import Grid, LocalFrame
 from ..indoors import store as indoors
 from ..materials import AERIAL, LAID, MATERIALS, MATES
-from ..sources import canopy, elevation, landcover, osm, photos, species
+from ..sources import canopy, elevation, geology, landcover, osm, photos, species
 from ..sources.geocode import Place
 from . import bare_earth, bridges, buildings, drainage, falls, ground, guess, lakes, planting, report, roads, skyline, street, terrain, town, walks, water
 
@@ -47,7 +47,7 @@ def gather(place: Place, frame: LocalFrame, near_grid: Grid, far_grid: Grid, log
         "cover": lambda: landcover.classes(frame, near_grid), "far_cover": lambda: landcover.classes(frame, far_grid),
         "satellite": lambda: landcover.reflectance(frame, near_grid), "far_satellite": lambda: landcover.reflectance(frame, far_grid),
         "map": lambda: osm.fetch(frame, near_grid.half), "plants": lambda: species.fetch(frame), "photos": look_at_photos,
-        "canopy": lambda: canopy.heights(frame, near_grid),
+        "canopy": lambda: canopy.heights(frame, near_grid), "rock": lambda: geology.fetch(frame),
     }
     found, failed = {}, {}
     with ThreadPoolExecutor(len(jobs)) as pool:
@@ -195,7 +195,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         flowing["colour"] = water.tone((seen or {}).get("colours", {}))
     models = write_models(folder, frame, near, near_grid, found["map"], houses, built, wet_level, log)
     (folder / "features.json").write_text(json.dumps(found["map"], ensure_ascii=False), "utf-8")
-    streets = write_streets(folder, laid, found["map"], near, near_grid, wet, found["cover"], walled, log, walks.outlines(built.values()), crowd)
+    streets = write_streets(folder, laid, found["map"], near, near_grid, wet, found["cover"], walled, log, walks.outlines(built.values()), crowd, (place.lat, place.lon))
     settled = town.write(folder / "town.land", crowd, near, near_grid, found["map"])
     log(f"      {settled:,} houses of the survey")
     houses_afar = skyline.write(folder, frame, near_grid.half, far, far_grid, log)
@@ -226,6 +226,8 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         "photos": {"used": used, "colours": (seen or {}).get("colours", {}), "seen": (seen or {}).get("seen", {})},
         "evidence": evidence, "missing": failed,
     }
+    if beds := (found.get("rock") or {}).get("beds"):
+        scene["leaves_of_rock"] = beds
     if flowing:
         scene["water"] = flowing
     if streets:
@@ -234,7 +236,7 @@ def build(place: Place, scenes_dir: Path = SCENES_DIR, log=print) -> Path:
         scene["skyline"] = houses_afar
     if settled:
         scene["town"] = {"file": "town.land", "count": settled}
-    write_credits(folder / "credits.csv", [*data.credits, *([skyline.CREDIT] if houses_afar else [])], origin, plants, seen, famous)
+    write_credits(folder / "credits.csv", [*data.credits, *([skyline.CREDIT] if houses_afar else []), *([geology.CREDIT] if "rock" in found else [])], origin, plants, seen, famous)
     write_preview(folder / "preview.png", near, near_grid, far, far_grid, spawn)
     report.write(folder / "report.html", scene, seen, plants, ground_picture(near, near_grid, share, local))
     # Written last: its presence means the package is complete.
@@ -301,7 +303,7 @@ def write_water(folder: Path, running: dict, near: np.ndarray, grid: Grid, log) 
     return {"file": "water.land", "falls": notes}
 
 
-def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np.ndarray, grid: Grid, wet: np.ndarray, cover: np.ndarray, walled: np.ndarray, log, rooms=(), others=()) -> dict | None:
+def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np.ndarray, grid: Grid, wet: np.ndarray, cover: np.ndarray, walled: np.ndarray, log, rooms=(), others=(), place=(0.0, None)) -> dict | None:
     """Roads, footpaths, parking places, what stands along them, and a map of their edges."""
     from ..region import files
 
@@ -312,13 +314,14 @@ def write_streets(folder: Path, laid: walks.Plan, features: list[dict], near: np
         strips["vertex"] = walks.lift(strips["vertex"], strips["index"], near, grid)
     lanes = walks.tiles({k: v for k, v in strips.items() if k != "index"}, strips["index"]) if strips else {}
     sheets, ramps = walks.build(laid, near, grid, wet)
-    if not lanes and not sheets:
+    rails = street.rails(features, near, grid, limit, planting.tree_line(*place))
+    if not lanes and not sheets and not rails:
         return None
     sections = {f"{kind}.{tile}.{k}": v for kind, found in (("road", lanes), ("walk", sheets)) for tile, parts in found.items() for k, v in parts.items()}
     if ramps is not None:
         sections["ramps"] = ramps
     kerb = town.streets(features, grid)[0]
-    things = [street.place(lines, near, grid, limit, walled, kerb, urban, 7, features), street.lanterns(features, lines, near, grid, limit, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, 7, laid.bikes), street.rentals(features, lines, near, grid, limit, walled, kerb, 7), street.stops(features, lines, near, grid, limit, 7)]
+    things = [street.place(lines, near, grid, limit, walled, kerb, urban, 7, features), street.lanterns(features, lines, near, grid, limit, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, 7, laid.bikes), street.rentals(features, lines, near, grid, limit, walled, kerb, 7), street.stops(features, lines, near, grid, limit, 7), rails]
     paths = walks.footways(laid)
     things = [street.off_paths(t, paths, near, kerb, grid) for t in things]
     sections["paths"] = np.concatenate([np.column_stack([np.asarray(p.exterior.coords)[:, :2], np.full(len(p.exterior.coords), i)]) for i, p in enumerate(paths)] or [np.zeros((0, 3))]).astype("<f4")  # for replant()
@@ -440,7 +443,7 @@ def chosen_trees(famous: list, frame: LocalFrame, features: list[dict], log) -> 
     for landmark in famous:
         if hasattr(landmark, "trees"):
             try:
-                result += [{"species": t["species"], "x": round(float(t["x"]), 2), "y": round(float(t["y"]), 2), "height": round(float(t["height"]), 1)} | ({"turn": float(t["turn"])} if "turn" in t else {}) for t in landmark.trees(frame, features)]
+                result += [{"species": t["species"], "x": round(float(t["x"]), 2), "y": round(float(t["y"]), 2), "height": round(float(t["height"]), 1)} | ({"turn": float(t["turn"])} if "turn" in t else {}) | ({"court": True} if t.get("court") else {}) for t in landmark.trees(frame, features)]
             except Exception as error:
                 log(f"      trees of {landmark.NAME} failed: {type(error).__name__}: {error}")
     return result

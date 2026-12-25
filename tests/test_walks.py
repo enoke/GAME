@@ -257,3 +257,13 @@ def test_the_file_of_the_streets_tells_replant_where_paths_are(tmp_path):
     done = package.write_streets(tmp_path, laid, features, FLAT, GRID, DRY, np.full(FLAT.shape, lc.BUILT, np.uint8), DRY, lambda line: None)
     rows = np.frombuffer(files.read(tmp_path / done["file"])[1]["paths"], "<f4").reshape(-1, 3)
     assert len(np.unique(rows[:, 2])) == len(walks.footways(laid)) == 1 and abs(rows[:, 1].mean() - 20) < 0.5
+
+
+def test_steep_paths_above_the_trees_have_posts_with_a_chain():
+    x, y = np.meshgrid(GRID.x(), GRID.y())
+    slope = (3000 + 0.9 * y).astype(np.float32)  # falls to the south
+    path = [{"kind": "highway", "type": "path", "shape": "line", "tags": {}, "points": [[-100.0, 0.0], [100.0, 0.0]]}]
+    found = street.rails(path, slope, GRID, 200, 2900.0)
+    assert 80 < len(found["stake"]) < 100 and len(found["chain"]) == len(found["stake"]) - 1
+    assert (found["stake"][:, 11] > 0.5).all(), "they stand where one would fall, which is south"
+    assert not street.rails(path, slope, GRID, 200, 3100.0) and not street.rails(path, FLAT + 3000, GRID, 200, 2900.0)

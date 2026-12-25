@@ -14,6 +14,7 @@ from .terrain import _along, sample
 
 LEDGE = 0.60  # share of the drop at which the wall stands
 WALL = 0.04   # half its thickness, as a share of the drop
+GATHER = (4.0, 8.0, 12.0, 16.0, 22.0)  # metres behind the ledge at which the river is measured
 FASTEST = 24.0  # metres per second at which air holds falling water back
 EXACT = "worldgen:ledge"  # tag with which a landmark tells how high the ledge lies, which is then right where the map has the fall
 
@@ -61,15 +62,20 @@ def find(features: list[dict], courses: list[dict], height, step: float, least: 
         exact = _number(item["tags"].get(EXACT))
         if told and exact is not None:
             top, foot = exact, exact - told
+        elif told:  # rapids above the ledge do not belong to the fall
+            back = ground[max(middle - reach - 10, 0):middle + 1][::-1]
+            brink = np.nonzero((back[10:] - back[:-10] < 1.0) & (back[:-10] > (top + foot) / 2))[0]
+            top = float(back[brink[0]]) if len(brink) else top
         drop = top - foot
         if told and told > drop > told * 0.5:  # the pool is hollowed out deeper than the data shows
             foot, drop = top - told, told
         if told and exact is None:  # spray hides the wall from the survey, which shows a slope of rubble there. The river lies as low as where it flows on.
-            ahead_of = ground[middle:middle + int(1.8 * told) + 26]
-            calm = np.nonzero(ahead_of[:-25] - ahead_of[25:] < 1.0)[0]
+            ahead_of = ground[middle:middle + int(2.4 * told) + 26]
+            calm = np.nonzero((ahead_of[:-25] - ahead_of[25:] < 1.0) & (ahead_of[:-25] < (top + foot) / 2))[0]
             low = float(ahead_of[calm[0]]) if len(calm) and ahead_of[calm[0]] < foot else foot
             if top - low <= 1.25 * told:
-                foot, drop = low, top - low
+                foot = max(low, top - 1.08 * told)
+                drop = top - foot
         if drop < least:
             continue
         window = slice(max(middle - reach, 0), min(middle + reach, len(fine) - 1) + 1)
@@ -174,15 +180,27 @@ def _ledge(fall: dict, wide=None) -> tuple[np.ndarray, np.ndarray, np.ndarray, f
     lip = np.array([fall["x"], fall["y"]])
     half = fall["width"] / 2
     if wide is not None:
-        for back in (4.0, 12.0, 22.0):  # the ledge itself may lie just outside of the mapped water
+        cuts = []
+        for back in GATHER:  # the ledge itself may lie just outside of the mapped water, and where the map joins river and pool it is too wide
             middle = lip - ahead * back
             cut = shapely.intersection(LineString([middle - side * 45, middle + side * 45]), wide)
             parts = [p for p in getattr(cut, "geoms", [cut]) if p.geom_type == "LineString" and p.length > 1 and p.distance(shapely.Point(middle)) < 6]
             if parts:
-                a, b = (np.dot(np.asarray(q) - middle, side) for q in np.asarray(max(parts, key=lambda p: p.length).coords)[[0, -1]])
-                lip, half = lip + side * (a + b) / 2, abs(b - a) / 2
-                break
+                cuts.append(sorted(np.dot(np.asarray(q) - middle, side) for q in np.asarray(max(parts, key=lambda p: p.length).coords)[[0, -1]]))
+        if cuts:
+            a, b = min(cuts, key=lambda c: c[1] - c[0])
+            lip, half = lip + side * (a + b) / 2, (b - a) / 2
     return ahead, side, lip, float(np.clip(half, 1.2, 40))
+
+
+def beside(fall: dict, wide):
+    """The rock at both sides of a ledge, where the map draws the river as wide as the pool below."""
+    from shapely import union_all
+    from shapely.geometry import Polygon
+
+    ahead, side, lip, half = _ledge(fall, wide)
+    place = lambda across, forward: lip + side * across + ahead * forward
+    return union_all([Polygon([place(s * (half + 1), 2), place(s * (half + 30), 2), place(s * (half + 30), -GATHER[-1]), place(s * (half + 1), -GATHER[-1])]) for s in (-1, 1)])
 
 
 def _brink(fall: dict, height, side, ahead, lip, half) -> tuple[float, float] | None:

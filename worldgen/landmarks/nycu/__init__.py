@@ -15,7 +15,7 @@ from ...mesh import Mesh
 from ..nthu import buildings, courts, roofs, stops
 from ..nthu import kit as K
 from ..nthu import lake as waters
-from . import auditorium, blocks, electronics, garden, gates, grounds, library, office, rooms
+from . import auditorium, blocks, electronics, garden, gates, grounds, library, office, planting, rooms
 from . import parts as P
 from . import sports
 
@@ -56,6 +56,7 @@ def amend(features: list[dict]) -> None:
     features[:] = [f for f in features if f["tags"].get(K.FLOOR) != NAME]  # amend() may run again
     features[:] = [f for f in features if STATION not in f["tags"] and GROVE not in f["tags"]]
     grounds.pave(features)
+    planting.mark(features)
     houses = [(f, P.area(f)) for f in P.on_campus(features) if f["kind"] in ("building", "building:part") and f["shape"] == "area"]
     modelled = [shape for f, shape in houses if f["kind"] == "building" and f["tags"].get("name") in MODELS]
     for f, shape in houses:
@@ -225,7 +226,7 @@ def trees(frame, features) -> list[dict]:
                     p = Point(x + turn.uniform(-1.8, 1.8), y + turn.uniform(-1.8, 1.8))
                     if keep.contains(p):
                         add("bamboo", p.x, p.y, 6, 11)
-    return result
+    return result + planting.trees(features)
 
 
 def _open_air(m: Mesh, features: list[dict], ground) -> None:

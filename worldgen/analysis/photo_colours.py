@@ -41,13 +41,23 @@ def measure(image: Image.Image, masks: dict[str, np.ndarray]) -> dict[str, dict]
         chosen = mask & (usable if name != "sky" else pixels.max(2) > 0.012)
         if mask.mean() >= MIN_SHARE and chosen.sum() > 80:
             result[name] = {"rgb": np.median(pixels[chosen], axis=0), "share": float(mask.mean())}
+    if (stone := bare(pixels, masks) & usable).mean() >= 0.015:
+        light = luminance(pixels)
+        lit = stone & (light >= np.percentile(light[stone], 40))  # in the shade it is as blue as the sky
+        result["stone"] = {"rgb": pixels[lit].mean(axis=0), "share": float(stone.mean())}
     return result
+
+
+def bare(pixels: np.ndarray, masks: dict[str, np.ndarray]) -> np.ndarray:
+    """Where a mountain shows its stone: neither green nor dry grass nor behind blue air."""
+    red, blue = (pixels[..., c] / np.maximum(pixels[..., 1], 1e-4) for c in (0, 2))
+    return (masks["mountain"] | masks["rock"] | masks["earth"]) & (red > 0.95) & (blue > 0.72) & (blue < 1.35)
 
 
 def summarise(measured: list[dict[str, dict]]) -> dict[str, dict]:
     """The typical hue of each group over all photos, and how much the photos agree."""
     summary = {}
-    for name in vision.GROUPS:
+    for name in (*vision.GROUPS, "stone"):
         rows = [m[name]["rgb"] for m in measured if name in m]
         if name == "mountain":  # distant mountains take on the blue of the air
             rows = [r for r in rows if r[2] < 0.95 * r[1]]

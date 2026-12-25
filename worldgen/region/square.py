@@ -154,10 +154,10 @@ class Builder:
         falls.bare(share, land["near"], grid, land["water"].falls)
         ground.bed(share, land["wet"] & ~land["sea"] & ~lakes)
         ground.bed(share, lakes, "soil")
+        land["tide"] = np.zeros(land["near"].shape, np.float32)
         if land["sea"].any():  # what the tide covers is wet sand and mud, without grass
-            shore = ndimage.binary_dilation(land["sea"][::8, ::8], iterations=100)
-            shore = np.repeat(np.repeat(shore, 8, 0), 8, 1)[:grid.size, :grid.size]
-            flat = shore * np.clip((1.3 - land["near"]) / 0.5, 0, 1) * np.isin(cover, (landcover.BARE, landcover.WETLAND, landcover.WATER, landcover.GRASS))
+            flat = land["tide"] = tide_flats(land["near"], land["sea"]) * np.isin(cover, (landcover.BARE, landcover.WETLAND, landcover.WATER, landcover.GRASS, landcover.SHRUB))
+            land["cover"] = np.where((flat > 0.5) & (land["cover"] != landcover.WATER), landcover.BARE, land["cover"]).astype(np.uint8)  # nothing is planted there
             loose = [ground.INDEX[k] for k in ("grass", "moss", "soil", "gravel", "scree", "forest")]
             moved = share[loose].sum(0) * flat
             share[loose] *= 1 - flat
@@ -184,7 +184,7 @@ class Builder:
         share, reflect, mapped, others, urban = self.look(land, colours["usual"], laid.done)
         table = colours["table"]
         below = ground.under_trees(table)
-        damp = ground.dampness(near, grid, land["wet"], land["level"], land["water"].falls)
+        damp = np.maximum(ground.dampness(near, grid, land["wet"], land["level"], land["water"].falls), 0.7 * land["tide"])
         move = np.array(grid.origin)
         solid = np.zeros(near.shape, bool)
         if standing:
@@ -269,7 +269,7 @@ class Builder:
 
         walled = solid | land["wet"] | buildings.mask(houses, grid, 1.0) | town.outlines_mask(others, grid, 0)
         kerb = town.streets(features, grid)[0]
-        furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed, features), street.lanterns(features, lines, near, grid, HALF, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed), street.stops(features, lines, near, grid, HALF, seed)]
+        furniture = [street.place(lines, near, grid, HALF, walled, kerb, urban, seed, features), street.lanterns(features, lines, near, grid, HALF, walled, kerb), street.park(laid.cars, laid.scooters, near, grid, seed, laid.bikes), street.rentals(features, lines, near, grid, HALF, walled, kerb, seed), street.stops(features, lines, near, grid, HALF, seed), street.rails(features, near, grid, HALF, planting.tree_line(frame.lat, frame.lon))]
         furniture = [street.off_paths(f, walks.footways(laid), near, kerb, grid) for f in furniture]
         sections |= {f"street.{kind}": np.concatenate([f[kind] for f in furniture if kind in f]).astype("<f4") for kind in sorted({k for f in furniture for k in f})}
         if sheets or strips or houses or others:
@@ -297,6 +297,19 @@ class Builder:
 
 
 # ---------------------------------------------------------------- helpers
+
+def tide_flats(height: np.ndarray, sea: np.ndarray) -> np.ndarray:
+    """0 to 1 where the sea comes and goes: level ground up to 2 m above it, as far as no dike stands between."""
+    n = 4
+    rows, cols = (v // n * n for v in height.shape)
+    pool = lambda field: field[:rows, :cols].reshape(rows // n, n, cols // n, n).max((1, 3))
+    crest, water = pool(height), pool(sea)
+    low = ndimage.binary_propagation(water, mask=water | (crest < 2.1), structure=np.ones((3, 3)))
+    low &= ndimage.binary_dilation(water, iterations=int(1600 / SPACING / n))
+    reach = np.zeros(height.shape, np.float32)
+    reach[:rows, :cols] = ndimage.gaussian_filter(low.astype(np.float32), 0.8).repeat(n, 0).repeat(n, 1)
+    return reach * np.clip((2.1 - height) / 0.5, 0, 1)
+
 
 @lru_cache(6)
 def _cell_elements(cell) -> list[dict]:

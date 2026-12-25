@@ -1,7 +1,7 @@
 """How the camera turns light into the colours of a picture, as a table for the game.
 
 Measured light goes in with the middle grey of a grey card (18 %) at 0.18. What comes out is a picture as cameras develop it: the grey card in the
-middle, about 1.4 times the contrast of the scene, true blacks five stops down, light that fades softly into white four stops up,
+middle, about 1.6 times the contrast of the scene, true blacks five stops down, light that fades softly into white four stops up,
 strong light that loses its colour, and deep shade that is a little cooler and paler.
 """
 
@@ -17,7 +17,8 @@ TARGET = ROOT / "godot" / "assets" / "sky" / "film.land"
 SIZE = 48
 BRIGHTEST = 12.0  # tonemap_white of the game. Before the table the game squeezes light with Reinhard's curve, so that all of it fits in.
 GREY = 0.18
-CONTRAST, WHITE, BEND, LIFT = 1.42, 4.0, 1.35, 0.45
+# Fitted to the tones of some 900 photographs by daylight: a tenth of a picture lies below 40 of 255, a quarter below 70, a tenth above 200.
+CONTRAST, WHITE, BEND, LIFT = 1.6, 3.6, 1.5, 0.2
 LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
 
 
@@ -30,14 +31,26 @@ def curve(light: np.ndarray) -> np.ndarray:
     return np.where(light < GREY, toe, np.minimum(GREY + rise(light) * (1 + (1 - GREY - rise(WHITE)) / rise(WHITE) * np.clip(light / WHITE, 0, 1)), 1))
 
 
+def _orange(light: np.ndarray, picture: np.ndarray) -> np.ndarray:
+    """Bright orange stays orange. A curve on every channel alone lifts green up to red and makes the haze of the evening yellow like sulphur."""
+    red, green, blue = (light[..., i] for i in range(3))
+    kept = picture[..., 2] + (picture[..., 0] - picture[..., 2]) * (green - blue) / np.maximum(red - blue, 1e-9)
+    share = np.where((red >= green) & (green >= blue), 0.9 * np.clip((red - 0.15) / 0.6, 0, 1), 0)
+    return np.stack([picture[..., 0], picture[..., 1] + (kept - picture[..., 1]) * share, picture[..., 2]], -1)
+
+
 def develop(light: np.ndarray) -> np.ndarray:
     """Picture (linear, 0 to 1) from light."""
     mixed = lambda share: np.eye(3) * (1 - share) + share * np.outer(np.ones(3), LUMINANCE)
-    picture = curve(light @ mixed(0.16).T) @ np.linalg.inv(mixed(0.10)).T
+    light = light @ mixed(0.20).T
+    picture = _orange(light, curve(light)) @ np.linalg.inv(mixed(0.10)).T
     # Cameras draw a clear sky a little nearer to cyan than it is and brighter, and leaves nearer to yellow: they see some of the deep red
     # that leaves throw back and eyes do not. On photographs of the campus red is 0.88 of green in lawns and crowns.
     red, green, blue = (picture[..., i : i + 1] for i in range(3))
-    picture = picture + np.maximum(blue - np.maximum(red, green), 0) * np.array([0.0, 0.16, 0.16])
+    # Deep blue comes out deeper: on some 80 photographs under a clear sky a green of 138 goes with a red of 84 and a blue of 200.
+    more = np.maximum(blue - np.maximum(red, green), 0)
+    deep_blue = np.clip(more / np.maximum(blue, 1e-9) / 0.5, 0, 1)
+    picture = picture + more * (np.array([0.0, 0.16, 0.16]) + deep_blue * np.array([-0.10, 0.0, 0.26]))
     picture = picture + np.maximum(green - np.maximum(red, blue), 0) * np.array([0.42, 0.0, -0.04])
     grey = (picture @ LUMINANCE)[..., None]
     deep = 1 - np.clip(grey / 0.05, 0, 1) ** 0.5
